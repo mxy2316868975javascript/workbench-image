@@ -69,6 +69,9 @@ export interface TaskRecord {
   imageIds: string[]
   model?: string         // 提交时的模型快照，历史复现与耗时预估使用
   refImages?: Blob[]     // 图生图参考图（任务级共享，原图存 IndexedDB）
+  /** 任务来源：反推重绘等模块用来在历史里区分 */
+  origin?: 'reverse'
+  reverseItemId?: string
 }
 
 export interface Settings {
@@ -268,6 +271,62 @@ export const DEFAULT_MANGA_SETTINGS: MangaSettings = {
   // 仅开发环境允许从 env 读 Key；生产构建必须通过设置面板填写
   textApiKey: import.meta.env.DEV ? (import.meta.env.VITE_TEXT_API_KEY ?? '') : '',
   textModel: import.meta.env.VITE_TEXT_MODEL || 'gpt-4o-mini',
+}
+
+/* ---------------- 反推重绘 ---------------- */
+
+/** 反推提示词使用的视觉模型端点，与生图/漫画文本端点解耦 */
+export interface VisionSettings {
+  visionBaseUrl: string
+  visionApiKey: string
+  visionModel: string
+}
+
+export const DEFAULT_VISION_SETTINGS: VisionSettings = {
+  visionBaseUrl: import.meta.env.VITE_VISION_BASE_URL || '/api/relay-vision/v1',
+  visionApiKey: import.meta.env.DEV ? (import.meta.env.VITE_VISION_API_KEY ?? '') : '',
+  visionModel: import.meta.env.VITE_VISION_MODEL || '',
+}
+
+/** 反推结果里的结构化分析；prompt 是最终可编辑的生图 Prompt */
+export interface ReverseAnalysis {
+  subject: string
+  style: string
+  composition: string
+  lighting: string
+  color: string
+  text: string
+  negative: string
+}
+
+export type ReverseItemStatus = 'uploaded' | 'reversing' | 'ready' | 'failed'
+
+export interface ReverseItem {
+  id: string
+  position: number
+  sourceBlob: Blob
+  sourceThumb: Blob
+  prompt: string
+  analysis?: ReverseAnalysis
+  status: ReverseItemStatus
+  error?: string
+  warning?: string
+  /** 最近一次重绘任务；结果仍在主 tasks/images 里 */
+  taskId?: string
+  resultImageIds?: string[]
+  createdAt: number
+  updatedAt: number
+}
+
+/** 单项目自动保存：一个反推项目 = 一组原图 + 每张的 Prompt + 重绘参数 */
+export interface ReverseProject {
+  version: 1
+  id: string
+  name: string
+  items: ReverseItem[]
+  params: GenParams
+  createdAt: number
+  updatedAt: number
 }
 
 /** 画风预设：锁定跨格风格一致性（英文描述对生图端点更稳） */

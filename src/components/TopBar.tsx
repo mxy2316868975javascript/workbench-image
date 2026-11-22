@@ -7,6 +7,7 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  ScanSearch,
   Settings,
   Sun,
   SunMoon,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react'
 import { store, useStore } from '../store/store'
 import { mangaStore, useMangaStore } from '../store/mangaStore'
+import { reverseStore, useReverseStore } from '../store/reverseStore'
 import { useTheme, type ThemeMode } from '../theme/ThemeProvider'
 import { formatBytes } from '../lib/image-utils'
 
@@ -24,15 +26,27 @@ const THEME_OPTIONS: Array<{ mode: ThemeMode; icon: typeof Sun; title: string }>
 ]
 
 const WORKSPACES = [
-  { id: 'image' as const, icon: Wand2, label: '生图' },
-  { id: 'manga' as const, icon: BookOpen, label: '漫画' },
+  { id: 'image' as const, icon: Wand2, label: '生图', title: '生图工作台' },
+  { id: 'manga' as const, icon: BookOpen, label: '漫画', title: '漫画工作室' },
+  { id: 'reverse' as const, icon: ScanSearch, label: '反推', title: '反推重绘' },
 ]
 
 export function TopBar() {
   const { settings, storageUsage, settingsOpen, historyOpen, leftOpen, workspace } = useStore()
   const { activeProjectId, projects, loaded: mangaLoaded, mangaSettingsOpen } = useMangaStore()
+  const {
+    settings: reverseSettings,
+    project: reverseProject,
+    settingsOpen: reverseSettingsOpen,
+  } = useReverseStore()
   const { mode, setMode } = useTheme()
   const activeProject = activeProjectId ? projects[activeProjectId] : undefined
+
+  const openWorkspaceSettings = () => {
+    if (workspace === 'manga') mangaStore.openMangaSettings()
+    else if (workspace === 'reverse') reverseStore.openSettings()
+    else store.openSettings()
+  }
 
   return (
     <header className="flex h-13 shrink-0 items-center justify-between border-b border-line bg-panel px-4">
@@ -58,16 +72,16 @@ export function TopBar() {
 
         {/* 工作区切换：生图工作台 / 漫画工作室 */}
         <div className="flex rounded-lg border border-line p-0.5">
-          {WORKSPACES.map(({ id, icon: Icon, label }) => (
+          {WORKSPACES.map(({ id, icon: Icon, label, title }) => (
             <button
               key={id}
               onClick={() => store.setWorkspace(id)}
-              title={id === 'manga' ? '漫画工作室' : '生图工作台'}
+              title={title}
               className={`flex h-7.5 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors cursor-pointer ${
                 workspace === id ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:text-ink'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" /> {label}
+              <Icon className="h-3.5 w-3.5" /> <span className="hidden sm:inline">{label}</span>
             </button>
           ))}
         </div>
@@ -76,12 +90,16 @@ export function TopBar() {
           <div className="truncate text-[13px] font-medium text-ink">
             {workspace === 'manga'
               ? activeProject?.title ?? (mangaLoaded ? '未选择项目' : '…')
-              : '生图工作台'}
+              : workspace === 'reverse'
+                ? '反推重绘'
+                : '生图工作台'}
           </div>
           <div className="truncate text-[11px] text-ink-3">
             {workspace === 'manga'
               ? `${activeProject?.scenes.length ?? 0} 格 · 数据仅存本浏览器`
-              : `${settings.model} · 数据仅存本浏览器`}
+              : workspace === 'reverse'
+                ? `${reverseSettings.visionModel || '未配置视觉模型'} · ${reverseProject?.items.length ?? 0} 张原图`
+                : `${settings.model} · 数据仅存本浏览器`}
           </div>
         </div>
       </div>
@@ -121,10 +139,14 @@ export function TopBar() {
         </button>
 
         <button
-          onClick={() => (workspace === 'manga' ? mangaStore.openMangaSettings() : store.openSettings())}
-          title={workspace === 'manga' ? '漫画设置' : '设置'}
+          onClick={openWorkspaceSettings}
+          title={workspace === 'manga' ? '漫画设置' : workspace === 'reverse' ? '反推设置' : '设置'}
           className={`flex h-9 w-9 items-center justify-center rounded-lg border border-line transition-colors cursor-pointer ${
-            settingsOpen || (workspace === 'manga' && mangaSettingsOpen) ? 'bg-accent-soft text-accent' : 'text-ink-2 hover:bg-hover hover:text-ink'
+            (workspace === 'image' && settingsOpen) ||
+            (workspace === 'manga' && mangaSettingsOpen) ||
+            (workspace === 'reverse' && reverseSettingsOpen)
+              ? 'bg-accent-soft text-accent'
+              : 'text-ink-2 hover:bg-hover hover:text-ink'
           }`}
         >
           <Settings className="h-4 w-4" />

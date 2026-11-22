@@ -17,6 +17,7 @@ Local demo: run `npm run dev` and open `http://localhost:5173/?demo=1`. After Gi
 - Draft autosave and submit preflight (endpoint, key, model, reference images, storage).
 - Built-in prompt templates and runtime-loaded style libraries; see the notices for sources and licenses.
 - Manga workspace: character sheets, AI script, storyboard, per-panel generation.
+- Reverse-prompt workspace: upload a set of images, ask a vision model for editable prompts, then regenerate with each source image as the reference.
 - Backup/restore of tasks, images, custom templates, manga projects, and settings (API keys excluded).
 - Dark/light themes, collapsible sidebars, narrow-screen layout.
 
@@ -35,9 +36,11 @@ Open `?demo=1` for a read-only demo with sample images; it never calls a real en
 ## Configuration
 
 - `VITE_DEFAULT_BASE_URL`, `VITE_DEFAULT_MODEL`, `VITE_TEXT_BASE_URL`, `VITE_TEXT_MODEL`: defaults for the generation and manga text endpoints.
-- `VITE_DEFAULT_API_KEY`, `VITE_TEXT_API_KEY`: **development only**. `VITE_*` values are inlined into the frontend bundle, so production builds fail if a secret-like `VITE_*` is non-empty. Put real keys in the in-app Settings panel instead.
+- `VITE_VISION_BASE_URL`, `VITE_VISION_MODEL`: vision endpoint used by the reverse-prompt module; the model must accept image input.
+- `VITE_DEFAULT_API_KEY`, `VITE_TEXT_API_KEY`, `VITE_VISION_API_KEY`: **development only**. `VITE_*` values are inlined into the frontend bundle, so production builds fail if a secret-like `VITE_*` is non-empty. Put real keys in the in-app Settings panel instead.
 - `RELAY_TARGET`: upstream for the local HTTP/2 image relay used by dev/preview. The relay only accepts loopback requests and never stores data.
 - `RELAY_TARGET_TEXT`: optional second upstream for the text relay (`/api/relay-text`). Use it when the image and manga text endpoints are different; both upstreams must support HTTP/2.
+- `RELAY_TARGET_VISION`: optional third upstream for the vision relay (`/api/relay-vision`) used by reverse-prompt.
 
 ## Data & privacy
 

@@ -33,6 +33,8 @@
 
 ![AI 生图提示词模板库](docs/screenshots/templates.png)
 
+![反推重绘：原图反推 Prompt 并以原图为参考重绘](docs/screenshots/reverse.png)
+
 不配置 API Key 也可以打开 `?demo=1` 查看示例任务与图片；演示模式不会调用真实端点。GitHub Pages 部署完成后，同一参数可在 `https://mxy2316868975javascript.github.io/workbench-image/?demo=1` 使用。
 
 ## 功能
@@ -73,6 +75,14 @@
 - **手绘风格配方库**：来自 [hand-drawn-styles](https://github.com/threerocks/hand-drawn-styles)，23 个编号画风配方；按需拉取。
 - **GPT Image 2 精选画廊**：来自 [GPT-Image2-Skill](https://github.com/wuyoscar/GPT-Image2-Skill)，171 条编号案例 + 提示词工艺原则；按需拉取。
 - **自定义模板**：正文用 `{{key}}` 占位 + 字段定义，模板存 IndexedDB。
+
+### 反推重绘
+
+- **批量上传原图**：1–10 张 PNG / JPEG / WebP，支持点击、拖拽、粘贴；单张 20MB、总计 80MB。
+- **视觉反推 Prompt**：独立视觉端点，逐张调用多模态 `chat/completions`，产出可编辑的最终 Prompt + 主体/风格/构图/光线/色彩/文字/负面分析。
+- **编辑后重绘**：每张 Prompt 可单独修改；重绘始终把原图作为参考图走 `/images/edits`，尽量保留构图，再按 Prompt 改变画面。
+- **批量与历史**：全部反推 / 全部重绘 / 单张重试；结果进入现有历史，带「反推重绘」徽标，支持灯箱、下载、删除。
+- **自动保存**：只保留一个当前项目，原图、Prompt、参数和任务映射存本机 IndexedDB，刷新后恢复。
 
 ### 漫画工作室
 
@@ -120,8 +130,12 @@ npm run preview    # 本地预览 dist
 | `VITE_TEXT_BASE_URL` | 文本端点（漫画脚本 / 分镜） | `/api/relay/v1` |
 | `VITE_TEXT_API_KEY` | 文本密钥（仅 dev 生效） | 空 |
 | `VITE_TEXT_MODEL` | 文本模型 | `gpt-4o-mini` |
+| `VITE_VISION_BASE_URL` | 反推视觉端点（必须支持图片输入） | `/api/relay-vision/v1` |
+| `VITE_VISION_API_KEY` | 视觉密钥（仅 dev 生效） | 空 |
+| `VITE_VISION_MODEL` | 视觉模型，反推必填 | 空 |
 | `RELAY_TARGET` | 图片 relay 的上游地址（仅 dev / preview） | `https://api.openai.com` |
 | `RELAY_TARGET_TEXT` | 文本 relay 的上游地址；文本 Base URL 配 `/api/relay-text/v1` 时使用 | 空 |
+| `RELAY_TARGET_VISION` | 视觉 relay 的上游地址；反推 Base URL 配 `/api/relay-vision/v1` 时使用 | 空 |
 
 **密钥安全**：`VITE_*` 会被 Vite 打包进前端产物，等同于公开信息。生产构建检测到名称像密钥的 `VITE_*` 非空会直接失败；真实 Key 请在应用「设置」面板填写，只存 IndexedDB。开发环境可以用 `.env.local`，但不要提交。
 
@@ -138,7 +152,14 @@ RELAY_TARGET=https://图片端点
 RELAY_TARGET_TEXT=https://文本端点
 ```
 
-`RELAY_TARGET` / `RELAY_TARGET_TEXT` 只写 origin，不要带 `/v1`；relay 会保留前端请求里的 `/v1/...` 路径。两个上游都需要支持 HTTP/2；只支持 HTTP/1.1 的本地服务请改用直连 + CORS，或自建网关。
+反推重绘的视觉端点再用第三个前缀：
+
+```bash
+VITE_VISION_BASE_URL=/api/relay-vision/v1
+RELAY_TARGET_VISION=https://视觉端点
+```
+
+`RELAY_TARGET` / `RELAY_TARGET_TEXT` / `RELAY_TARGET_VISION` 只写 origin，不要带 `/v1`；relay 会保留前端请求里的 `/v1/...` 路径。三个上游都需要支持 HTTP/2；只支持 HTTP/1.1 的本地服务请改用直连 + CORS，或自建网关。
 
 生产静态部署没有 relay，需要把设置里的 Base URL 换成支持 CORS 的端点，或自行托管带访问控制的转发层。
 
@@ -186,6 +207,7 @@ GitHub Pages 演示由 `.github/workflows/pages.yml` 构建：设置仓库 Setti
 - 运行时模板库依赖上游 GitHub / jsDelivr 可用性；首次加载需要联网，之后读本地缓存。
 - 端点必须兼容 OpenAI 的图片生成 / 编辑协议；不同代理的事件格式可能不同。
 - 图片备份是单文件 base64 JSON，超大历史可能超过浏览器内存或存储配额。
+- 反推项目（原图 + Prompt + 任务映射）自动保存在本机，但暂不进入现有备份；重绘结果任务会随历史一起备份。
 - 漫画工作室的文本能力依赖单独的文本端点，未配置时脚本 / 分镜功能不可用。
 
 ## 贡献

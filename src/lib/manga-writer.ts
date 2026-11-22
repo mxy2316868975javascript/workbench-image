@@ -9,6 +9,7 @@
  *  2. scenesFromScriptDoc —— 把剧本全部场次切分为结构化分镜格（JSON，容错解析）
  */
 import { sseEvents } from './sse'
+import { extractJson, readApiError } from './llm'
 import { SHOT_OPTIONS } from './types'
 import type { MangaCharacter, MangaSettings } from './types'
 
@@ -124,17 +125,6 @@ function buildScenesUserPrompt(scriptDoc: string, ctx: ScriptContext, panelCount
 
 /* ---------------- 响应解析 ---------------- */
 
-function extractJson(text: string): unknown {
-  // 剥 markdown 围栏
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i)
-  let raw = fenced ? fenced[1] : text
-  // 截取第一个 { 到最后一个 }，容忍模型在前后带说明文字
-  const start = raw.indexOf('{')
-  const end = raw.lastIndexOf('}')
-  if (start >= 0 && end > start) raw = raw.slice(start, end + 1)
-  return JSON.parse(raw)
-}
-
 function normalizeDraft(json: unknown): ScriptDraft {
   const obj = json as { summary?: unknown; scenes?: unknown }
   if (typeof obj?.summary !== 'string' || !Array.isArray(obj.scenes)) {
@@ -166,22 +156,7 @@ interface ChatRequestOptions {
   signal?: AbortSignal
 }
 
-/** 上游错误信息提取 */
-async function readError(res: Response): Promise<string> {
-  let detail = res.statusText || '请求失败'
-  try {
-    const text = await res.text()
-    try {
-      const json = JSON.parse(text)
-      detail = json?.error?.message ?? json?.error?.msg ?? detail
-    } catch {
-      if (text) detail = text.slice(0, 300)
-    }
-  } catch { /* 保留默认 */
-  }
-  return `HTTP ${res.status}：${detail}`
-}
-
+/** 上游错误信息提取已抽到 llm.ts；保留断言函数在这里 */
 function assertNotTruncated(reason: string | undefined): void {
   if (reason === 'length') {
     throw new Error('输出被 max_tokens 截断，内容不完整；请重试或在创作要求中缩小范围')
@@ -209,7 +184,7 @@ async function chatOnce(opts: ChatRequestOptions): Promise<string> {
     }),
     signal: opts.signal,
   })
-  if (!res.ok) throw new Error(await readError(res))
+  if (!res.ok) throw new Error(await readApiError(res))
   const json = await res.json()
   const choice = json?.choices?.[0]
   const content: string | undefined = choice?.message?.content
@@ -253,7 +228,7 @@ export async function streamScriptDoc(opts: StreamScriptOptions): Promise<string
     }),
     signal: opts.signal,
   })
-  if (!res.ok) throw new Error(await readError(res))
+  if (!res.ok) throw new Error(await readApiError(res))
   if (!res.body) throw new Error('端点未返回流式响应体')
 
   let full = ''

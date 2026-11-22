@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   isAcceptedRefType,
   normalizeRefFiles,
+  normalizeReverseFiles,
   validateRefBlobs,
   MAX_REF_BYTES,
   MAX_REF_COUNT,
+  MAX_REVERSE_COUNT,
 } from './refs'
 
 function file(name: string, type: string, size = 1024): File {
@@ -50,5 +52,12 @@ describe('参考图约束', () => {
     expect(
       validateRefBlobs(Array.from({ length: MAX_REF_COUNT + 1 }, () => new Blob(['a'], { type: 'image/png' }))),
     ).toMatchObject({ ok: false })
+  })
+
+  it('反推模块最多接受 10 张图片', () => {
+    const existing = Array.from({ length: MAX_REVERSE_COUNT }, (_, i) => file(`old-${i}.png`, 'image/png'))
+    const result = normalizeReverseFiles([file('extra.png', 'image/png')], existing)
+    expect(result.accepted).toHaveLength(0)
+    expect(result.rejected[0].reason).toBe(`最多 ${MAX_REVERSE_COUNT} 张`)
   })
 })

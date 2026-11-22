@@ -13,6 +13,8 @@
 - 数据备份与恢复：导出任务、图片、自定义模板、漫画项目和设置（排除 API Key），导入时覆盖数据、合并设置并保留当前 Key。
 - 只读演示模式 `?demo=1`：内置示例任务与 SVG 图片，不读取任务/设置数据、不调用真实端点；配套 GitHub Pages 部署。
 - 图片与文本端点分离的第二个 relay：`RELAY_TARGET_TEXT` + `/api/relay-text`，适合两个不同上游都不支持 CORS 的场景。
+- 反推重绘工作区：批量上传原图、独立视觉端点反推可编辑 Prompt、编辑后以原图参考走 `/images/edits` 重绘；单项目自动保存，结果进入历史并带来源徽标。
+- 视觉端点的第三个 relay：`RELAY_TARGET_VISION` + `/api/relay-vision`。
 - ESLint、Vitest 与 CI 的 lint / test / 密钥扫描步骤；核心 lib 的首批单测。
 
 ### 变更

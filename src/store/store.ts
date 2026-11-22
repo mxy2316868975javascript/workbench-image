@@ -46,7 +46,7 @@ const PANELS_KEY = 'image-workbench-panels'
 interface PanelPrefs {
   leftOpen: boolean
   historyOpen: boolean
-  workspace: 'image' | 'manga'
+  workspace: 'image' | 'manga' | 'reverse'
   mangaLeftOpen: boolean
 }
 
@@ -58,7 +58,7 @@ function loadPanelPrefs(): PanelPrefs {
       return {
         leftOpen: p.leftOpen !== false,
         historyOpen: p.historyOpen === true,
-        workspace: p.workspace === 'manga' ? 'manga' : 'image',
+        workspace: p.workspace === 'manga' || p.workspace === 'reverse' ? p.workspace : 'image',
         mangaLeftOpen: p.mangaLeftOpen !== false,
       }
     }
@@ -77,7 +77,7 @@ function persistPanelPrefs(prefs: PanelPrefs) {
   }
 }
 
-/** 工作区切换（生图工作台 / 漫画工作室），选择持久化在面板偏好里 */
+/** 工作区切换（生图 / 漫画 / 反推），选择持久化在面板偏好里 */
 export function persistWorkspace(workspace: PanelPrefs['workspace']) {
   const raw = localStorage.getItem(PANELS_KEY)
   let prefs: PanelPrefs
@@ -110,8 +110,8 @@ export interface AppState {
   leftOpen: boolean
   /** 漫画工作室左栏（项目列表）展开状态 */
   mangaLeftOpen: boolean
-  /** 当前工作区：生图工作台 / 漫画工作室 */
-  workspace: 'image' | 'manga'
+  /** 当前工作区：生图工作台 / 漫画工作室 / 反推重绘 */
+  workspace: 'image' | 'manga' | 'reverse'
   /** 窄屏（<lg）下的页签：生成面板 / 任务看板 */
   narrowView: 'generate' | 'board'
   customTemplates: CustomTemplate[]
@@ -487,7 +487,13 @@ class Store {
 
   /* ---------------- 提交与调度 ---------------- */
 
-  submitTask(prompt: string, params: GenParams, count: number, refImages?: Blob[]): SubmitTaskResult {
+  submitTask(
+    prompt: string,
+    params: GenParams,
+    count: number,
+    refImages?: Blob[],
+    meta?: { origin?: TaskRecord['origin']; reverseItemId?: string },
+  ): SubmitTaskResult {
     if (this.state.demo) return { ok: false, error: '演示模式不会调用真实端点' }
     const trimmed = prompt.trim()
     if (!trimmed) return { ok: false, error: '先输入提示词' }
@@ -526,6 +532,8 @@ class Store {
       imageIds,
       model,
       refImages: refs,
+      origin: meta?.origin,
+      reverseItemId: meta?.reverseItemId,
     }
     // 先更新内存，再持久化（图片含完整字段但无 Blob）
     this.set({

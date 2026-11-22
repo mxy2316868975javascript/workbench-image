@@ -20,6 +20,47 @@ export async function makeThumbBlob(blob: Blob): Promise<Blob | undefined> {
   }
 }
 
+/** 等比缩放并重编码；失败时退回原 Blob */
+async function resizeImageBlob(
+  blob: Blob,
+  maxEdge: number,
+  type: string,
+  quality: number,
+  background?: string,
+): Promise<Blob> {
+  try {
+    const bitmap = await createImageBitmap(blob)
+    const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height))
+    const w = Math.max(1, Math.round(bitmap.width * scale))
+    const h = Math.max(1, Math.round(bitmap.height * scale))
+    const canvas = new OffscreenCanvas(w, h)
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      bitmap.close()
+      return blob
+    }
+    if (background) {
+      ctx.fillStyle = background
+      ctx.fillRect(0, 0, w, h)
+    }
+    ctx.drawImage(bitmap, 0, 0, w, h)
+    bitmap.close()
+    return await canvas.convertToBlob({ type, quality })
+  } catch {
+    return blob
+  }
+}
+
+/** 反推用的视觉输入：最长边 1536 的 JPEG，控制 data URL 体积 */
+export function makeVisionBlob(blob: Blob): Promise<Blob> {
+  return resizeImageBlob(blob, 1536, 'image/jpeg', 0.85, '#ffffff')
+}
+
+/** 反推项目里保存/作为图生图参考的原图：最长边 2048 的 WebP */
+export function makeReverseSourceBlob(blob: Blob): Promise<Blob> {
+  return resizeImageBlob(blob, 2048, 'image/webp', 0.9)
+}
+
 /** 触发浏览器下载 */
 export function downloadBlobAs(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)

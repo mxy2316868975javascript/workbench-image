@@ -3,8 +3,17 @@
  * 四个 store：settings（键值）、tasks（批量任务）、images（单张图片，含 Blob）、mangaProjects（漫画项目）
  */
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
-import type { ComposerDraft, ImageRecord, MangaProject, MangaSettings, Settings, TaskRecord } from './types'
-import { DEFAULT_MANGA_SETTINGS, DEFAULT_PARAMS } from './types'
+import type {
+  ComposerDraft,
+  ImageRecord,
+  MangaProject,
+  MangaSettings,
+  ReverseProject,
+  Settings,
+  TaskRecord,
+  VisionSettings,
+} from './types'
+import { DEFAULT_MANGA_SETTINGS, DEFAULT_PARAMS, DEFAULT_VISION_SETTINGS } from './types'
 
 interface WorkbenchDB extends DBSchema {
   settings: { key: string; value: unknown }
@@ -355,6 +364,33 @@ export async function saveMangaSettings(s: MangaSettings): Promise<void> {
 
 export async function getRawMangaSettings(): Promise<MangaSettings | undefined> {
   return getKV<MangaSettings>('manga')
+}
+
+/* ---------------- 反推重绘 ---------------- */
+
+export async function loadVisionSettings(): Promise<VisionSettings> {
+  try {
+    const saved = (await getKV<Partial<VisionSettings>>('vision')) ?? {}
+    return { ...DEFAULT_VISION_SETTINGS, ...saved }
+  } catch {
+    return { ...DEFAULT_VISION_SETTINGS }
+  }
+}
+
+export async function saveVisionSettings(settings: VisionSettings): Promise<void> {
+  await setKV('vision', settings)
+}
+
+export async function loadReverseProject(): Promise<ReverseProject | undefined> {
+  return getKV<ReverseProject>('reverse-project')
+}
+
+export async function saveReverseProject(project: ReverseProject): Promise<void> {
+  await setKV('reverse-project', project)
+}
+
+export async function deleteReverseProject(): Promise<void> {
+  await deleteKV('reverse-project')
 }
 
 export async function putMangaProject(project: MangaProject): Promise<void> {

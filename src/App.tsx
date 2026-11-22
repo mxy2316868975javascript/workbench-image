@@ -13,6 +13,7 @@ import { SettingsDialog } from './components/SettingsDialog'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { TemplateDialog } from './components/TemplateDialog'
 import { MangaWorkspace } from './components/manga/MangaWorkspace'
+import { ReverseWorkspace } from './components/reverse/ReverseWorkspace'
 
 export default function App() {
   const { settingsLoaded, historyOpen, leftOpen, narrowView, tasks, taskOrder, workspace, demo } = useStore()
@@ -85,6 +86,10 @@ export default function App() {
           </button>
         </div>
         <main className="flex min-h-0 flex-col overflow-hidden lg:flex-row">
+          {/* 反推重绘：与生图/漫画互斥显示，保持挂载以保留上传与编辑状态 */}
+          <div className={`h-full min-h-0 w-full flex-col ${workspace === 'reverse' ? 'flex' : 'hidden'}`}>
+            <ReverseWorkspace />
+          </div>
           {/* 漫画工作室：与生图三栏互斥显示，保持挂载以保留草稿与滚动位置 */}
           <div className={`h-full min-h-0 w-full flex-col ${workspace === 'manga' ? 'flex' : 'hidden'}`}>
             <MangaWorkspace />

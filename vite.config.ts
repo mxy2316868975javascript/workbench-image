@@ -15,6 +15,9 @@ export default defineConfig(({ command, mode }) => {
   if (!env.RELAY_TARGET_TEXT && env.VITE_TEXT_BASE_URL?.startsWith('/api/relay-text')) {
     console.warn('[relay] 文本端点配置了 /api/relay-text，但没有设置 RELAY_TARGET_TEXT')
   }
+  if (!env.RELAY_TARGET_VISION && env.VITE_VISION_BASE_URL?.startsWith('/api/relay-vision')) {
+    console.warn('[relay] 视觉端点配置了 /api/relay-vision，但没有设置 RELAY_TARGET_VISION')
+  }
   // GitHub Pages 部署时用相对路径，避免硬编码仓库名；本地/普通静态托管仍用根路径
   const base = process.env.GITHUB_PAGES ? './' : '/'
   return {
@@ -25,6 +28,9 @@ export default defineConfig(({ command, mode }) => {
       llmRelayPlugin(env.RELAY_TARGET),
       ...(env.RELAY_TARGET_TEXT
         ? [llmRelayPlugin(env.RELAY_TARGET_TEXT, '/api/relay-text')]
+        : []),
+      ...(env.RELAY_TARGET_VISION
+        ? [llmRelayPlugin(env.RELAY_TARGET_VISION, '/api/relay-vision')]
         : []),
     ],
     server: { port: 5173, host: '127.0.0.1' },
