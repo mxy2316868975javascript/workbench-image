@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { llmRelayPlugin } from './server/relay-middleware'
 import { assertNoSecretEnv } from './server/env-guard'
+import { xhsImportPlugin } from './server/xhs-import'
 
 // 部分上游端点不返回 CORS 头，浏览器无法直连，
 // 开发/预览期通过 /api/relay（图片）和 /api/relay-text（文本）转发。
@@ -22,9 +23,16 @@ export default defineConfig(({ command, mode }) => {
   const base = process.env.GITHUB_PAGES ? './' : '/'
   return {
     base,
+    // 反推客户端据此判断是否值得先请求 /api/relay-vision：
+    // 没有配置 RELAY_TARGET_VISION 时直接走文本端点，避免先发一个必然 404 的请求。
+    define: {
+      __RELAY_VISION_CONFIGURED__: JSON.stringify(Boolean(env.RELAY_TARGET_VISION)),
+    },
     plugins: [
       react(),
       tailwindcss(),
+      // 反推模块的小红书链接导入：仅 dev / preview 生效，解析交给本机 ego-browser
+      xhsImportPlugin({ egoPath: env.EGO_BROWSER || undefined }),
       llmRelayPlugin(env.RELAY_TARGET),
       ...(env.RELAY_TARGET_TEXT
         ? [llmRelayPlugin(env.RELAY_TARGET_TEXT, '/api/relay-text')]

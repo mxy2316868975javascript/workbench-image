@@ -8,14 +8,16 @@ import {
   PanelRightClose,
   PanelRightOpen,
   ScanSearch,
+  ScanText,
   Settings,
   Sun,
   SunMoon,
   Wand2,
 } from 'lucide-react'
-import { store, useStore } from '../store/store'
-import { mangaStore, useMangaStore } from '../store/mangaStore'
-import { reverseStore, useReverseStore } from '../store/reverseStore'
+import { store, useStoreSelector } from '../store/store'
+import { mangaStore, useMangaStoreSelector } from '../store/mangaStore'
+import { reverseStore, useReverseStoreSelector } from '../store/reverseStore'
+import { useImageReverseStoreSelector } from '../store/imageReverseStore'
 import { useTheme, type ThemeMode } from '../theme/ThemeProvider'
 import { formatBytes } from '../lib/image-utils'
 
@@ -28,23 +30,56 @@ const THEME_OPTIONS: Array<{ mode: ThemeMode; icon: typeof Sun; title: string }>
 const WORKSPACES = [
   { id: 'image' as const, icon: Wand2, label: '生图', title: '生图工作台' },
   { id: 'manga' as const, icon: BookOpen, label: '漫画', title: '漫画工作室' },
-  { id: 'reverse' as const, icon: ScanSearch, label: '反推', title: '反推重绘' },
+  { id: 'reverse' as const, icon: ScanSearch, label: '反推重绘', title: '反推重绘' },
+  { id: 'image-reverse' as const, icon: ScanText, label: '图片反推', title: '图片反推' },
 ]
 
 export function TopBar() {
-  const { settings, storageUsage, settingsOpen, historyOpen, leftOpen, workspace } = useStore()
-  const { activeProjectId, projects, loaded: mangaLoaded, mangaSettingsOpen } = useMangaStore()
-  const {
-    settings: reverseSettings,
-    project: reverseProject,
-    settingsOpen: reverseSettingsOpen,
-  } = useReverseStore()
+  const { settings, storageUsage, settingsOpen, historyOpen, leftOpen, workspace } = useStoreSelector((state) => ({
+    settings: state.settings,
+    storageUsage: state.storageUsage,
+    settingsOpen: state.settingsOpen,
+    historyOpen: state.historyOpen,
+    leftOpen: state.leftOpen,
+    workspace: state.workspace,
+  }), (previous, next) =>
+    previous.settings === next.settings &&
+    previous.storageUsage === next.storageUsage &&
+    previous.settingsOpen === next.settingsOpen &&
+    previous.historyOpen === next.historyOpen &&
+    previous.leftOpen === next.leftOpen &&
+    previous.workspace === next.workspace,
+  )
+  const { activeProjectId, projects, loaded: mangaLoaded, mangaSettingsOpen } = useMangaStoreSelector((state) => ({
+    activeProjectId: state.activeProjectId,
+    projects: state.projects,
+    loaded: state.loaded,
+    mangaSettingsOpen: state.mangaSettingsOpen,
+  }), (previous, next) =>
+    previous.activeProjectId === next.activeProjectId &&
+    previous.projects === next.projects &&
+    previous.loaded === next.loaded &&
+    previous.mangaSettingsOpen === next.mangaSettingsOpen,
+  )
+  const { project: reverseProject, settingsOpen: reverseSettingsOpen, effectiveModel, effectiveModelSource } =
+    useReverseStoreSelector((state) => ({
+      project: state.project,
+      settingsOpen: state.settingsOpen,
+      effectiveModel: state.effectiveModel,
+      effectiveModelSource: state.effectiveModelSource,
+    }), (previous, next) =>
+      previous.project === next.project &&
+      previous.settingsOpen === next.settingsOpen &&
+      previous.effectiveModel === next.effectiveModel &&
+      previous.effectiveModelSource === next.effectiveModelSource,
+    )
+  const imageReverseItems = useImageReverseStoreSelector((state) => state.items)
   const { mode, setMode } = useTheme()
   const activeProject = activeProjectId ? projects[activeProjectId] : undefined
 
   const openWorkspaceSettings = () => {
     if (workspace === 'manga') mangaStore.openMangaSettings()
-    else if (workspace === 'reverse') reverseStore.openSettings()
+    else if (workspace === 'reverse' || workspace === 'image-reverse') reverseStore.openSettings()
     else store.openSettings()
   }
 
@@ -71,7 +106,7 @@ export function TopBar() {
         </div>
 
         {/* 工作区切换：生图工作台 / 漫画工作室 */}
-        <div className="flex rounded-lg border border-line p-0.5">
+        <div className="flex max-w-full overflow-x-auto rounded-lg border border-line p-0.5">
           {WORKSPACES.map(({ id, icon: Icon, label, title }) => (
             <button
               key={id}
@@ -92,14 +127,18 @@ export function TopBar() {
               ? activeProject?.title ?? (mangaLoaded ? '未选择项目' : '…')
               : workspace === 'reverse'
                 ? '反推重绘'
-                : '生图工作台'}
+                : workspace === 'image-reverse'
+                  ? '图片反推'
+                  : '生图工作台'}
           </div>
           <div className="truncate text-[11px] text-ink-3">
             {workspace === 'manga'
               ? `${activeProject?.scenes.length ?? 0} 格 · 数据仅存本浏览器`
               : workspace === 'reverse'
-                ? `${reverseSettings.visionModel || '未配置视觉模型'} · ${reverseProject?.items.length ?? 0} 张原图`
-                : `${settings.model} · 数据仅存本浏览器`}
+                ? `${effectiveModel ? `${effectiveModel} · ${effectiveModelSource === 'text' ? '文本' : '视觉'}` : '未配置反推模型'} · ${reverseProject?.items.length ?? 0} 张原图`
+                : workspace === 'image-reverse'
+                  ? `${effectiveModel ? `${effectiveModel} · ${effectiveModelSource === 'text' ? '文本' : '视觉'}` : '未配置反推模型'} · ${imageReverseItems.length} 张图片`
+                  : `${settings.model} · 数据仅存本浏览器`}
           </div>
         </div>
       </div>
@@ -140,11 +179,11 @@ export function TopBar() {
 
         <button
           onClick={openWorkspaceSettings}
-          title={workspace === 'manga' ? '漫画设置' : workspace === 'reverse' ? '反推设置' : '设置'}
+          title={workspace === 'manga' ? '漫画设置' : workspace === 'reverse' || workspace === 'image-reverse' ? '反推设置' : '设置'}
           className={`flex h-9 w-9 items-center justify-center rounded-lg border border-line transition-colors cursor-pointer ${
             (workspace === 'image' && settingsOpen) ||
             (workspace === 'manga' && mangaSettingsOpen) ||
-            (workspace === 'reverse' && reverseSettingsOpen)
+            ((workspace === 'reverse' || workspace === 'image-reverse') && reverseSettingsOpen)
               ? 'bg-accent-soft text-accent'
               : 'text-ink-2 hover:bg-hover hover:text-ink'
           }`}

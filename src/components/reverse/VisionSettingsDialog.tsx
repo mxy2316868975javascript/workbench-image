@@ -1,17 +1,24 @@
-/** 反推设置：独立视觉模型端点，与生图/漫画文本端点解耦 */
+/** 反推设置：视觉端点可选，文本端点自动复用漫画设置 */
 import { useEffect, useState } from 'react'
-import { PlugZap } from 'lucide-react'
+import { ExternalLink, PlugZap } from 'lucide-react'
 import { reverseStore, useReverseStore } from '../../store/reverseStore'
-import { fetchModels } from '../../lib/connection'
+import { store } from '../../store/store'
+import { mangaStore } from '../../store/mangaStore'
 import type { VisionSettings } from '../../lib/types'
-import { Button, Field, Modal } from '../ui'
+import { Badge, Button, Field, Modal } from '../ui'
 
 type TestState = { status: 'idle' | 'testing' | 'ok' | 'error'; message?: string }
 
 export function VisionSettingsDialog() {
-  const { settings, settingsOpen } = useReverseStore()
+  const {
+    settings,
+    settingsOpen,
+    effectiveModel,
+    effectiveModelSource,
+  } = useReverseStore()
   const [draft, setDraft] = useState<VisionSettings>(settings)
   const [test, setTest] = useState<TestState>({ status: 'idle' })
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     if (settingsOpen) {
@@ -22,19 +29,25 @@ export function VisionSettingsDialog() {
 
   const testConnection = async () => {
     setTest({ status: 'testing' })
-    const probe = await fetchModels(draft.visionBaseUrl, draft.visionApiKey)
-    if (probe.status === 'ok') {
-      setTest({
-        status: 'ok',
-        message: probe.models.length ? `连接正常，可用模型：${probe.models.join('、')}` : '连接正常',
-      })
-      return
+    const result = await reverseStore.testEffectiveModel()
+    setTest({ status: result.ok ? 'ok' : 'error', message: result.message })
+  }
+
+  const save = async (next: VisionSettings) => {
+    setSaving(true)
+    try {
+      await reverseStore.saveSettings({ ...next, visionBaseUrl: next.visionBaseUrl.trim(), visionModel: next.visionModel.trim() })
+    } catch (err) {
+      setTest({ status: 'error', message: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setSaving(false)
     }
-    if (probe.status === 'unknown') {
-      setTest({ status: 'ok', message: '端点可达，但未提供模型列表；模型必须支持图片输入' })
-      return
-    }
-    setTest({ status: 'error', message: `连接失败：${probe.message ?? '未知错误'}` })
+  }
+
+  const openTextSettings = () => {
+    reverseStore.closeSettings()
+    store.setWorkspace('manga')
+    mangaStore.openMangaSettings()
   }
 
   return (
@@ -45,11 +58,28 @@ export function VisionSettingsDialog() {
       width="max-w-lg"
     >
       <div className="flex flex-col gap-4">
-        <div className="rounded-lg bg-subtle px-3 py-2.5 text-xs leading-relaxed text-ink-2">
-          反推需要支持图片输入的视觉模型，走 <code>/chat/completions</code>。它和生图端点、漫画文本端点互不影响。
+        <div className="rounded-lg border border-line bg-subtle/40 px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-ink-3">当前实际反推模型</span>
+            <Badge tone={effectiveModel ? 'success' : 'warn'}>{effectiveModel || '未配置'}</Badge>
+          </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-ink-3">
+            {effectiveModelSource === 'text'
+              ? '来自「漫画」设置里的文本端点，图片分析自动回退到这里。'
+              : effectiveModelSource === 'vision'
+                ? '来自下面配置的视觉端点。'
+                : '还没有可用模型：可以配置下面的视觉端点，或在「漫画」设置里配置文本模型。'}
+          </p>
+          <Button variant="ghost" size="xs" className="mt-1.5" onClick={openTextSettings}>
+            <ExternalLink className="h-3 w-3" /> 修改文本模型
+          </Button>
         </div>
 
-        <Field label="视觉端点" hint="必须兼容 OpenAI chat/completions，模型需支持 image_url">
+        <div className="rounded-lg bg-subtle px-3 py-2.5 text-xs leading-relaxed text-ink-2">
+          视觉端点可选，走 <code>/chat/completions</code>，整组反推会一次发送多张图片。没有配置视觉模型，或本地 <code>/api/relay-vision</code> 没有设置 <code>RELAY_TARGET_VISION</code> 时，会直接使用「漫画」文本端点，不会先发一个 404 请求。文章策划始终使用文本端点。
+        </div>
+
+        <Field label="视觉端点" hint="留空或本地 relay 未启用时自动用文本端点">
           <input
             value={draft.visionBaseUrl}
             onChange={(e) => setDraft({ ...draft, visionBaseUrl: e.target.value })}
@@ -68,32 +98,39 @@ export function VisionSettingsDialog() {
           />
         </Field>
 
-        <Field label="视觉模型" hint="例如 gpt-4o-mini、qwen-vl-max 等支持图片输入的模型">
+        <Field label="视觉模型" hint="留空则只使用文本模型">
           <input
             value={draft.visionModel}
             onChange={(e) => setDraft({ ...draft, visionModel: e.target.value })}
-            placeholder="gpt-4o-mini"
+            placeholder="例如 gpt-4o、qwen-vl-max"
             className="p-2.5 text-[13px]"
           />
         </Field>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="default" onClick={() => void testConnection()} disabled={test.status === 'testing'}>
             <PlugZap className="h-4 w-4" />
-            {test.status === 'testing' ? '测试中…' : '测试连接'}
+            {test.status === 'testing' ? '测试中…' : '测试当前模型'}
           </Button>
           {test.status === 'ok' && <span className="text-xs text-success">{test.message}</span>}
           {test.status === 'error' && <span className="text-xs text-danger break-all">{test.message}</span>}
         </div>
+        <p className="-mt-2 text-[10px] leading-relaxed text-ink-3">
+          这里只验证当前端点可达；图片输入能力由「一起反推」本身验证。
+        </p>
 
-        <div className="flex justify-end gap-2 border-t border-line pt-3">
-          <Button variant="ghost" onClick={() => reverseStore.closeSettings()}>取消</Button>
+        <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-3">
           <Button
-            variant="primary"
-            disabled={!draft.visionBaseUrl.trim() || !draft.visionModel.trim()}
-            onClick={() => void reverseStore.saveSettings({ ...draft, visionBaseUrl: draft.visionBaseUrl.trim() })}
+            variant="ghost"
+            disabled={saving}
+            onClick={() => void save({ ...draft, visionModel: '', visionApiKey: '' })}
+            title="清空视觉模型，反推自动使用漫画文本模型"
           >
-            保存
+            改用文本端点
+          </Button>
+          <Button variant="ghost" onClick={() => reverseStore.closeSettings()}>取消</Button>
+          <Button variant="primary" disabled={saving} onClick={() => void save(draft)}>
+            {saving ? '保存中…' : '保存'}
           </Button>
         </div>
       </div>

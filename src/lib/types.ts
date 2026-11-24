@@ -318,13 +318,129 @@ export interface ReverseItem {
   updatedAt: number
 }
 
-/** 单项目自动保存：一个反推项目 = 一组原图 + 每张的 Prompt + 重绘参数 */
+/** 原创 IP：只用 AI 生成角色设定表，不接收上传；作为组图画面主角 */
+export type ReverseIpStatus = 'draft' | 'ready' | 'failed'
+
+export interface ReverseIpCharacter {
+  id: string
+  name: string
+  /** 一句话身份 / 物种 / 气质 */
+  brief: string
+  /** 脸、发型、体型、标志性特征 */
+  appearance: string
+  /** 服装、配饰 */
+  outfit: string
+  /** 主色与点缀色 */
+  colors: string
+  personality: string
+  /** 生成设定表时参考的画风；可留空 */
+  styleNote?: string
+  /** AI 生成的角色设定表，作为组图角色一致性的参考图 */
+  sheetBlob?: Blob
+  sheetMime?: string
+  /** 正在生成设定表的主 store 任务 */
+  sheetTaskId?: string
+  status: ReverseIpStatus
+  error?: string
+  createdAt: number
+  updatedAt: number
+}
+
+export type ImageReverseStatus = 'uploaded' | 'reversing' | 'ready' | 'failed'
+
+/** 独立「图片反推」模块的单张图片；不进入组图项目 */
+export interface ImageReverseItem {
+  id: string
+  sourceBlob: Blob
+  sourceThumb: Blob
+  prompt: string
+  analysis?: ReverseAnalysis
+  status: ImageReverseStatus
+  error?: string
+  warning?: string
+  createdAt: number
+  updatedAt: number
+}
+
+/** 独立图片反推的本地草稿：只保留当前列表，刷新后恢复 */
+export interface ImageReverseDraft {
+  version: 1
+  items: ImageReverseItem[]
+  updatedAt: number
+}
+
+/** 组图策划里的一段正文，一段对应后续一张配图 */
+export interface ReverseArticleSection {
+  id: string
+  title: string
+  text: string
+  /** 中文画面提示，给用户检查图文是否对应 */
+  imageHint: string
+  /** 图上中文短句，由模型直接画进图里；必须基于这一段正文 */
+  imageText: string
+  /** 英文单幅画面描述，直接进入生图 Prompt；必须基于这一段正文 */
+  imagePrompt: string
+  /** 最近一次组图生成任务；结果仍在主 tasks/images 里 */
+  taskId?: string
+}
+
+/** 关键词改写后的完整方案；和原文风格总结分开保存，互不覆盖 */
+export interface ReverseGroupPlan {
+  keywords: string
+  title: string
+  article: string
+  sections: ReverseArticleSection[]
+  /** 生图时使用的纯风格 Prompt 快照（来自项目 sharedPrompt） */
+  groupPrompt: string
+  /** 图上系列标题，显示在每张图顶部；不带书名号 */
+  imageSeriesTitle?: string
+  /** 新链路版本：3 表示两阶段生成、含 imagePrompt 和图上文案 */
+  promptVersion?: number
+  /** 画面方案生成时选中的原创 IP */
+  ipId?: string
+  /** 正文/分段最近一次修改时间；晚于 visualsGeneratedAt 时画面方案过期 */
+  articleUpdatedAt?: number
+  /** 画面方案最近一次生成时间 */
+  visualsGeneratedAt?: number
+  /** 最近一次组图生成使用的参数 */
+  generationParams?: GenParams
+  createdAt: number
+  updatedAt: number
+}
+
+/** 小红书/本地导入的来源信息，用于项目命名和页头识别 */
+export interface ReverseSourceNote {
+  title: string
+  author: string
+  url: string
+}
+
+/** 单项目自动保存：一组原图 + 整组原文风格总结 + 关键词组图策划 + 重绘参数 */
 export interface ReverseProject {
   version: 1
   id: string
   name: string
   items: ReverseItem[]
   params: GenParams
+  /** 整组一起反推得到的纯视觉风格 Prompt；不写入每张图的 prompt */
+  sharedPrompt?: string
+  /** 2 表示新链路：sharedPrompt 只含画风，不含原角色/场景；旧项目需重新一起反推 */
+  stylePromptVersion?: number
+  sharedAnalysis?: ReverseAnalysis
+  /** 当前项目选中的原创 IP；IP 库本身是全局的 */
+  selectedIpId?: string
+  /** 原文文案风格总结，用于关键词改写 */
+  articleStyle?: string
+  /** 从图中转录的原文，作为同风格文章的参考样本 */
+  sourceText?: string
+  /** 整组反推建议的配图数量 */
+  suggestedSections?: number
+  /** 原文风格最近一次更新时间，用于判断组图策划是否过期 */
+  styleUpdatedAt?: number
+  /** 关键词改写后的文章、分段和新组图 Prompt */
+  groupPlan?: ReverseGroupPlan
+  /** 来源笔记信息；从小红书导入时自动写入 */
+  sourceNote?: ReverseSourceNote
   createdAt: number
   updatedAt: number
 }

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, Check, ChevronDown, X } from 'lucide-react'
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import { isTopOverlay, pushOverlay, removeOverlay } from './overlay'
 
 type BtnVariant = 'primary' | 'default' | 'ghost' | 'danger' | 'subtle'
 
@@ -277,7 +278,6 @@ export function ProgressBar({ value, tone = 'accent' }: { value: number; tone?: 
 }
 
 /** 模态栈：只让最上层的 Modal 响应 Esc，避免嵌套弹窗一起关闭 */
-const modalStack: symbol[] = []
 
 export function Modal({
   open,
@@ -302,16 +302,15 @@ export function Modal({
   useEffect(() => {
     if (!open) return
     const id = idRef.current
-    modalStack.push(id)
+    pushOverlay(id)
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || modalStack[modalStack.length - 1] !== id) return
+      if (e.key !== 'Escape' || !isTopOverlay(id)) return
       e.preventDefault()
       onCloseRef.current()
     }
     window.addEventListener('keydown', onKey)
     return () => {
-      const i = modalStack.lastIndexOf(id)
-      if (i >= 0) modalStack.splice(i, 1)
+      removeOverlay(id)
       window.removeEventListener('keydown', onKey)
     }
   }, [open])

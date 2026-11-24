@@ -4,6 +4,8 @@
  * 历史图片在内存里只保留元数据 + 缩略 Blob，完整 Blob 按需从库里取。
  */
 import { useSyncExternalStore } from 'react'
+import { useExternalStoreSelector } from './selector'
+import type { MainStorePort } from './ports'
 import type {
   ConnectionState,
   CustomTemplate,
@@ -15,8 +17,8 @@ import type {
   TaskRecord,
   StorageUsage,
 } from '../lib/types'
+import { cleanupRemovedLibraryCaches, loadSettings, saveSettings as dbSaveSettings } from '../lib/db'
 import {
-  cleanupRemovedLibraryCaches,
   clearAllData,
   deleteImage as dbDeleteImage,
   deleteTask as dbDeleteTask,
@@ -24,14 +26,13 @@ import {
   getImage as dbGetImage,
   getImagesByTask,
   listTasks,
-  loadSettings,
   putImage,
   putTask,
-  saveSettings as dbSaveSettings,
   sweepStaleImages,
-} from '../lib/db'
-import { generateOne } from '../lib/generator'
-import { downloadBlobAs, makeThumbBlob, uid } from '../lib/image-utils'
+} from '../lib/db/tasks-images'
+import { downloadBlobAs } from '../lib/image-utils'
+import { buildTaskSubmission } from './task-submission'
+import { runImageJob as runImageJobWorkflow } from './image-job-runner'
 import { createBackup, parseBackup, restoreBackup, type BackupCounts } from '../lib/backup'
 import { fetchModels } from '../lib/connection'
 import { createDemoState, DEMO_PROMPT, DEMO_SETTINGS, isDemoMode } from '../lib/demo'
@@ -46,7 +47,7 @@ const PANELS_KEY = 'image-workbench-panels'
 interface PanelPrefs {
   leftOpen: boolean
   historyOpen: boolean
-  workspace: 'image' | 'manga' | 'reverse'
+  workspace: 'image' | 'manga' | 'reverse' | 'image-reverse'
   mangaLeftOpen: boolean
 }
 
@@ -58,7 +59,7 @@ function loadPanelPrefs(): PanelPrefs {
       return {
         leftOpen: p.leftOpen !== false,
         historyOpen: p.historyOpen === true,
-        workspace: p.workspace === 'manga' || p.workspace === 'reverse' ? p.workspace : 'image',
+        workspace: p.workspace === 'manga' || p.workspace === 'reverse' || p.workspace === 'image-reverse' ? p.workspace : 'image',
         mangaLeftOpen: p.mangaLeftOpen !== false,
       }
     }
@@ -110,8 +111,8 @@ export interface AppState {
   leftOpen: boolean
   /** 漫画工作室左栏（项目列表）展开状态 */
   mangaLeftOpen: boolean
-  /** 当前工作区：生图工作台 / 漫画工作室 / 反推重绘 */
-  workspace: 'image' | 'manga' | 'reverse'
+  /** 当前工作区：生图工作台 / 漫画工作室 / 反推重绘 / 图片反推 */
+  workspace: 'image' | 'manga' | 'reverse' | 'image-reverse'
   /** 窄屏（<lg）下的页签：生成面板 / 任务看板 */
   narrowView: 'generate' | 'board'
   customTemplates: CustomTemplate[]
@@ -453,18 +454,18 @@ class Store {
   /* ---------------- 提示词模板 ---------------- */
 
   async loadCustomTemplates() {
-    const { listCustomTemplates } = await import('../lib/db')
+    const { listCustomTemplates } = await import('../lib/db/templates')
     this.set({ customTemplates: await listCustomTemplates() })
   }
 
   async saveCustomTemplate(t: CustomTemplate) {
-    const { putCustomTemplate } = await import('../lib/db')
+    const { putCustomTemplate } = await import('../lib/db/templates')
     await putCustomTemplate(t)
     await this.loadCustomTemplates()
   }
 
   async removeCustomTemplate(id: string) {
-    const { deleteCustomTemplate } = await import('../lib/db')
+    const { deleteCustomTemplate } = await import('../lib/db/templates')
     await deleteCustomTemplate(id)
     await this.loadCustomTemplates()
   }
@@ -495,54 +496,22 @@ class Store {
     meta?: { origin?: TaskRecord['origin']; reverseItemId?: string },
   ): SubmitTaskResult {
     if (this.state.demo) return { ok: false, error: '演示模式不会调用真实端点' }
-    const trimmed = prompt.trim()
-    if (!trimmed) return { ok: false, error: '先输入提示词' }
-    const n = Math.min(10, Math.max(1, Math.round(count)))
-    const refs = refImages?.length ? refImages : undefined
     const model = this.state.settings.model
-    const now = Date.now()
-    const taskId = uid('t_')
-    const imageIds: string[] = []
-    const images = { ...this.state.images }
-    for (let i = 0; i < n; i++) {
-      const id = uid('i_')
-      imageIds.push(id)
-      images[id] = {
-        id,
-        taskId,
-        prompt: trimmed,
-        params,
-        status: 'pending',
-        progress: 0,
-        phase: '排队中',
-        model,
-        isEdit: !!refs,
-        retryCount: 0,
-        createdAt: now,
-        logs: [],
-      }
-    }
-    const task: TaskRecord = {
-      id: taskId,
-      prompt: trimmed,
-      params,
-      count: n,
-      status: 'running',
-      createdAt: now,
-      imageIds,
-      model,
-      refImages: refs,
-      origin: meta?.origin,
-      reverseItemId: meta?.reverseItemId,
+    const built = buildTaskSubmission({ prompt, params, count, refImages, model, meta })
+    const task = built.task
+    const imageIds = task.imageIds
+    const images = {
+      ...this.state.images,
+      ...Object.fromEntries(built.images.map((image) => [image.id, image])),
     }
     // 先更新内存，再持久化（图片含完整字段但无 Blob）
     this.set({
       images,
-      tasks: { ...this.state.tasks, [taskId]: task },
-      taskOrder: [taskId, ...this.state.taskOrder],
-      activeTaskId: taskId,
+      tasks: { ...this.state.tasks, [task.id]: task },
+      taskOrder: [task.id, ...this.state.taskOrder],
+      activeTaskId: task.id,
     })
-    this.log('info', `提交任务：${n} 张图${refs ? '（图生图）' : ''}（模型 ${model}，并发上限 ${this.state.settings.concurrency}）·「${excerpt(trimmed, 24)}」`)
+    this.log('info', `提交任务：${task.count} 张图${task.refImages ? '（图生图）' : ''}（模型 ${model}，并发上限 ${this.state.settings.concurrency}）·「${excerpt(task.prompt, 24)}」`)
     // 窄屏下提交后自动切到看板，便于观察进度
     if (window.innerWidth < 1024) this.set({ narrowView: 'board' })
     // 先持久化，再入队，避免 pending/generating 写库乱序
@@ -572,17 +541,17 @@ class Store {
             }
           }
         }
-        const current = this.state.tasks[taskId]
+        const current = this.state.tasks[task.id]
         this.set({
           images: nextImages,
           tasks: current
-            ? { ...this.state.tasks, [taskId]: { ...current, status: 'failed', finishedAt: Date.now() } }
+            ? { ...this.state.tasks, [task.id]: { ...current, status: 'failed', finishedAt: Date.now() } }
             : this.state.tasks,
         })
         this.refreshStorage()
       }
     })()
-    return { ok: true, taskId }
+    return { ok: true, taskId: task.id }
   }
 
   private enqueueImage(imageId: string, attempt = 1) {
@@ -615,7 +584,6 @@ class Store {
     const controller = new AbortController()
     this.internal.aborts.set(imageId, controller)
 
-    // 更新为生成中（内存 + 落库）
     const generating: ImageRecord = {
       ...rec,
       status: 'generating',
@@ -628,88 +596,22 @@ class Store {
     this.log('info', `#${ordinal(rec)} 开始生成（第 ${attempt} 次尝试）`, imageId)
 
     try {
-      const result = await generateOne({
-        settings: this.state.settings,
-        prompt: rec.prompt,
-        params: rec.params,
+      await runImageJobWorkflow({
+        image: rec,
+        task,
+        attempt,
+        startedAt,
         signal: controller.signal,
-        referenceImages: task?.refImages,
-        log: (level, text) => this.log(level, text, imageId),
-        onProgress: (progress, phase) => this.updateProgress(imageId, progress, phase),
-        onPartial: () => { /* 当前端点无局部帧，预留 */ },
+        getSettings: () => this.state.settings,
+        getCurrentImage: (id) => this.state.images[id],
+        patchImage: (image) => this.patchImage(image),
+        updateProgress: (id, progress, phase) => this.updateProgress(id, progress, phase),
+        putImage,
+        refreshTaskStatus: (id) => this.refreshTaskStatus(id),
+        refreshStorage: () => this.refreshStorage(),
+        log: (level, text, id) => this.log(level, text, id),
+        enqueueRetry: (id, nextAttempt) => this.enqueueImage(id, nextAttempt),
       })
-
-      if (!this.state.images[imageId]) return // 运行中被删除
-      const thumbBlob = await makeThumbBlob(result.blob)
-      const done: ImageRecord = {
-        ...this.state.images[imageId],
-        status: 'done',
-        progress: 100,
-        phase: '完成',
-        blob: result.blob,
-        thumbBlob,
-        mime: result.mime,
-        width: result.width,
-        height: result.height,
-        revisedPrompt: result.revisedPrompt,
-        usage: result.usage,
-        remoteUrl: result.remoteUrl,
-        durationMs: Date.now() - startedAt,
-        doneAt: Date.now(),
-        error: undefined,
-      }
-      // 内存里剥离完整 Blob（缩略图足够渲染），完整 Blob 只存 IndexedDB
-      this.patchImage({ ...done, blob: undefined })
-      void (async () => {
-        await putImage(done)
-        this.refreshTaskStatus(rec.taskId)
-        this.refreshStorage()
-      })()
-    } catch (err) {
-      if (!this.state.images[imageId]) return // 运行中被删除
-      const aborted = (err as Error)?.name === 'AbortError'
-      if (aborted) {
-        const cancelled: ImageRecord = {
-          ...this.state.images[imageId],
-          status: 'cancelled',
-          phase: '已取消',
-          doneAt: Date.now(),
-          durationMs: Date.now() - startedAt,
-        }
-        this.patchImage(cancelled)
-        void putImage(cancelled).then(() => this.refreshTaskStatus(rec.taskId))
-      } else {
-        const canAutoRetry = this.state.settings.autoRetry && attempt === 1
-        if (canAutoRetry) {
-          const msg = err instanceof Error ? err.message : String(err)
-          this.log('warn', `失败，将自动重试（1.5s 后）：${msg}`, imageId)
-          const retrying: ImageRecord = {
-            ...this.state.images[imageId],
-            status: 'pending',
-            progress: 0,
-            phase: '等待重试',
-            retryCount: attempt,
-            error: msg,
-          }
-          this.patchImage(retrying)
-          void putImage(retrying)
-          setTimeout(() => {
-            if (this.state.images[imageId]?.status === 'pending') this.enqueueImage(imageId, attempt + 1)
-          }, 1500)
-        } else {
-          const msg = err instanceof Error ? err.message : String(err)
-          const failed: ImageRecord = {
-            ...this.state.images[imageId],
-            status: 'failed',
-            phase: '失败',
-            error: msg,
-            doneAt: Date.now(),
-            durationMs: Date.now() - startedAt,
-          }
-          this.patchImage(failed)
-          void putImage(failed).then(() => this.refreshTaskStatus(rec.taskId))
-        }
-      }
     } finally {
       this.internal.aborts.delete(imageId)
       this.releaseSlot()
@@ -1042,8 +944,27 @@ function ordinal(rec: ImageRecord) {
 
 export const store = new Store()
 
+/** 给漫画、反推等业务 Store 使用的最小主生图能力适配器。 */
+export const mainStorePort: MainStorePort = {
+  isDemo: () => store.getState().demo,
+  getSettings: () => store.getState().settings,
+  getTask: (id) => store.getState().tasks[id],
+  getImage: (id) => store.getState().images[id],
+  log: (level, text, imageId) => store.log(level, text, imageId),
+  submitTask: (prompt, params, count, refImages, meta) => store.submitTask(prompt, params, count, refImages, meta),
+  cancelTask: (taskId) => store.cancelTask(taskId),
+  getFullImage: (imageId) => store.getFullImage(imageId),
+}
+
 /* ---------------- React 绑定 ---------------- */
 
 export function useStore(): AppState {
   return useSyncExternalStore(store.subscribe, store.getState)
+}
+
+export function useStoreSelector<Selected>(
+  selector: (state: AppState) => Selected,
+  equality?: (previous: Selected, next: Selected) => boolean,
+): Selected {
+  return useExternalStoreSelector(store, selector, equality)
 }

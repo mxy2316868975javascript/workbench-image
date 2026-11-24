@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Images, Wand2 } from 'lucide-react'
-import { store, useStore } from './store/store'
+import { store, useStoreSelector } from './store/store'
 import { mangaStore } from './store/mangaStore'
 import { ThemeProvider } from './theme/ThemeProvider'
 import { TopBar } from './components/TopBar'
@@ -14,11 +14,35 @@ import { ConfirmDialog } from './components/ConfirmDialog'
 import { TemplateDialog } from './components/TemplateDialog'
 import { MangaWorkspace } from './components/manga/MangaWorkspace'
 import { ReverseWorkspace } from './components/reverse/ReverseWorkspace'
+import { ImageReverseWorkspace } from './components/reverse/ImageReverseWorkspace'
+import { VisionSettingsDialog } from './components/reverse/VisionSettingsDialog'
+import { GlobalLauncher, LauncherPageView } from './components/launcher'
+import type { LauncherPageId } from './components/launcher'
 
 export default function App() {
-  const { settingsLoaded, historyOpen, leftOpen, narrowView, tasks, taskOrder, workspace, demo } = useStore()
+  const { settingsLoaded, historyOpen, leftOpen, narrowView, workspace, demo } = useStoreSelector((state) => ({
+    settingsLoaded: state.settingsLoaded,
+    historyOpen: state.historyOpen,
+    leftOpen: state.leftOpen,
+    narrowView: state.narrowView,
+    workspace: state.workspace,
+    demo: state.demo,
+  }), (previous, next) =>
+    previous.settingsLoaded === next.settingsLoaded &&
+    previous.historyOpen === next.historyOpen &&
+    previous.leftOpen === next.leftOpen &&
+    previous.narrowView === next.narrowView &&
+    previous.workspace === next.workspace &&
+    previous.demo === next.demo,
+  )
+  const runningCount = useStoreSelector((state) =>
+    state.taskOrder.reduce((count, id) => count + (state.tasks[id]?.status === 'running' ? 1 : 0), 0),
+  )
 
   const [slowOpen, setSlowOpen] = useState(false)
+  // 占位页面与悬浮菜单状态；页面覆盖 main，不占用 workspace 枚举
+  const [launcherPage, setLauncherPage] = useState<LauncherPageId | null>(null)
+  const [launcherMenuOpen, setLauncherMenuOpen] = useState(false)
 
   useEffect(() => {
     void store.init()
@@ -33,7 +57,11 @@ export default function App() {
   }, [settingsLoaded])
 
   // 窄屏页签：看板上是否有进行中的任务（角标提示）
-  const runningCount = taskOrder.filter((id) => tasks[id]?.status === 'running').length
+
+  // 切换工作区时退出占位页面，避免页面盖住刚切过去的工作区
+  useEffect(() => {
+    setLauncherPage(null)
+  }, [workspace])
 
   if (!settingsLoaded) {
     return (
@@ -62,7 +90,7 @@ export default function App() {
           )}
         </div>
         {/* 窄屏页签（生成 / 看板），面板全高互斥显示，避免挤压重叠；仅生图工作台显示 */}
-        <div className={`shrink-0 border-b border-line bg-panel lg:hidden ${workspace === 'image' ? 'flex' : 'hidden'}`}>
+        <div className={`shrink-0 border-b border-line bg-panel lg:hidden ${workspace === 'image' && !launcherPage ? 'flex' : 'hidden'}`}>
           <button
             onClick={() => store.setNarrowView('generate')}
             className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 text-[13px] font-medium transition-colors cursor-pointer ${
@@ -85,10 +113,14 @@ export default function App() {
             )}
           </button>
         </div>
-        <main className="flex min-h-0 flex-col overflow-hidden lg:flex-row">
+        <main className="relative flex min-h-0 flex-col overflow-hidden lg:flex-row">
           {/* 反推重绘：与生图/漫画互斥显示，保持挂载以保留上传与编辑状态 */}
           <div className={`h-full min-h-0 w-full flex-col ${workspace === 'reverse' ? 'flex' : 'hidden'}`}>
             <ReverseWorkspace />
+          </div>
+          {/* 图片反推：独立上传 → Prompt 模块，保持挂载以保留草稿和预览状态 */}
+          <div className={`h-full min-h-0 w-full flex-col ${workspace === 'image-reverse' ? 'flex' : 'hidden'}`}>
+            <ImageReverseWorkspace />
           </div>
           {/* 漫画工作室：与生图三栏互斥显示，保持挂载以保留草稿与滚动位置 */}
           <div className={`h-full min-h-0 w-full flex-col ${workspace === 'manga' ? 'flex' : 'hidden'}`}>
@@ -129,6 +161,15 @@ export default function App() {
               <HistoryPanel />
             </div>
           </div>
+
+          {/* 占位页面：覆盖主区域，保留顶栏与日志栏；返回后原工作区状态不变 */}
+          {launcherPage && (
+            <LauncherPageView
+              page={launcherPage}
+              onBack={() => setLauncherPage(null)}
+              escapeDisabled={launcherMenuOpen}
+            />
+          )}
         </main>
         <LogConsole />
 
@@ -149,7 +190,14 @@ export default function App() {
 
         <Lightbox />
         <SettingsDialog />
+        <VisionSettingsDialog />
         <TemplateDialog />
+        {/* 悬浮入口与全局 IP 库；放在 ConfirmDialog 之前，删除确认框才能盖在 IP 库之上 */}
+        <GlobalLauncher
+          page={launcherPage}
+          onPageChange={setLauncherPage}
+          onMenuOpenChange={setLauncherMenuOpen}
+        />
         <ConfirmDialog />
       </div>
     </ThemeProvider>

@@ -8,7 +8,7 @@ import { downloadBlobAs } from '../../lib/image-utils'
 import { SHOT_OPTIONS } from '../../lib/types'
 import type { MangaScene } from '../../lib/types'
 import { Badge, Button } from '../ui'
-import { BlobImage } from './blob-image'
+import { AsyncImage } from '../viewer'
 
 export function StoryboardStep() {
   const { activeProjectId, projects } = useMangaStore()
@@ -93,7 +93,7 @@ function SceneTile({ scene, index }: { scene: MangaScene; index: number }) {
         className={`relative aspect-[3/2] w-full bg-subtle ${scene.status === 'done' ? 'cursor-zoom-in' : 'cursor-default'}`}
       >
         {scene.status === 'done' ? (
-          <BlobImage blob={scene.thumbBlob ?? scene.imageBlob} alt={`分镜 ${index + 1}`} className="h-full w-full object-cover" />
+          <AsyncImage blob={scene.thumbBlob ?? scene.imageBlob} alt={`分镜 ${index + 1}`} className="h-full w-full object-cover" />
         ) : busy ? (
           <div className="shimmer absolute inset-0 flex flex-col items-center justify-center gap-2 text-accent">
             <Loader2 className="h-6 w-6 animate-spin" />

@@ -12,7 +12,7 @@ import {
   HUASHU_KV_KEY,
   type HuashuStyle,
 } from '../lib/huashu'
-import { getKV, setKV } from '../lib/db'
+import { getKV, setKV } from '../lib/db/kv'
 import { Button, Select } from './ui'
 
 type LoadState =

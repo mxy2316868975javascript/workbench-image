@@ -12,7 +12,7 @@ import {
   renderHandDrawnPrompt,
   type HandDrawnStyle,
 } from '../lib/handdrawn'
-import { getKV, setKV } from '../lib/db'
+import { getKV, setKV } from '../lib/db/kv'
 import { Button, Select } from './ui'
 
 type LoadState =

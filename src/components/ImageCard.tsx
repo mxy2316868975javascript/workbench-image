@@ -14,6 +14,7 @@ import {
 import type { ImageRecord } from '../lib/types'
 import { store } from '../store/store'
 import { downloadBlobAs, formatDuration } from '../lib/image-utils'
+import { AsyncImage } from './viewer'
 
 const ASPECT: Record<string, string> = {
   '1024x1024': 'aspect-square',
@@ -149,18 +150,9 @@ function DoneBody({
   selectionMode: boolean
   onPreview: () => void
 }) {
-  const [url, setUrl] = useState<string>()
-
-  useEffect(() => {
-    if (!image.thumbBlob) return
-    const u = URL.createObjectURL(image.thumbBlob)
-    setUrl(u)
-    return () => URL.revokeObjectURL(u)
-  }, [image.thumbBlob])
-
   return (
     <>
-      {url && <img src={url} alt={image.prompt} className="h-full w-full object-cover" draggable={false} />}
+      <AsyncImage blob={image.thumbBlob} alt={image.prompt} className="h-full w-full object-cover" />
       {/* 整卡可点预览（批量选择模式下整卡用于切换选中，不显示预览遮罩） */}
       {!selectionMode && (
         <button

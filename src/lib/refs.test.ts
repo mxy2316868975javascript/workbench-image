@@ -54,10 +54,10 @@ describe('参考图约束', () => {
     ).toMatchObject({ ok: false })
   })
 
-  it('反推模块最多接受 10 张图片', () => {
+  it('反推项目不再按数量截断', () => {
     const existing = Array.from({ length: MAX_REVERSE_COUNT }, (_, i) => file(`old-${i}.png`, 'image/png'))
     const result = normalizeReverseFiles([file('extra.png', 'image/png')], existing)
-    expect(result.accepted).toHaveLength(0)
-    expect(result.rejected[0].reason).toBe(`最多 ${MAX_REVERSE_COUNT} 张`)
+    expect(result.accepted).toHaveLength(1)
+    expect(result.rejected).toHaveLength(0)
   })
 })

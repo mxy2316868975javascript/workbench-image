@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { BookMarked, BookOpen, Brush, Check, Palette, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react'
-import { store, useStore } from '../store/store'
+import { store, useStoreSelector } from '../store/store'
 import { getAllTemplates, renderCustomTemplate } from '../lib/templates'
 import type { CustomTemplate, TemplateField } from '../lib/types'
 import { uid } from '../lib/image-utils'
@@ -15,7 +15,8 @@ import { Cc2LibraryBrowser } from './Cc2LibraryBrowser'
 import { WyGalleryBrowser } from './WyGalleryBrowser'
 
 export function TemplateDialog() {
-  const { templateDialogOpen, customTemplates } = useStore()
+  const templateDialogOpen = useStoreSelector((state) => state.templateDialogOpen)
+  const customTemplates = useStoreSelector((state) => state.customTemplates)
   const templates = useMemo(() => getAllTemplates(customTemplates), [customTemplates])
 
   const [selectedId, setSelectedId] = useState(templates[0]?.id)

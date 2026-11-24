@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { parseReversePromptText, reversePromptFromImage, REVERSE_SYSTEM_PROMPT } from './vision'
+import {
+  parseReversePromptText,
+  reversePromptFromImage,
+  reversePromptFromImages,
+  REVERSE_GROUP_SYSTEM_PROMPT,
+  REVERSE_SYSTEM_PROMPT,
+} from './vision'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -40,6 +46,11 @@ describe('parseReversePromptText', () => {
   it('系统提示词包含 JSON 结构要求', () => {
     expect(REVERSE_SYSTEM_PROMPT).toContain('"prompt"')
     expect(REVERSE_SYSTEM_PROMPT).toContain('"analysis"')
+    expect(REVERSE_GROUP_SYSTEM_PROMPT).toContain('articleStyle')
+    expect(REVERSE_GROUP_SYSTEM_PROMPT).toContain('sourceText')
+    expect(REVERSE_GROUP_SYSTEM_PROMPT).toContain('纯视觉风格')
+    expect(REVERSE_GROUP_SYSTEM_PROMPT).toContain('禁止出现具体角色')
+    expect(REVERSE_GROUP_SYSTEM_PROMPT).toContain('单幅插画')
   })
 })
 
@@ -71,6 +82,62 @@ describe('reversePromptFromImage', () => {
       'http://127.0.0.1:9999/v1/chat/completions',
       expect.objectContaining({ method: 'POST' }),
     )
+  })
+
+  it('整组图片一次请求并保留每个 image_url', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as {
+        messages: Array<{ content: Array<{ type: string }> }>
+      }
+      const parts = body.messages[1].content
+      expect(parts.filter((part) => part.type === 'image_url')).toHaveLength(3)
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ prompt: 'shared style', articleStyle: '克制叙事', sourceText: '标题', suggestedSections: 7 }) } }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await reversePromptFromImages(
+      [new Blob(['1'], { type: 'image/png' }), new Blob(['2'], { type: 'image/png' }), new Blob(['3'], { type: 'image/png' })],
+      { visionBaseUrl: 'http://127.0.0.1:9999/v1', visionApiKey: 'k', visionModel: 'm' },
+    )
+    expect(result.prompt).toBe('shared style')
+    expect(result.articleStyle).toBe('克制叙事')
+    expect(result.suggestedSections).toBe(7)
+    expect(result.stylePromptVersion).toBe(2)
+  })
+
+  it('整组 data URL 超过上限时拒绝请求', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const huge = new Blob([new Uint8Array(10 * 1024 * 1024)], { type: 'image/png' })
+    await expect(
+      reversePromptFromImages(
+        [huge, huge],
+        { visionBaseUrl: 'http://127.0.0.1:9999/v1', visionApiKey: 'k', visionModel: 'm' },
+      ),
+    ).rejects.toThrow('这组图片压缩后仍然过大')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('整组 finish_reason=length 时明确提示截断，而不是笼统的空内容', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({ choices: [{ finish_reason: 'length', message: { content: '' } }] }),
+          { status: 200 },
+        ),
+      ),
+    )
+    await expect(
+      reversePromptFromImages(
+        [new Blob(['x'], { type: 'image/png' })],
+        { visionBaseUrl: 'http://127.0.0.1:9999/v1', visionApiKey: 'k', visionModel: 'm' },
+      ),
+    ).rejects.toThrow(/截断/)
   })
 
   it('上游非 2xx 时抛出可读错误', async () => {

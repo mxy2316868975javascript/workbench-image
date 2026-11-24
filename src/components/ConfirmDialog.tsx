@@ -1,10 +1,10 @@
 /** 删除类操作的统一确认弹窗（内容由 store.confirmRequest 驱动） */
 import { Trash2 } from 'lucide-react'
-import { store, useStore } from '../store/store'
+import { store, useStoreSelector } from '../store/store'
 import { Button, Modal } from './ui'
 
 export function ConfirmDialog() {
-  const { confirmRequest } = useStore()
+  const confirmRequest = useStoreSelector((state) => state.confirmRequest)
   if (!confirmRequest) return null
   return (
     <Modal open onClose={() => store.cancelConfirm()} title={confirmRequest.title} width="max-w-md">

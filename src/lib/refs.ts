@@ -109,7 +109,6 @@ export function normalizeReverseFiles(
   const list = Array.from(files as ArrayLike<File>)
   const accepted: Blob[] = []
   const rejected: RefReject[] = []
-  let count = existing.length
   let totalBytes = existing.reduce((n, b) => n + b.size, 0)
 
   for (const f of list) {
@@ -127,16 +126,11 @@ export function normalizeReverseFiles(
       rejected.push({ name, reason: '仅支持 PNG / JPEG / WebP' })
       continue
     }
-    if (count >= MAX_REVERSE_COUNT) {
-      rejected.push({ name, reason: `最多 ${MAX_REVERSE_COUNT} 张` })
-      continue
-    }
     if (totalBytes + coerced.size > MAX_REVERSE_TOTAL_BYTES) {
       rejected.push({ name, reason: `图片总大小不能超过 ${Math.round(MAX_REVERSE_TOTAL_BYTES / 1024 / 1024)}MB` })
       continue
     }
     accepted.push(coerced)
-    count++
     totalBytes += coerced.size
   }
 

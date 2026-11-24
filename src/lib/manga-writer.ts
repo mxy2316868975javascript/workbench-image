@@ -8,8 +8,8 @@
  *  1. streamScriptDoc —— 流式生成 Markdown 场次剧本
  *  2. scenesFromScriptDoc —— 把剧本全部场次切分为结构化分镜格（JSON，容错解析）
  */
-import { sseEvents } from './sse'
-import { extractJson, readApiError } from './llm'
+import { extractJson } from './llm'
+import { requestChatJson, streamChat } from './chat-client'
 import { SHOT_OPTIONS } from './types'
 import type { MangaCharacter, MangaSettings } from './types'
 
@@ -165,31 +165,21 @@ function assertNotTruncated(reason: string | undefined): void {
 
 /** 非流式对话：返回完整文本（检查 finish_reason） */
 async function chatOnce(opts: ChatRequestOptions): Promise<string> {
-  const base = opts.textSettings.textBaseUrl.replace(/\/+$/, '')
-  const res = await fetch(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${opts.textSettings.textApiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: opts.textSettings.textModel,
-      messages: [
-        { role: 'system', content: opts.system },
-        { role: 'user', content: opts.user },
-      ],
-      temperature: 0.7,
-      max_tokens: SCRIPT_MAX_TOKENS,
-      stream: false,
-    }),
+  const choice = await requestChatJson({
+    baseUrl: opts.textSettings.textBaseUrl,
+    apiKey: opts.textSettings.textApiKey,
+    model: opts.textSettings.textModel,
+    messages: [
+      { role: 'system', content: opts.system },
+      { role: 'user', content: opts.user },
+    ],
+    temperature: 0.7,
+    maxTokens: SCRIPT_MAX_TOKENS,
     signal: opts.signal,
   })
-  if (!res.ok) throw new Error(await readApiError(res))
-  const json = await res.json()
-  const choice = json?.choices?.[0]
-  const content: string | undefined = choice?.message?.content
+  const content = typeof choice.content === 'string' ? choice.content : undefined
   if (!content) throw new Error('模型未返回文本内容')
-  assertNotTruncated(choice?.finish_reason)
+  assertNotTruncated(choice.finishReason)
   return content
 }
 
@@ -209,46 +199,25 @@ export interface StreamScriptOptions extends ScriptContext {
 
 /** 流式生成 Markdown 场次剧本；返回完整文本 */
 export async function streamScriptDoc(opts: StreamScriptOptions): Promise<string> {
-  const base = opts.textSettings.textBaseUrl.replace(/\/+$/, '')
-  const res = await fetch(`${base}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${opts.textSettings.textApiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: opts.textSettings.textModel,
-      messages: [
-        { role: 'system', content: buildScriptSystemPrompt() },
-        { role: 'user', content: buildScriptUserPrompt(opts, opts.userPrompt ?? '', opts.currentDoc) },
-      ],
-      temperature: 0.7,
-      max_tokens: SCRIPT_MAX_TOKENS,
-      stream: true,
-    }),
-    signal: opts.signal,
-  })
-  if (!res.ok) throw new Error(await readApiError(res))
-  if (!res.body) throw new Error('端点未返回流式响应体')
-
   let full = ''
   let finishReason: string | undefined
-  for await (const ev of sseEvents(res.body)) {
-    if (ev.data === '[DONE]') break
-    if (!ev.data) continue
-    let json: any
-    try { json = JSON.parse(ev.data) } catch { continue }
-    if (json?.error) throw new Error(json.error?.message ?? '端点返回错误')
-    const choice = json?.choices?.[0]
-    if (choice?.finish_reason) finishReason = choice.finish_reason
-    // 推理模型的思考增量：不进正文，回调给 UI 显示进度
-    const reasoning: string | undefined = choice?.delta?.reasoning_content
-    if (typeof reasoning === 'string' && reasoning) opts.onReasoning?.(reasoning)
-    // 只取正文增量（防思考过程混入剧本）
-    const delta: string | undefined = choice?.delta?.content
-    if (typeof delta === 'string' && delta) {
-      full += delta
-      opts.onDelta(delta)
+  for await (const event of streamChat({
+    baseUrl: opts.textSettings.textBaseUrl,
+    apiKey: opts.textSettings.textApiKey,
+    model: opts.textSettings.textModel,
+    messages: [
+      { role: 'system', content: buildScriptSystemPrompt() },
+      { role: 'user', content: buildScriptUserPrompt(opts, opts.userPrompt ?? '', opts.currentDoc) },
+    ],
+    temperature: 0.7,
+    maxTokens: SCRIPT_MAX_TOKENS,
+    signal: opts.signal,
+  })) {
+    if (event.finishReason) finishReason = event.finishReason
+    if (event.reasoning) opts.onReasoning?.(event.reasoning)
+    if (event.content) {
+      full += event.content
+      opts.onDelta(event.content)
     }
   }
   if (!full.trim()) throw new Error('模型没有返回剧本内容')

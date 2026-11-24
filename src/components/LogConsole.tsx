@@ -8,7 +8,7 @@ import {
   Trash2,
   Terminal,
 } from 'lucide-react'
-import { store, useStore } from '../store/store'
+import { store, useStoreSelector } from '../store/store'
 import { logTime } from '../lib/image-utils'
 import type { LogLine, LogLevel } from '../lib/types'
 import { Select } from './ui'
@@ -21,7 +21,12 @@ const LEVEL_STYLE: Record<LogLevel, { dot: string; text: string }> = {
 }
 
 export function LogConsole() {
-  const { logs, logFilterImageId, images, logDrawer, activeTaskId, tasks } = useStore()
+  const logs = useStoreSelector((state) => state.logs)
+  const logFilterImageId = useStoreSelector((state) => state.logFilterImageId)
+  const images = useStoreSelector((state) => state.images)
+  const logDrawer = useStoreSelector((state) => state.logDrawer)
+  const activeTaskId = useStoreSelector((state) => state.activeTaskId)
+  const tasks = useStoreSelector((state) => state.tasks)
   const [autoScroll, setAutoScroll] = useState(true)
   const bodyRef = useRef<HTMLDivElement>(null)
 

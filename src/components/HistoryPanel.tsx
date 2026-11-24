@@ -1,5 +1,5 @@
 /** 右栏：历史任务记录，支持搜索 / 筛选 / 展开详情 / 增删改查 */
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   ChevronDown,
   ChevronRight,
@@ -16,6 +16,8 @@ import { store, useStore } from '../store/store'
 import { Badge, Button, SelectBox } from './ui'
 import type { ImageRecord, TaskRecord, TaskStatus } from '../lib/types'
 import { formatDuration } from '../lib/image-utils'
+import { collectHistoryCoverIds } from '../lib/history-preview'
+import { AsyncImage } from './viewer'
 
 const STATUS_FILTERS: Array<{ value: TaskStatus | 'all'; label: string }> = [
   { value: 'all', label: '全部' },
@@ -60,6 +62,12 @@ export function HistoryPanel() {
       return true
     })
   }, [taskOrder, tasks, search, status])
+
+  // 历史列表封面浏览跨任务切换；详情网格仍在单任务内切换全部完成图
+  const historyCoverIds = useMemo(
+    () => collectHistoryCoverIds(filtered, tasks, images),
+    [filtered, tasks, images],
+  )
 
   const toggle = (id: string) => {
     setExpanded((s) => {
@@ -183,9 +191,8 @@ export function HistoryPanel() {
             const isOpen = expanded.has(id) && !selectMode
             const isSelected = selectedIds.has(id)
             const stats = countStats(t, images)
-            // 封面可直接预览：定位到该图在已完成序列里的位置
-            const doneIds = t.imageIds.filter((i) => images[i]?.status === 'done')
-            const coverIndex = stats.coverId ? doneIds.indexOf(stats.coverId) : -1
+            // 封面预览按当前筛选结果跨任务切换
+            const coverIndex = stats.coverId ? historyCoverIds.indexOf(stats.coverId) : -1
             const rowClick = () => (selectMode ? toggleSelect(id) : toggle(id))
             return (
               <div key={id} className={`border-b border-line last:border-b-0 ${selectMode && isSelected ? 'bg-accent-soft/60' : ''}`}>
@@ -215,7 +222,7 @@ export function HistoryPanel() {
                       title="预览封面大图"
                       onClick={(e) => {
                         e.stopPropagation()
-                        store.openLightbox(doneIds, coverIndex)
+                        store.openLightbox(historyCoverIds, coverIndex)
                       }}
                       className="shrink-0 cursor-zoom-in rounded-md transition-shadow hover:shadow-[0_0_0_2px_var(--accent)]"
                     >
@@ -265,25 +272,16 @@ function countStats(t: TaskRecord, images: Record<string, ImageRecord>) {
   return { done, failed, coverId }
 }
 
-/** 缩略图（对象 URL 管理） */
+/** 缩略图：Blob 渲染交给 AsyncImage，这里只保留状态占位 */
 function ThumbImg({ image, className }: { image: ImageRecord | undefined; className?: string }) {
-  const [url, setUrl] = useState<string>()
-
-  useEffect(() => {
-    const blob = image?.thumbBlob
-    if (!blob) {
-      setUrl(undefined)
-      return
-    }
-    const u = URL.createObjectURL(blob)
-    setUrl(u)
-    return () => URL.revokeObjectURL(u)
-  }, [image?.thumbBlob])
-
-  if (!image || !url) {
-    return <div className={`${className} flex items-center justify-center bg-subtle text-[10px] text-ink-3`}>{image?.status === 'failed' ? '!' : '…'}</div>
+  if (!image || !image.thumbBlob) {
+    return (
+      <div className={`${className} flex items-center justify-center bg-subtle text-[10px] text-ink-3`}>
+        {image?.status === 'failed' ? '!' : '…'}
+      </div>
+    )
   }
-  return <img src={url} alt="" className={`${className} bg-subtle object-cover`} draggable={false} />
+  return <AsyncImage blob={image.thumbBlob} alt="" className={`${className} bg-subtle object-cover`} />
 }
 
 /* ---------------- 展开详情 ---------------- */
@@ -429,18 +427,17 @@ function HistoryDetail({ task, images }: { task: TaskRecord; images: ImageRecord
 
 /** 图生图参考图缩略行 */
 function RefThumbs({ blobs }: { blobs: Blob[] }) {
-  const [urls, setUrls] = useState<string[]>([])
-  useEffect(() => {
-    const us = blobs.map((b) => URL.createObjectURL(b))
-    setUrls(us)
-    return () => us.forEach((u) => URL.revokeObjectURL(u))
-  }, [blobs])
   if (blobs.length === 0) return null
   return (
     <div className="flex items-center gap-1.5">
       <span className="text-[11px] text-ink-3">参考图</span>
-      {urls.map((u, i) => (
-        <img key={i} src={u} alt={`参考图 ${i + 1}`} className="h-10 w-10 rounded-md border border-line object-cover" draggable={false} />
+      {blobs.map((blob, i) => (
+        <AsyncImage
+          key={i}
+          blob={blob}
+          alt={`参考图 ${i + 1}`}
+          className="h-10 w-10 rounded-md border border-line object-cover"
+        />
       ))}
     </div>
   )

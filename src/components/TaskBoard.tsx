@@ -1,13 +1,16 @@
 /** 中央看板：聚焦任务的卡片网格 + 整批进度 + 批量管理模式 + 最近任务分区（多任务并行同屏，完成的持续可见） */
 import { useMemo, useState } from 'react'
 import { Ban, ChevronDown, ChevronRight, Images, ListChecks, Maximize2, RotateCcw, Trash2, X } from 'lucide-react'
-import { store, useStore } from '../store/store'
+import { store, useStoreSelector } from '../store/store'
 import { Badge, Button, ProgressBar, SelectBox } from './ui'
 import { ImageCard } from './ImageCard'
 import type { TaskRecord } from '../lib/types'
 
 export function TaskBoard() {
-  const { activeTaskId, tasks, images, taskOrder } = useStore()
+  const activeTaskId = useStoreSelector((state) => state.activeTaskId)
+  const tasks = useStoreSelector((state) => state.tasks)
+  const images = useStoreSelector((state) => state.images)
+  const taskOrder = useStoreSelector((state) => state.taskOrder)
   const task = activeTaskId ? tasks[activeTaskId] : undefined
   const [selectMode, setSelectMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
@@ -277,7 +280,8 @@ function TaskStatusBadge({ task }: { task: TaskRecord }) {
 }
 
 function EmptyBoard() {
-  const { taskOrder, tasks } = useStore()
+  const taskOrder = useStoreSelector((state) => state.taskOrder)
+  const tasks = useStoreSelector((state) => state.tasks)
   const recent = useMemo(() => taskOrder.slice(0, 3).map((id) => tasks[id]).filter(Boolean), [taskOrder, tasks])
 
   return (

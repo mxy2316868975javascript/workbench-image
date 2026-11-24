@@ -2,7 +2,7 @@
  * 左栏草稿：文字/参数同步镜像到 localStorage，参考图 Blob 存 IndexedDB。
  * 目的：刷新、误关标签页、存储异常时尽量不丢用户输入。
  */
-import { deleteComposerDraft, getComposerDraft, putComposerDraft } from './db'
+import { deleteComposerDraft, getComposerDraft, putComposerDraft } from './db/drafts'
 import {
   BACKGROUND_OPTIONS,
   DEFAULT_PARAMS,

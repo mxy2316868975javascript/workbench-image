@@ -4,6 +4,7 @@
  * 变更防抖落库；图片生成走独立轻量队列（并发复用主设置），不进主任务看板。
  */
 import { useSyncExternalStore } from 'react'
+import { useExternalStoreSelector } from './selector'
 import {
   deleteMangaProject,
   listMangaProjects,
@@ -11,13 +12,15 @@ import {
   putMangaProject,
   saveMangaSettings,
   sweepStaleManga,
-} from '../lib/db'
+} from '../lib/db/manga'
 import { buildCharacterSheetPrompt, buildScenePrompt, generateMangaImage, resolveStyle } from '../lib/manga-artist'
+import { ConcurrencyQueue } from '../lib/concurrency-queue'
 import { scenesFromScriptDoc, streamScriptDoc } from '../lib/manga-writer'
 import { downloadBlobAs, makeThumbBlob, uid } from '../lib/image-utils'
 import type { MangaCharacter, MangaProject, MangaScene, MangaSettings } from '../lib/types'
 import { DEFAULT_MANGA_SETTINGS, STYLE_PRESETS } from '../lib/types'
-import { store as mainStore } from './store'
+import { mainStorePort } from './store'
+import type { MainStorePort } from './ports'
 
 type MangaStep = 'script' | 'characters' | 'storyboard'
 
@@ -42,8 +45,6 @@ export interface MangaAppState {
 
 interface Internal {
   aborts: Map<string, AbortController>   // key: `c:<charId>` / `s:<sceneId>`
-  running: number
-  queue: Array<() => void>
 }
 
 /** 单个持久化项目的兜底结构（旧版本缺字段时补齐；旧 summary 迁移为剧本文档） */
@@ -75,10 +76,17 @@ class MangaStore {
     mangaSettingsOpen: false,
   }
 
-  private internal: Internal = { aborts: new Map(), running: 0, queue: [] }
+  private internal: Internal = { aborts: new Map() }
+  private readonly queue: ConcurrencyQueue
   private listeners = new Set<() => void>()
   private persistTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private initPromise: Promise<void> | null = null
+  private readonly main: MainStorePort
+
+  constructor(main: MainStorePort = mainStorePort) {
+    this.main = main
+    this.queue = new ConcurrencyQueue({ getConcurrency: () => this.main.getSettings().concurrency })
+  }
 
   subscribe = (cb: () => void) => {
     this.listeners.add(cb)
@@ -116,7 +124,7 @@ class MangaStore {
       // 初始化失败也要结束加载态（空列表兜底），避免永久卡在加载中
       const msg = err instanceof Error ? err.message : String(err)
       this.set({ loaded: true })
-      mainStore.log('error', `漫画项目加载失败：${msg}（可刷新页面重试）`)
+      this.main.log('error', `漫画项目加载失败：${msg}（可刷新页面重试）`)
     }
   }
 
@@ -144,7 +152,7 @@ class MangaStore {
       activeStep: 'script',
     })
     void putMangaProject(project)
-    mainStore.log('info', '新建漫画项目')
+    this.main.log('info', '新建漫画项目')
   }
 
   /** 删除项目（UI 通过主 store 的 requestConfirm 发起），进行中的生成一并中止 */
@@ -163,7 +171,7 @@ class MangaStore {
       projectOrder: order,
       activeProjectId: this.state.activeProjectId === id ? order[0] ?? null : this.state.activeProjectId,
     })
-    mainStore.log('warn', '漫画项目已删除')
+    this.main.log('warn', '漫画项目已删除')
   }
 
   setActiveProject(id: string) {
@@ -219,7 +227,7 @@ class MangaStore {
     const project = this.activeProject()
     if (!project || this.state.scriptStreaming) return
     this.set({ scriptStreaming: true, scriptError: undefined, scriptThinkingChars: 0 })
-    mainStore.log('info', `开始创作剧本（模型 ${this.state.mangaSettings.textModel}）`)
+    this.main.log('info', `开始创作剧本（模型 ${this.state.mangaSettings.textModel}）`)
     const controller = new AbortController()
     this.internal.aborts.set('script', controller)
     try {
@@ -249,15 +257,15 @@ class MangaStore {
       })
       // 收尾强制落库一次
       this.updateProject(project.id, (p) => ({ ...p, scriptDoc: doc }), { persistNow: true })
-      mainStore.log('success', `剧本创作完成（${doc.length} 字）`)
+      this.main.log('success', `剧本创作完成（${doc.length} 字）`)
     } catch (err) {
       const aborted = (err as Error)?.name === 'AbortError'
       const msg = aborted ? '已停止' : err instanceof Error ? err.message : String(err)
       if (!aborted) {
         this.set({ scriptError: msg })
-        mainStore.log('error', `剧本创作失败：${msg}`)
+        this.main.log('error', `剧本创作失败：${msg}`)
       } else {
-        mainStore.log('warn', '剧本创作已停止，已生成部分保留')
+        this.main.log('warn', '剧本创作已停止，已生成部分保留')
         this.updateProject(project.id, (p) => p, { persistNow: true })
       }
     } finally {
@@ -275,11 +283,11 @@ class MangaStore {
     const project = this.activeProject()
     if (!project || this.state.scenesFromDocBusy) return
     if (!project.scriptDoc?.trim()) {
-      mainStore.log('warn', '剧本文档还是空的，先创作剧本再切分分镜')
+      this.main.log('warn', '剧本文档还是空的，先创作剧本再切分分镜')
       return
     }
     this.set({ scenesFromDocBusy: true, scriptError: undefined })
-    mainStore.log('info', `从剧本切分分镜（${panelCount} 格，模型 ${this.state.mangaSettings.textModel}）`)
+    this.main.log('info', `从剧本切分分镜（${panelCount} 格，模型 ${this.state.mangaSettings.textModel}）`)
     try {
       const draft = await scenesFromScriptDoc({
         textSettings: this.state.mangaSettings,
@@ -302,11 +310,11 @@ class MangaStore {
         status: 'draft',
       }))
       this.updateProject(project.id, (p) => ({ ...p, scenes }), { persistNow: true })
-      mainStore.log('success', `分镜切分完成：${scenes.length} 格`)
+      this.main.log('success', `分镜切分完成：${scenes.length} 格`)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       this.set({ scriptError: msg })
-      mainStore.log('error', `分镜切分失败：${msg}`)
+      this.main.log('error', `分镜切分失败：${msg}`)
     } finally {
       this.set({ scenesFromDocBusy: false })
     }
@@ -395,27 +403,13 @@ class MangaStore {
 
   /* ---------------- 生成调度 ---------------- */
 
-  private pump() {
-    const max = Math.max(1, mainStore.getState().settings.concurrency)
-    while (this.internal.running < max && this.internal.queue.length > 0) {
-      const job = this.internal.queue.shift()!
-      this.internal.running++
-      void job()
-    }
-  }
-
-  private releaseSlot() {
-    this.internal.running--
-    this.pump()
-  }
-
   /** 生成角色设定表（六宫格）；参考图 = 用户上传图 */
   generateCharacterSheet(charId: string) {
     const project = this.activeProject()
     const character = project?.characters.find((c) => c.id === charId)
     if (!project || !character || character.status === 'generating') return
     if (!character.name.trim() && !character.description.trim()) {
-      mainStore.log('warn', '角色还没有名字和外观描述，先填写再生成')
+      this.main.log('warn', '角色还没有名字和外观描述，先填写再生成')
       return
     }
     this.updateProject(project.id, (p) => ({
@@ -424,8 +418,7 @@ class MangaStore {
         c.id === charId ? { ...c, status: 'generating', error: undefined, sheetBlob: undefined, sheetThumb: undefined } : c,
       ),
     }))
-    this.internal.queue.push(() => this.runCharacterSheetJob(project.id, charId))
-    this.pump()
+    this.queue.enqueue(() => this.runCharacterSheetJob(project.id, charId))
   }
 
   private async runCharacterSheetJob(projectId: string, charId: string) {
@@ -435,19 +428,18 @@ class MangaStore {
     const character = project?.characters.find((c) => c.id === charId)
     // 排队期间被取消 / 项目被删：直接跳过
     if (!project || !character || character.status !== 'generating') {
-      this.releaseSlot()
       return
     }
-    mainStore.log('info', `开始生成角色设定表：${character.name}`)
+    this.main.log('info', `开始生成角色设定表：${character.name}`)
     try {
       const style = resolveStyle(project)
       const result = await generateMangaImage({
-        settings: mainStore.getState().settings,
+        settings: this.main.getSettings(),
         prompt: buildCharacterSheetPrompt(character, style),
         size: '1024x1024',
         signal: controller.signal,
         referenceImages: character.refBlobs?.length ? character.refBlobs : undefined,
-        log: (level, text) => mainStore.log(level, text),
+        log: (level, text) => this.main.log(level, text),
         onProgress: () => { /* 生成期间 UI 显示 spinner */ },
       })
       const thumb = await makeThumbBlob(result.blob)
@@ -461,7 +453,7 @@ class MangaStore {
         }),
         { persistNow: true },
       )
-      mainStore.log('success', `角色设定表完成：${character.name}`)
+      this.main.log('success', `角色设定表完成：${character.name}`)
     } catch (err) {
       const aborted = (err as Error)?.name === 'AbortError'
       const msg = aborted ? '已取消' : err instanceof Error ? err.message : String(err)
@@ -475,10 +467,9 @@ class MangaStore {
         }),
         { persistNow: true },
       )
-      mainStore.log(aborted ? 'warn' : 'error', `角色设定表${aborted ? '已取消' : `失败：${msg}`}：${character.name}`)
+      this.main.log(aborted ? 'warn' : 'error', `角色设定表${aborted ? '已取消' : `失败：${msg}`}：${character.name}`)
     } finally {
       this.internal.aborts.delete(`c:${charId}`)
-      this.releaseSlot()
     }
   }
 
@@ -503,14 +494,14 @@ class MangaStore {
     const scene = project.scenes.find((s) => s.id === sceneId)
     if (!scene || scene.status === 'generating' || scene.status === 'queued') return
     if (!scene.description.trim()) {
-      mainStore.log('warn', '该分镜还没有画面描述，先填写再生成')
+      this.main.log('warn', '该分镜还没有画面描述，先填写再生成')
       return
     }
     const missingSheet = scene.characterIds
       .map((id) => project.characters.find((c) => c.id === id))
       .filter((c) => c && c.status !== 'done')
     if (missingSheet.length > 0) {
-      mainStore.log('warn', `角色「${missingSheet.map((c) => c!.name).join('、')}」还没有设定表，将仅以文字描述锁定外观`)
+      this.main.log('warn', `角色「${missingSheet.map((c) => c!.name).join('、')}」还没有设定表，将仅以文字描述锁定外观`)
     }
     this.updateProject(project.id, (p) => ({
       ...p,
@@ -518,8 +509,7 @@ class MangaStore {
         s.id === sceneId ? { ...s, status: 'queued', error: undefined, imageBlob: undefined, thumbBlob: undefined } : s,
       ),
     }))
-    this.internal.queue.push(() => this.runSceneJob(project.id, sceneId))
-    this.pump()
+    this.queue.enqueue(() => this.runSceneJob(project.id, sceneId))
   }
 
   /** 批量生成：全部 draft / failed 的格按顺序入队 */
@@ -528,7 +518,7 @@ class MangaStore {
     if (!project) return
     const targets = project.scenes.filter((s) => s.status === 'draft' || s.status === 'failed')
     for (const s of targets) this.generateScene(s.id)
-    if (targets.length > 0) mainStore.log('info', `批量生成：${targets.length} 格已入队`)
+    if (targets.length > 0) this.main.log('info', `批量生成：${targets.length} 格已入队`)
   }
 
   private async runSceneJob(projectId: string, sceneId: string) {
@@ -538,7 +528,6 @@ class MangaStore {
     const scene = project?.scenes.find((s) => s.id === sceneId)
     // 排队期间被取消 / 项目被删：直接跳过
     if (!project || !scene || scene.status !== 'queued') {
-      this.releaseSlot()
       return
     }
     const ordinal = project.scenes.findIndex((s) => s.id === sceneId) + 1
@@ -549,12 +538,12 @@ class MangaStore {
     try {
       const { prompt, referenceImages } = buildScenePrompt(scene, project, project.characters)
       const result = await generateMangaImage({
-        settings: mainStore.getState().settings,
+        settings: this.main.getSettings(),
         prompt,
         size: project.size,
         signal: controller.signal,
         referenceImages: referenceImages.length ? referenceImages : undefined,
-        log: (level, text) => mainStore.log(level, text),
+        log: (level, text) => this.main.log(level, text),
         onProgress: () => { /* 生成期间 UI 显示 shimmer */ },
       })
       const thumb = await makeThumbBlob(result.blob)
@@ -568,7 +557,7 @@ class MangaStore {
         }),
         { persistNow: true },
       )
-      mainStore.log('success', `分镜生成完成（第 ${ordinal} 格）`)
+      this.main.log('success', `分镜生成完成（第 ${ordinal} 格）`)
     } catch (err) {
       const aborted = (err as Error)?.name === 'AbortError'
       const msg = aborted ? '已取消' : err instanceof Error ? err.message : String(err)
@@ -582,10 +571,9 @@ class MangaStore {
         }),
         { persistNow: true },
       )
-      mainStore.log(aborted ? 'warn' : 'error', `分镜生成${aborted ? '已取消' : `失败：${msg}`}（第 ${ordinal} 格）`)
+      this.main.log(aborted ? 'warn' : 'error', `分镜生成${aborted ? '已取消' : `失败：${msg}`}（第 ${ordinal} 格）`)
     } finally {
       this.internal.aborts.delete(`s:${sceneId}`)
-      this.releaseSlot()
     }
   }
 
@@ -611,7 +599,7 @@ class MangaStore {
     if (!project) return
     const done = project.scenes.filter((s) => s.status === 'done' && s.imageBlob)
     if (done.length === 0) {
-      mainStore.log('warn', '还没有完成的分镜格可导出')
+      this.main.log('warn', '还没有完成的分镜格可导出')
       return
     }
     try {
@@ -636,10 +624,10 @@ class MangaStore {
         canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('编码失败'))), 'image/png'),
       )
       downloadBlobAs(blob, `${project.title || '漫画'}-长图-${done.length}格.png`)
-      mainStore.log('success', `长图导出完成：${done.length} 格，${width}×${height}`)
+      this.main.log('success', `长图导出完成：${done.length} 格，${width}×${height}`)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      mainStore.log('error', `长图导出失败：${msg}`)
+      this.main.log('error', `长图导出失败：${msg}`)
     }
   }
 
@@ -671,7 +659,7 @@ class MangaStore {
   async updateMangaSettings(settings: MangaSettings) {
     await saveMangaSettings(settings)
     this.set({ mangaSettings: settings, mangaSettingsOpen: false })
-    mainStore.log('info', `漫画设置已保存（LLM 模型=${settings.textModel}）`)
+    this.main.log('info', `漫画设置已保存（LLM 模型=${settings.textModel}）`)
   }
 }
 
@@ -679,4 +667,11 @@ export const mangaStore = new MangaStore()
 
 export function useMangaStore(): MangaAppState {
   return useSyncExternalStore(mangaStore.subscribe, mangaStore.getState)
+}
+
+export function useMangaStoreSelector<Selected>(
+  selector: (state: MangaAppState) => Selected,
+  equality?: (previous: Selected, next: Selected) => boolean,
+): Selected {
+  return useExternalStoreSelector(mangaStore, selector, equality)
 }

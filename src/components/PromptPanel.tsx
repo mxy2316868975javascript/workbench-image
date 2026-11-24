@@ -23,6 +23,7 @@ import {
 import { ACCEPTED_REF_TYPES, MAX_REF_COUNT, normalizeRefFiles } from '../lib/refs'
 import { preflightGeneration } from '../lib/preflight'
 import { Field, Select } from './ui'
+import { AsyncImage } from './viewer'
 
 type DraftStatus = 'idle' | 'saving' | 'saved' | 'error'
 
@@ -149,14 +150,6 @@ export function PromptPanel() {
     setParams(settings.defaultParams)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(settings.defaultParams)])
-
-  // 参考图对象 URL 管理：每次列表变化重建全部 URL
-  const [refUrls, setRefUrls] = useState<string[]>([])
-  useEffect(() => {
-    const urls = refs.map((b) => URL.createObjectURL(b))
-    setRefUrls(urls)
-    return () => urls.forEach((u) => URL.revokeObjectURL(u))
-  }, [refs])
 
   // 草稿自动保存：400ms 防抖；清空后删除草稿
   useEffect(() => {
@@ -547,9 +540,7 @@ export function PromptPanel() {
           <div className="mt-2 flex gap-2">
             {refs.map((_, i) => (
               <div key={i} className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-line">
-                {refUrls[i] && (
-                  <img src={refUrls[i]} alt={`参考图 ${i + 1}`} className="h-full w-full object-cover" />
-                )}
+                <AsyncImage blob={refs[i]} alt={`参考图 ${i + 1}`} className="h-full w-full object-cover" />
                 <button
                   onClick={(e) => {
                     e.stopPropagation()

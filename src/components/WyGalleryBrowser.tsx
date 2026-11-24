@@ -14,8 +14,9 @@ import {
   type WyEntry,
   type WyGalleryData,
 } from '../lib/wygallery'
-import { getKV, setKV } from '../lib/db'
+import { getKV, setKV } from '../lib/db/kv'
 import { Button, Select } from './ui'
+import { AsyncImage } from './viewer'
 
 type LoadState =
   | { status: 'idle' }
@@ -25,20 +26,17 @@ type LoadState =
 
 /** 示例图：raw 源失败自动切 jsDelivr，再失败则隐藏 */
 function WyPreview({ url }: { url: string }) {
-  const [src, setSrc] = useState(url)
-  useEffect(() => setSrc(url), [url])
-  if (!src) return null
+  const [failed, setFailed] = useState(false)
+  if (failed) return null
   return (
     <div className="flex justify-center rounded-lg border border-line bg-subtle/50 p-2">
-      <img
-        src={src}
+      <AsyncImage
+        src={url}
+        fallbackSrc={wyImageCdnUrl(url)}
         alt="案例示例图"
         loading="lazy"
-        onError={() => {
-          const cdn = wyImageCdnUrl(src)
-          setSrc(cdn !== src ? cdn : '')
-        }}
         className="max-h-56 rounded-md object-contain"
+        onError={() => setFailed(true)}
       />
     </div>
   )

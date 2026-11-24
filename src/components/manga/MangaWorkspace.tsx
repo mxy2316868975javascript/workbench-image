@@ -7,7 +7,7 @@ import { BookOpen, Images, PanelLeftClose, PanelLeftOpen, Plus, ScrollText, Tras
 import { mangaStore, useMangaStore } from '../../store/mangaStore'
 import { store, useStore } from '../../store/store'
 import { Button } from '../ui'
-import { BlobImage } from './blob-image'
+import { AsyncImage } from '../viewer'
 import { CharacterStep } from './CharacterStep'
 import { MangaLightbox } from './MangaLightbox'
 import { MangaSettingsDialog } from './MangaSettingsDialog'
@@ -164,7 +164,7 @@ function ProjectList() {
               {/* 封面：第一张完成的分镜缩略图，没有则占位 */}
               <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-line bg-subtle">
                 {p.scenes.find((s) => s.thumbBlob)?.thumbBlob ? (
-                  <BlobImage blob={p.scenes.find((s) => s.thumbBlob)!.thumbBlob} alt={p.title} className="h-full w-full object-cover" />
+                  <AsyncImage blob={p.scenes.find((s) => s.thumbBlob)!.thumbBlob} alt={p.title} className="h-full w-full object-cover" />
                 ) : (
                   <div className="flex h-full items-center justify-center">
                     <BookOpen className="h-4 w-4 text-ink-3" />

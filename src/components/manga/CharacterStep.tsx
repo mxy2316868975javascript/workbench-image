@@ -9,7 +9,7 @@ import { store } from '../../store/store'
 import { STYLE_PRESETS } from '../../lib/types'
 import type { MangaCharacter } from '../../lib/types'
 import { Badge, Button, Field, Select } from '../ui'
-import { BlobImage } from './blob-image'
+import { AsyncImage } from '../viewer'
 
 const MAX_REFS = 4
 const ACCEPTED = ['image/png', 'image/jpeg', 'image/webp']
@@ -130,7 +130,7 @@ function CharacterCard({ character }: { character: MangaCharacter }) {
               <Loader2 className="h-5 w-5 animate-spin text-accent" />
             </div>
           ) : character.sheetBlob ? (
-            <BlobImage blob={character.sheetThumb ?? character.sheetBlob} alt={character.name} className="h-full w-full object-cover" />
+            <AsyncImage blob={character.sheetThumb ?? character.sheetBlob} alt={character.name} className="h-full w-full object-cover" />
           ) : (
             <div className="flex h-full items-center justify-center text-[11px] leading-tight text-ink-3">
               {character.status === 'failed' ? (
@@ -227,7 +227,7 @@ function CharacterCard({ character }: { character: MangaCharacter }) {
         <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto">
           {refUrls.map((blob, i) => (
             <div key={i} className="relative h-11 w-11 shrink-0 overflow-hidden rounded-md border border-line">
-              <BlobImage blob={blob} alt={`参考图 ${i + 1}`} className="h-full w-full object-cover" />
+              <AsyncImage blob={blob} alt={`参考图 ${i + 1}`} className="h-full w-full object-cover" />
               <button
                 onClick={() =>
                   mangaStore.updateCharacter(character.id, { refBlobs: refUrls.filter((_, j) => j !== i) })

@@ -1,7 +1,7 @@
 /** 设置对话框：端点 / 密钥 / 模型 / 默认参数 / 数据管理，全部仅存本浏览器 IndexedDB */
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Download, Eye, EyeOff, PlugZap, Trash2, Upload } from 'lucide-react'
-import { store, useStore } from '../store/store'
+import { store, useStoreSelector } from '../store/store'
 import { FALLBACK_SETTINGS } from '../lib/db'
 import { fetchModels } from '../lib/connection'
 import { parseBackup, type BackupCounts } from '../lib/backup'
@@ -18,7 +18,11 @@ import { Button, Field, Modal, Select } from './ui'
 type TestState = { status: 'idle' | 'testing' | 'ok' | 'error'; message?: string }
 
 export function SettingsDialog() {
-  const { settingsOpen, settings, taskOrder, images, storageUsage } = useStore()
+  const settingsOpen = useStoreSelector((state) => state.settingsOpen)
+  const settings = useStoreSelector((state) => state.settings)
+  const taskOrder = useStoreSelector((state) => state.taskOrder)
+  const images = useStoreSelector((state) => state.images)
+  const storageUsage = useStoreSelector((state) => state.storageUsage)
   const [draft, setDraft] = useState<Settings>(settings)
   const [showKey, setShowKey] = useState(false)
   const [test, setTest] = useState<TestState>({ status: 'idle' })

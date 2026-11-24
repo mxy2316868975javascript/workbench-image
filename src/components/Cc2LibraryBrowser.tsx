@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { BookOpen, Check } from 'lucide-react'
 import { store } from '../store/store'
 import { fetchCookbook, CC2LIB_KV_KEY, type CookbookCategory, type CookbookTemplate } from '../lib/cc2lib'
-import { getKV, setKV } from '../lib/db'
+import { getKV, setKV } from '../lib/db/kv'
 import { Button, Select } from './ui'
 
 type LoadState =
