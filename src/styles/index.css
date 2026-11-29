@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+/* 深色模式由 html.dark 驱动，而不是仅跟随系统偏好 */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #f6f6f3;
+  --bg-panel: #ffffff;
+  --bg-subtle: #eeeee9;
+  --bg-hover: #e6e5de;
+  --border: #dcdbd3;
+  --text-1: #1b1b18;
+  --text-2: #56554d;
+  --text-3: #85847a;
+  --accent: #c2410c;
+  --accent-strong: #9a3412;
+  --accent-soft: #fdece2;
+  --success: #15803d;
+  --success-soft: #e8f6ec;
+  --warn: #b45309;
+  --warn-soft: #fdf3e0;
+  --danger: #b91c1c;
+  --danger-soft: #fdeaea;
+}
+
+.dark {
+  --bg: #131312;
+  --bg-panel: #1b1b19;
+  --bg-subtle: #232320;
+  --bg-hover: #2c2c27;
+  --border: #35352f;
+  --text-1: #f3f2ec;
+  --text-2: #b8b7ac;
+  --text-3: #838278;
+  --accent: #f97316;
+  --accent-strong: #fb923c;
+  --accent-soft: #3b2416;
+  --success: #4ade80;
+  --success-soft: #16301f;
+  --warn: #fbbf24;
+  --warn-soft: #33280f;
+  --danger: #f87171;
+  --danger-soft: #3b1a1a;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--bg-panel);
+  --color-subtle: var(--bg-subtle);
+  --color-hover: var(--bg-hover);
+  --color-line: var(--border);
+  --color-ink: var(--text-1);
+  --color-ink-2: var(--text-2);
+  --color-ink-3: var(--text-3);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-soft: var(--accent-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-mono: "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text-1);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
