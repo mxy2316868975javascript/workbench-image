@@ -19,6 +19,9 @@ export default defineConfig(({ command, mode }) => {
   if (!env.RELAY_TARGET_VISION && env.VITE_VISION_BASE_URL?.startsWith('/api/relay-vision')) {
     console.warn('[relay] 视觉端点配置了 /api/relay-vision，但没有设置 RELAY_TARGET_VISION')
   }
+  if (!env.RELAY_TARGET_GARMENT && env.VITE_GARMENT_BASE_URL?.startsWith('/api/relay-garment')) {
+    console.warn('[relay] 服装拆解配置了 /api/relay-garment，但没有设置 RELAY_TARGET_GARMENT')
+  }
   // GitHub Pages 部署时用相对路径，避免硬编码仓库名；本地/普通静态托管仍用根路径
   const base = process.env.GITHUB_PAGES ? './' : '/'
   return {
@@ -27,6 +30,7 @@ export default defineConfig(({ command, mode }) => {
     // 没有配置 RELAY_TARGET_VISION 时直接走文本端点，避免先发一个必然 404 的请求。
     define: {
       __RELAY_VISION_CONFIGURED__: JSON.stringify(Boolean(env.RELAY_TARGET_VISION)),
+      __RELAY_GARMENT_CONFIGURED__: JSON.stringify(Boolean(env.RELAY_TARGET_GARMENT)),
     },
     plugins: [
       react(),
@@ -39,6 +43,10 @@ export default defineConfig(({ command, mode }) => {
         : []),
       ...(env.RELAY_TARGET_VISION
         ? [llmRelayPlugin(env.RELAY_TARGET_VISION, '/api/relay-vision')]
+        : []),
+      // 服装拆解：视觉拆解与变体文案单独一个上游，不影响反推和正文配图
+      ...(env.RELAY_TARGET_GARMENT
+        ? [llmRelayPlugin(env.RELAY_TARGET_GARMENT, '/api/relay-garment')]
         : []),
     ],
     server: { port: 5173, host: '127.0.0.1' },

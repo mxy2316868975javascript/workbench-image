@@ -4,6 +4,13 @@
  */
 import { deserializeBlob, serializeBlob, type SerializedBlob } from './backup'
 import { uid } from './image-utils'
+import {
+  buildTemplateSheetPrompt,
+  getIpTemplate,
+  isIpTemplateId,
+  templateToIpFields,
+  type IpTemplateId,
+} from './ip-template'
 import type { ReverseIpCharacter, ReverseIpStatus } from './types'
 
 export const MAX_IP_CHARACTERS = 30
@@ -63,6 +70,7 @@ export function sanitizeIpCharacter(raw: unknown): ReverseIpCharacter | undefine
     colors: pick(obj.colors),
     personality: pick(obj.personality),
     styleNote: pick(obj.styleNote) || undefined,
+    templateId: isIpTemplateId(obj.templateId) ? obj.templateId : undefined,
     sheetBlob,
     sheetMime: pick(obj.sheetMime) || sheetBlob?.type || undefined,
     sheetTaskId: pick(obj.sheetTaskId) || undefined,
@@ -88,9 +96,31 @@ export function sanitizeIpLibrary(raw: unknown): ReverseIpCharacter[] {
   return out
 }
 
+/** 从内置模板创建一条 IP 库条目：身份与画风由模板锁固定，无需上传照片。 */
+export function createIpFromTemplate(templateId: IpTemplateId, now = Date.now()): ReverseIpCharacter {
+  const template = getIpTemplate(templateId)
+  const fields = templateToIpFields(template)
+  return {
+    id: uid('ip_'),
+    name: fields.name,
+    brief: fields.brief,
+    appearance: fields.appearance,
+    outfit: fields.outfit,
+    colors: fields.colors,
+    personality: fields.personality,
+    styleNote: fields.styleNote,
+    templateId,
+    status: 'draft',
+    createdAt: now,
+    updatedAt: now,
+  }
+}
+
 /** 把 IP 设定拼成一段可读描述，供画面方案和生图 Prompt 使用 */
 export function describeIp(ip: ReverseIpCharacter): string {
+  const template = isIpTemplateId(ip.templateId) ? getIpTemplate(ip.templateId) : undefined
   return [
+    template && `Template: ${template.name} v${template.version}. ${template.invariants.join('; ')}`,
     ip.brief && `Identity: ${ip.brief}`,
     ip.appearance && `Appearance: ${ip.appearance}`,
     ip.outfit && `Outfit: ${ip.outfit}`,
@@ -101,8 +131,16 @@ export function describeIp(ip: ReverseIpCharacter): string {
     .join('. ')
 }
 
+function templateIdOf(ip: { templateId?: unknown }): IpTemplateId | undefined {
+  return isIpTemplateId(ip.templateId) ? ip.templateId : undefined
+}
+
 /** AI 生成角色设定表的 Prompt；只描述角色身份，不把原笔记内容带进来 */
-export function buildIpSheetPrompt(ip: Pick<ReverseIpCharacter, 'name' | 'brief' | 'appearance' | 'outfit' | 'colors' | 'personality' | 'styleNote'>): string {
+export function buildIpSheetPrompt(
+  ip: Pick<ReverseIpCharacter, 'name' | 'brief' | 'appearance' | 'outfit' | 'colors' | 'personality' | 'styleNote' | 'templateId'>,
+): string {
+  const templateId = templateIdOf(ip)
+  if (templateId) return buildTemplateSheetPrompt(getIpTemplate(templateId))
   const name = ip.name.trim() || 'Original Character'
   return [
     `Create a professional character reference sheet (model sheet) for an original character named "${name}".`,

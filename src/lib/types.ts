@@ -1,4 +1,6 @@
 /** 领域类型定义 */
+import type { IpTemplateId } from './ip-template'
+import type { XiaoheiStructureName } from './illustration/xiaohei'
 
 export type ImageStatus =
   | 'pending'      // 排队中
@@ -69,9 +71,33 @@ export interface TaskRecord {
   imageIds: string[]
   model?: string         // 提交时的模型快照，历史复现与耗时预估使用
   refImages?: Blob[]     // 图生图参考图（任务级共享，原图存 IndexedDB）
-  /** 任务来源：反推重绘等模块用来在历史里区分 */
-  origin?: 'reverse'
+  /** 任务来源：反推重绘、正文配图等模块用来在历史里区分 */
+  origin?: 'reverse' | 'illustration' | 'ip' | 'garment'
   reverseItemId?: string
+  /** 个人 IP 工坊：任务归属的 IP 项目 */
+  ipId?: string
+  /** 正文配图项目与镜头映射 */
+  illustrationProjectId?: string
+  illustrationShotId?: string
+  /** 服装拆解：任务归属的项目、部件与改款 */
+  garmentProjectId?: string
+  garmentPartId?: string
+  garmentVariantId?: string
+  /** 正文配图需要 16:9 输出；生成后在 runner 层补白 */
+  outputAspect?: '16:9'
+}
+
+/** 提交任务时附带的来源与正文配图映射。 */
+export interface TaskSubmissionMeta {
+  origin?: TaskRecord['origin']
+  reverseItemId?: string
+  illustrationProjectId?: string
+  illustrationShotId?: string
+  outputAspect?: TaskRecord['outputAspect']
+  ipId?: string
+  garmentProjectId?: string
+  garmentPartId?: string
+  garmentVariantId?: string
 }
 
 export interface Settings {
@@ -88,7 +114,7 @@ export interface StorageUsage {
   quota: number
 }
 
-/* ---------------- 输入草稿与提交预检 ---------------- */
+/* ---------------- 输入草稿与耗时估算 ---------------- */
 
 /** 左栏生成面板的草稿：文字/参数同步存 localStorage，参考图 Blob 存 IndexedDB */
 export interface ComposerDraft {
@@ -101,35 +127,10 @@ export interface ComposerDraft {
   updatedAt: number
 }
 
-export type ConnectionStatus = 'unknown' | 'checking' | 'ok' | 'fail'
-
-export interface ConnectionState {
-  status: ConnectionStatus
-  checkedAt?: number
-  models?: string[]
-  error?: string
-}
-
-export type PreflightLevel = 'error' | 'warn'
-export type PreflightFixKind = 'settings' | 'set-png' | 'clear-refs' | 'open-storage'
-
-export interface PreflightIssue {
-  id: string
-  level: PreflightLevel
-  message: string
-  fix?: { label: string; kind: PreflightFixKind }
-}
-
-export interface PreflightEstimate {
+export interface DurationEstimate {
   minSec: number
   maxSec: number
   label: string
-}
-
-export interface PreflightResult {
-  ok: boolean
-  issues: PreflightIssue[]
-  estimate: PreflightEstimate
 }
 
 /* ---------------- 提示词模板 ---------------- */
@@ -206,73 +207,6 @@ export const FORMAT_OPTIONS = [
   { value: 'jpeg', label: 'JPEG' },
 ]
 
-/* ---------------- 漫画工作室 ---------------- */
-
-/** 漫画内实体（角色 / 分镜格）的生成状态 */
-export type MangaItemStatus = 'draft' | 'generating' | 'done' | 'failed'
-
-/** 角色：描述 + 参考图 → AI 生成六宫格设定表，作为后续分镜的一致性参考 */
-export interface MangaCharacter {
-  id: string
-  name: string
-  description: string           // 外观设定（发色 / 服装 / 气质…）
-  refBlobs?: Blob[]             // 用户上传的参考图（最多 4 张，原图存项目内）
-  sheetBlob?: Blob              // AI 生成的角色设定表（六宫格）
-  sheetThumb?: Blob             // 设定表缩略图
-  status: MangaItemStatus
-  error?: string
-}
-
-/** 单个分镜格：每格一张图（条漫式） */
-export interface MangaScene {
-  id: string
-  description: string           // 画面描述（交给生图的核心文本）
-  dialogue?: string             // 对白（bubbleDialogue 开启时画进气泡）
-  narration?: string            // 旁白
-  shotType: string              // 镜头类型（远景 / 中景 / 特写…）
-  characterIds: string[]        // 出场角色（其设定表作参考图传入）
-  imageBlob?: Blob
-  thumbBlob?: Blob
-  status: MangaSceneStatus
-  error?: string
-}
-
-/** 漫画项目：一个项目 = 脚本 + 角色 + 分镜，整体存 IndexedDB */
-export interface MangaProject {
-  id: string
-  title: string
-  idea: string                  // 故事创意（AI 写剧本的素材输入）
-  /** Markdown 剧本文档（分镜的唯一来源；旧项目由 summary 迁移而来） */
-  scriptDoc?: string
-  /** AI 写剧本的提示词（与正文分离存储，Toonflow 同款设计；空则用内置默认） */
-  scriptPrompt?: string
-  /** 旧版故事梗概，仅作兼容保留，新逻辑不再写入 */
-  summary?: string
-  styleId: string               // 画风预设 id（STYLE_PRESETS）
-  customStyle?: string          // 自定义画风补充描述
-  colorMode: 'color' | 'monochrome'
-  bubbleDialogue: boolean       // 对白是否画进气泡
-  size: '1536x1024' | '1024x1536'  // 分镜画幅：横版 / 竖版
-  characters: MangaCharacter[]
-  scenes: MangaScene[]
-  createdAt: number
-  updatedAt: number
-}
-
-/** 漫画工作室独立设置（存 settings store 的 'manga' 键）；文本端点与生图端点解耦 */
-export interface MangaSettings {
-  textBaseUrl: string           // 脚本创作用的对话端点（chat/completions）
-  textApiKey: string
-  textModel: string
-}
-
-export const DEFAULT_MANGA_SETTINGS: MangaSettings = {
-  textBaseUrl: import.meta.env.VITE_TEXT_BASE_URL || '/api/relay/v1',
-  // 仅开发环境允许从 env 读 Key；生产构建必须通过设置面板填写
-  textApiKey: import.meta.env.DEV ? (import.meta.env.VITE_TEXT_API_KEY ?? '') : '',
-  textModel: import.meta.env.VITE_TEXT_MODEL || 'gpt-4o-mini',
-}
-
 /* ---------------- 反推重绘 ---------------- */
 
 /** 反推提示词使用的视觉模型端点，与生图/漫画文本端点解耦 */
@@ -290,11 +224,23 @@ export const DEFAULT_VISION_SETTINGS: VisionSettings = {
 
 /** 反推结果里的结构化分析；prompt 是最终可编辑的生图 Prompt */
 export interface ReverseAnalysis {
+  /** 3–5 个决定画面相似度的视觉锚点，按重要性排序 */
+  anchors: string[]
   subject: string
   style: string
   composition: string
+  /** 镜头语言：焦段、视角、景深 */
+  lens: string
+  /** 空间层次：前景/中景/背景与遮挡关系 */
+  depth: string
   lighting: string
   color: string
+  /** 材质与质感 */
+  texture: string
+  /** 情绪与氛围 */
+  mood: string
+  /** 后期与成片风格 */
+  postprocess: string
   text: string
   negative: string
 }
@@ -335,6 +281,8 @@ export interface ReverseIpCharacter {
   personality: string
   /** 生成设定表时参考的画风；可留空 */
   styleNote?: string
+  /** 由内置模板创建时记录模板 id；身份与画风以模板锁为准 */
+  templateId?: IpTemplateId
   /** AI 生成的角色设定表，作为组图角色一致性的参考图 */
   sheetBlob?: Blob
   sheetMime?: string
@@ -404,6 +352,10 @@ export interface ReverseGroupPlan {
   visualsGeneratedAt?: number
   /** 最近一次组图生成使用的参数 */
   generationParams?: GenParams
+  /** xiaohei：生成文章后转到正文配图；缺省为旧版组图 */
+  outputMode?: 'xiaohei'
+  /** 已交接的正文配图项目 */
+  illustrationProjectId?: string
   createdAt: number
   updatedAt: number
 }
@@ -413,6 +365,8 @@ export interface ReverseSourceNote {
   title: string
   author: string
   url: string
+  /** 笔记正文；只做文案风格参考，不直接作为最终文章 */
+  desc?: string
 }
 
 /** 单项目自动保存：一组原图 + 整组原文风格总结 + 关键词组图策划 + 重绘参数 */
@@ -445,34 +399,235 @@ export interface ReverseProject {
   updatedAt: number
 }
 
-/** 画风预设：锁定跨格风格一致性（英文描述对生图端点更稳） */
-export interface MangaStylePreset {
+/* ---------------- 正文配图（严格复刻 ian-xiaohei-illustrations） ---------------- */
+
+/** 上游 shot list 的 7 个字段；composition 不属于 shot list。 */
+export interface IllustrationShot {
   id: string
-  name: string
-  prompt: string
+  /** 放在第几段后；0 表示开头 */
+  afterParagraph: number
+  theme: string
+  coreIdea: string
+  structure: XiaoheiStructureName
+  /** 小黑在图里做什么 */
+  characterAction: string
+  elements: string[]
+  labels: string[]
+  /** 第 3 步「发明构图」生成；可编辑 */
+  composition?: string
+  /** 本次提交时的最终 Prompt 快照 */
+  promptSnapshot?: string
+  taskId?: string
+  generatedAt?: number
+  updatedAt: number
+  qa?: IllustrationQa
+  /** 用户在第 4 步人工确认通过 */
+  manualApproved?: boolean
+  /** 成品模板；旧项目缺省 legacy，仍导出原图 */
+  template?: 'caption-v1' | 'legacy'
 }
 
-export const STYLE_PRESETS: MangaStylePreset[] = [
-  { id: 'shonen', name: '日漫少年漫', prompt: 'Japanese shonen manga style, dynamic sharp linework, expressive action poses, screentone shading, high contrast ink' },
-  { id: 'shojo', name: '日漫少女漫', prompt: 'Japanese shojo manga style, delicate thin lines, sparkling eyes, floral decorative backgrounds, soft screentones, romantic atmosphere' },
-  { id: 'seinen', name: '日漫青年漫', prompt: 'Japanese seinen manga style, realistic detailed linework, mature atmosphere, heavy cross-hatching, cinematic framing' },
-  { id: 'cel', name: '赛璐璐动漫', prompt: 'cel-shaded anime style, clean flat colors, crisp outlines, vibrant palette, TV anime aesthetic' },
-  { id: 'american', name: '美漫', prompt: 'American comic book style, bold heavy inks, dramatic chiaroscuro shading, dynamic perspective, vivid saturated colors' },
-  { id: 'inkwash', name: '水墨国风', prompt: 'Chinese ink wash painting style, flowing brush strokes, misty negative space, monochrome ink gradations with subtle color accents' },
-  { id: 'chibi', name: 'Q版卡通', prompt: 'chibi cartoon style, cute oversized heads, rounded simplified bodies, bright cheerful colors, thick outlines' },
-  { id: 'pixel', name: '像素风', prompt: 'retro pixel art style, 16-bit limited palette, dithered shading, chunky pixels, video game sprite aesthetic' },
-]
+export interface IllustrationQaIssue {
+  code: 'must-pass' | 'failure-signal' | 'other'
+  /** 原样引用 QA 清单条目 */
+  item: string
+  severity: 'blocker' | 'warn' | 'info'
+  message: string
+  evidence?: string
+}
 
-/** 镜头类型选项（写入分镜 prompt 的构图指令） */
-export const SHOT_OPTIONS = [
-  { value: 'wide', label: '远景（大环境）', prompt: 'extreme wide establishing shot, full environment visible, characters small in frame' },
-  { value: 'full', label: '全景（全身）', prompt: 'full-body shot, characters fully visible head to toe, clear spatial context' },
-  { value: 'medium', label: '中景（腰上）', prompt: 'medium shot from waist up, balanced framing of characters and background' },
-  { value: 'closeup', label: '近景（胸像）', prompt: 'close-up shot from chest up, facial expression clearly visible' },
-  { value: 'extreme', label: '特写（面部/细节）', prompt: 'extreme close-up on face or key detail, dramatic emphasis, background blurred away' },
-  { value: 'high', label: '俯视', prompt: 'high-angle bird\'s eye view looking down on the scene' },
-  { value: 'low', label: '仰视', prompt: 'low-angle worm\'s eye view looking up, imposing dramatic perspective' },
-]
+export interface IllustrationQaFix {
+  type: 'edit-remove-title' | 'edit-strengthen-character' | 'regenerate' | 'none'
+  instruction: string
+}
 
-/** 分镜格生成状态（在 MangaItemStatus 基础上补充排队态） */
-export type MangaSceneStatus = MangaItemStatus | 'queued'
+export interface IllustrationQa {
+  verdict: 'pass' | 'warn' | 'fail'
+  issues: IllustrationQaIssue[]
+  fix?: IllustrationQaFix
+  checkedAt: number
+  model: string
+  /** taskId:imageId；换图后旧 QA 自动失效 */
+  imageKey: string
+}
+
+/** 项目内的 IP 快照，保证备份/换浏览器后仍可复现。 */
+export interface IllustrationIpSnapshot {
+  mode: 'xiaohei' | 'custom'
+  id?: string
+  name: string
+  brief: string
+  appearance: string
+  outfit: string
+  colors: string
+  personality: string
+  /** 内置 IP 模板；有模板时 Prompt 直接注入模板锁 */
+  templateId?: IpTemplateId
+  sheetBlob?: Blob
+  sheetMime?: string
+}
+
+/** 配图项目的来源信息；只做展示和风格参考，不进入最终 Prompt。 */
+export interface IllustrationSource {
+  kind: 'xhs' | 'reverse'
+  title?: string
+  author?: string
+  url?: string
+  /** 小红书笔记正文；只做文案风格参考 */
+  caption?: string
+  /** 原文文案风格总结 */
+  articleStyle?: string
+  /** 只影响 shot list 选题/结构，不进入最终生图 Prompt */
+  styleBrief?: string
+  /** 上游反推项目 id；用于检测上游文章是否已更新 */
+  planId?: string
+  /** 创建配图项目时的文章签名；与上游不一致时提示同步 */
+  planSignature?: string
+}
+
+/** 参数化线稿零件；坐标为整页绝对坐标，y 表示落地点。 */
+export interface DoodlePart {
+  kind: string
+  /** ground 等不进模型的零件可以省略 x */
+  x?: number
+  y: number
+  s?: number
+  eyes?: 'dot' | 'closed' | 'wide'
+  arm?: 'down' | 'up' | 'front'
+  tail?: 'curl' | 'down'
+  mouth?: boolean
+  scarf?: boolean
+  mark?: boolean
+  steam?: boolean
+  dots?: number
+  empty?: boolean
+  cx?: number
+  rx?: number
+  w?: number
+  /** kind=img 时使用；data URL 或 blob URL */
+  src?: string
+}
+
+/** 双格页面的一格：图上文案 + 一张无字插画。古风双格使用。 */
+export interface ComicCell {
+  line: string
+  /** 交给生图模型的画面描述 */
+  visual: string
+  /** AI 无字插画任务 */
+  taskId?: string
+  generatedAt?: number
+  updatedAt: number
+  /** 古风双格：这一页使用的句式 */
+  captionMode?: 'contrast' | 'couplet'
+  /** 古风双格：诗句出处或人物典故，仅用于展示和核对 */
+  source?: string
+}
+
+/** 一页 = 上格 + 下格；默认 8 页正文。 */
+export interface ComicPage {
+  id: string
+  top: ComicCell
+  bottom: ComicCell
+}
+
+/** 发布层文案：标题、正文、3 大 + 3 小标签、封面页。 */
+export interface IllustrationPublish {
+  title: string
+  body: string
+  tags: string[]
+  coverIndex: number
+  generatedAt?: number
+}
+
+/** ADHD 卡片：一步一个动作，按 i-have-adhd 的输出规则排版。 */
+export interface AdhdCard {
+  id: string
+  /** 下一步行动，动词开头，一句话只做一件事 */
+  action: string
+  /** 具体时间估计，如「约 15 分钟」 */
+  timeEstimate: string
+  /** 最多 5 条要点，每条一个动作或一个判断 */
+  bullets: string[]
+  /** 可见完成标志，如「本地能跑起来」 */
+  done: string
+  /** 可选无字插画的画面描述；为空时纯排版 */
+  visual?: string
+  taskId?: string
+  generatedAt?: number
+  updatedAt: number
+}
+
+/** 一组 ADHD 行动卡；默认 5 张。 */
+export interface AdhdDeck {
+  template: 'adhd-v1'
+  cards: AdhdCard[]
+  /** 整组标题 */
+  title?: string
+  /** 整组的一句话下一步 */
+  nextAction?: string
+  scriptGeneratedAt?: number
+}
+
+/** 古风双格大字模板：复用 ComicPage 的 line/visual/taskId。 */
+export type ClassicCopySource = 'imitate' | 'extract'
+export type ClassicCopyMode = 'mixed' | 'contrast' | 'couplet'
+export type ClassicTone = 'wry' | 'gentle' | 'sharp'
+
+export interface ClassicComic {
+  template: 'classic-v1'
+  pages: ComicPage[]
+  publish?: IllustrationPublish
+  scriptGeneratedAt?: number
+  /** imitate：仿写链接句式；extract：保留原文，只拆分和配画面 */
+  copySource?: ClassicCopySource
+  /** imitate 模式下的句式：混合 / 古今对照 / 诗句拆句 */
+  copyMode?: ClassicCopyMode
+  /** 文案口吻 */
+  tone?: ClassicTone
+  /** 用户指定的人物，用于古今对照 */
+  figures?: string[]
+  /** 参考文案样本，只学句式和节奏 */
+  referenceCopy?: string
+  /** 场景年代：现代服装/场景、古风、或按画面描述自动判断 */
+  sceneEra?: 'auto' | 'modern' | 'ancient'
+}
+
+export interface IllustrationProject {
+  id: string
+  title: string
+  article: string
+  articleUpdatedAt: number
+  planGeneratedAt?: number
+  shots: IllustrationShot[]
+  ip: IllustrationIpSnapshot
+  /** 从小红书/反推交接时的来源信息 */
+  source?: IllustrationSource
+  /** 古风双格大字模板；与单张/ADHD 独立，互不覆盖 */
+  classic?: ClassicComic
+  /** ADHD 行动卡；与单张/古风双格独立，互不覆盖 */
+  adhd?: AdhdDeck
+  /** 单张成品模板；旧项目缺省 legacy，仍按原图导出 */
+  template?: 'single-caption-v1' | 'legacy'
+  /** 发布层文案；单张和双格共用 */
+  publish?: IllustrationPublish
+  /** 自定义 IP 是否把设定表作为参考图；默认小黑不需要 */
+  useIpReference: boolean
+  autoQa: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+/** 正文配图的文本端点；图像仍走主设置。 */
+export interface IllustrationSettings {
+  textBaseUrl: string
+  textApiKey: string
+  textModel: string
+  /** 成品字体族；留空时用内置系统黑体栈 */
+  fontFamily?: string
+}
+
+export const DEFAULT_ILLUSTRATION_SETTINGS: IllustrationSettings = {
+  textBaseUrl: import.meta.env.VITE_TEXT_BASE_URL || '/api/relay/v1',
+  textApiKey: import.meta.env.DEV ? (import.meta.env.VITE_TEXT_API_KEY ?? '') : '',
+  textModel: import.meta.env.VITE_TEXT_MODEL || 'gpt-4o-mini',
+}

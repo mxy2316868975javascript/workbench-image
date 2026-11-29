@@ -7,15 +7,37 @@
 import { extractJson } from './llm'
 import { contentToText, requestChatJson } from './chat-client'
 import { uid } from './image-utils'
-import type { MangaSettings, ReverseArticleSection, ReverseIpCharacter } from './types'
+import type { OperationTrace } from './operation-log'
+import type { IpTemplateId } from './ip-template'
+import { buildTemplateIdentityBlock, buildTemplateStyleBlock, getIpTemplate, isIpTemplateId } from './ip-template'
+import type { IllustrationSettings, ReverseArticleSection } from './types'
+
+/** IP 工坊投影和旧版 IP 都满足的最小文案字段。 */
+export interface GroupPlanIp {
+  name: string
+  brief: string
+  appearance: string
+  outfit: string
+  colors: string
+  personality: string
+  /** 内置模板 id：由模板提供身份与画风锁 */
+  templateId?: IpTemplateId
+}
 
 const MAX_SECTIONS = 10
 const MIN_SECTIONS = 3
 // 推理模型会先消耗大量 reasoning token，额度给小会截断正文
 const GROUP_ARTICLE_MAX_TOKENS = 12000
 const GROUP_VISUALS_MAX_TOKENS = 12000
-/** 原文转录只截取一段做语感参考，避免整篇剧情/人物被带进新文章 */
-const SOURCE_TEXT_SAMPLE_CHARS = 1200
+/** 原文文案样本：优先笔记正文，超长取头尾，保留开头钩子和结尾互动。 */
+const SOURCE_TEXT_SAMPLE_CHARS = 4000
+const SOURCE_TEXT_EDGE_CHARS = 2000
+
+function sampleSourceText(text: string | undefined): string {
+  const trimmed = text?.trim() ?? ''
+  if (trimmed.length <= SOURCE_TEXT_SAMPLE_CHARS) return trimmed
+  return `${trimmed.slice(0, SOURCE_TEXT_EDGE_CHARS)}\n\n[...中间省略...]\n\n${trimmed.slice(-SOURCE_TEXT_EDGE_CHARS)}`
+}
 
 export const GROUP_ARTICLE_SYSTEM_PROMPT = [
   '你是内容改写与组图文案策划专家。用户会提供一组图片反推得到的纯视觉风格、原文文案风格和一个新主题关键词。',
@@ -54,32 +76,37 @@ export interface GroupVisualResult {
 }
 
 interface TextRequestOptions {
-  textSettings: MangaSettings
+  textSettings: IllustrationSettings
   system: string
   user: string
   maxTokens: number
   label: string
   signal?: AbortSignal
+  trace?: OperationTrace
 }
 
 interface GenerateGroupArticleOptions {
-  textSettings: MangaSettings
+  textSettings: IllustrationSettings
   stylePrompt: string
   articleStyle?: string
   sourceText?: string
+  /** 原文标题，用于模仿标题套路 */
+  sourceTitle?: string
   suggestedSections?: number
   keywords: string
   signal?: AbortSignal
+  trace?: OperationTrace
 }
 
 interface GenerateGroupVisualsOptions {
-  textSettings: MangaSettings
+  textSettings: IllustrationSettings
   stylePrompt: string
-  ip: ReverseIpCharacter
+  ip: GroupPlanIp
   title: string
   article: string
   sections: ReverseArticleSection[]
   signal?: AbortSignal
+  trace?: OperationTrace
 }
 
 function pick(value: unknown): string {
@@ -108,8 +135,10 @@ async function requestTextJson(options: TextRequestOptions): Promise<string> {
     temperature: 0.7,
     maxTokens: options.maxTokens,
     signal: options.signal,
+    trace: options.trace,
   })
   if (choice.finishReason === 'length') {
+    options.trace?.event('error', 'parse', `${options.label}输出被 max_tokens 截断`)
     throw new Error(`${options.label}输出被 max_tokens 截断，没有生成完整；请重试，或减少分段数量`)
   }
   return contentToText(choice.content)
@@ -229,13 +258,14 @@ export async function generateGroupArticle(options: GenerateGroupArticleOptions)
   const sectionHint = options.suggestedSections && Number.isFinite(options.suggestedSections)
     ? `建议拆成约 ${options.suggestedSections} 段，但以文章内容为准。`
     : '请根据文章内容决定段数。'
-  const sourceSample = options.sourceText?.trim().slice(0, SOURCE_TEXT_SAMPLE_CHARS) ?? ''
+  const sourceSample = sampleSourceText(options.sourceText)
   const user = [
     `新主题关键词：${keywords}`,
     sectionHint,
     `纯视觉风格 Prompt（只用于理解画面节奏，不要把这些风格词写进文章）：\n${options.stylePrompt.trim()}`,
-    `原文文案风格总结：\n${options.articleStyle?.trim() || '未提供，请从原文转录中概括。'}`,
-    `原文转录样本（仅用于模仿语气和节奏；禁止复用其中的人物、事实、剧情和句子）：\n${sourceSample || '未提供。'}`,
+    `原文标题：${options.sourceTitle?.trim() || '未提供'}`,
+    `原文文案风格总结：\n${options.articleStyle?.trim() || '未提供，请从原文文案中概括。'}`,
+    `原文文案样本（优先笔记正文；仅用于模仿语气、标题套路、段落节奏和结尾互动；禁止复用其中的人物、事实、剧情和句子）：\n${sourceSample || '未提供。'}`,
     '请输出完整文章和分段 JSON。',
   ].join('\n\n')
 
@@ -246,6 +276,7 @@ export async function generateGroupArticle(options: GenerateGroupArticleOptions)
     maxTokens: GROUP_ARTICLE_MAX_TOKENS,
     label: '文章',
     signal: options.signal,
+    trace: options.trace,
   })
   return parseGroupArticleText(text)
 }
@@ -254,7 +285,7 @@ export async function generateGroupArticle(options: GenerateGroupArticleOptions)
 export async function generateGroupVisuals(options: GenerateGroupVisualsOptions): Promise<GroupVisualResult> {
   if (!options.stylePrompt.trim()) throw new Error('缺少纯视觉风格 Prompt，请先一起反推')
   if (options.sections.length === 0) throw new Error('文章还没有分段，请先生成完整文章')
-  if (!options.ip.name.trim()) throw new Error('请先在原创 IP 库里选择一个 IP')
+  if (!options.ip.name.trim()) throw new Error('请先在 IP 工坊冻结并选择一个 IP 原型')
 
   const sectionLines = options.sections
     .map((section, index) => [
@@ -263,6 +294,7 @@ export async function generateGroupVisuals(options: GenerateGroupVisualsOptions)
       `正文：${section.text}`,
     ].join('\n'))
     .join('\n\n')
+  const template = isIpTemplateId(options.ip.templateId) ? getIpTemplate(options.ip.templateId) : undefined
   const ipLines = [
     `名称：${options.ip.name}`,
     options.ip.brief && `身份/气质：${options.ip.brief}`,
@@ -270,6 +302,9 @@ export async function generateGroupVisuals(options: GenerateGroupVisualsOptions)
     options.ip.outfit && `服装：${options.ip.outfit}`,
     options.ip.colors && `配色：${options.ip.colors}`,
     options.ip.personality && `性格：${options.ip.personality}`,
+    template && buildTemplateIdentityBlock(template),
+    template && buildTemplateStyleBlock(template),
+    template && '画面方案必须锁定模板中的角色、服装、配色比例和画风；每段只改变场景与动作。',
   ]
     .filter(Boolean)
     .join('\n')
@@ -282,7 +317,7 @@ export async function generateGroupVisuals(options: GenerateGroupVisualsOptions)
     `原创 IP 设定：\n${ipLines}`,
     [
       `请输出 1 条 seriesTitle 和 ${options.sections.length} 段画面方案 JSON。`,
-      '每段一张单幅插画，IP 是画面主角，但不要把 IP 画成角色设定表。',
+      '每段一张单幅插画，IP 是画面主角，但不要把 IP 画成多视图设定表或拼图。',
       'seriesTitle 是整组图顶部固定标题，6-12 个中文字，不加书名号和标点。',
       'imageText 是这一张图上的中文短句，6-14 个字，直接对应这一段核心；imageHint 用中文，imagePrompt 用英文。',
       'imagePrompt 只描述画面，不要写文字、标题、no text、no words 或排版。',
@@ -297,6 +332,7 @@ export async function generateGroupVisuals(options: GenerateGroupVisualsOptions)
     maxTokens: GROUP_VISUALS_MAX_TOKENS,
     label: '画面方案',
     signal: options.signal,
+    trace: options.trace,
   })
   return parseGroupVisualsText(text, options.sections)
 }

@@ -109,6 +109,9 @@ export const ImageCard = memo(function ImageCard({
             )}
             {(image.status === 'failed' || image.status === 'cancelled') && (
               <>
+                <CardBtn title="查看日志" onClick={onShowLog}>
+                  <ScrollText className="h-3.5 w-3.5" />
+                </CardBtn>
                 <CardBtn title="重试" onClick={() => store.retryImage(image.id)}>
                   <RotateCcw className="h-3.5 w-3.5" />
                 </CardBtn>

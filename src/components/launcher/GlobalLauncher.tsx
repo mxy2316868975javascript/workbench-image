@@ -1,10 +1,8 @@
-/** 全局快捷入口：悬浮按钮 + IP 库弹窗。菜单项在这里注入业务动作。 */
-import { Users } from 'lucide-react'
-import { useStore } from '../../store/store'
-import { reverseStore } from '../../store/reverseStore'
+/** 全局快捷入口：悬浮按钮。菜单项在这里注入业务动作。 */
+import { Shirt, Users } from 'lucide-react'
+import { store, useStoreSelector } from '../../store/store'
 import { FloatingActionMenu } from '../floating'
 import type { FloatingActionItem } from '../floating'
-import { IpLibraryDialog } from '../reverse/IpLibraryDialog'
 import { LAUNCHER_PAGES, type LauncherPageId } from './pages'
 
 interface GlobalLauncherProps {
@@ -14,19 +12,25 @@ interface GlobalLauncherProps {
 }
 
 export function GlobalLauncher({ page, onPageChange, onMenuOpenChange }: GlobalLauncherProps) {
-  const { demo } = useStore()
+  const demo = useStoreSelector((state) => state.demo)
+  const logDrawer = useStoreSelector((state) => state.logDrawer)
 
   const items: FloatingActionItem[] = [
     {
-      id: 'ip-library',
+      id: 'garment',
+      label: '服装拆解',
+      icon: <Shirt className="h-5 w-5" />,
+      disabled: demo,
+      hint: demo ? '演示模式不支持服装拆解' : '打开服装拆解工作区',
+      onSelect: () => store.setWorkspace('garment'),
+    },
+    {
+      id: 'ip-studio',
       label: 'IP 库',
       icon: <Users className="h-5 w-5" />,
-      // 演示模式下 openIpLibrary 会静默拒绝，入口必须提前禁用并说明原因
       disabled: demo,
-      hint: demo ? '演示模式不支持原创 IP 库' : '打开原创 IP 库',
-      onSelect: () => {
-        void reverseStore.init().then(() => reverseStore.openIpLibrary())
-      },
+      hint: demo ? '演示模式不支持 IP 库' : '打开 IP 库与模板',
+      onSelect: () => store.setWorkspace('ip'),
     },
     ...LAUNCHER_PAGES.map((config) => {
       const Icon = config.icon
@@ -42,13 +46,15 @@ export function GlobalLauncher({ page, onPageChange, onMenuOpenChange }: GlobalL
 
   return (
     <>
-      <FloatingActionMenu
-        ariaLabel="快捷菜单"
-        items={items}
-        storageKey="image-workbench-launcher-position"
-        onMenuOpenChange={onMenuOpenChange}
-      />
-      <IpLibraryDialog />
+      {/* 日志抽屉展开时让出右下角，避免悬浮按钮遮挡操作日志工具栏 */}
+      {logDrawer === 'collapsed' && (
+        <FloatingActionMenu
+          ariaLabel="快捷菜单"
+          items={items}
+          storageKey="image-workbench-launcher-position"
+          onMenuOpenChange={onMenuOpenChange}
+        />
+      )}
     </>
   )
 }

@@ -4,7 +4,8 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Download, ImageOff, Link2, Loader2, X } from 'lucide-react'
-import { fetchXhsImageFile, parseXhsNote, xhsImageProxyUrl } from '../../lib/xhs-client'
+import { parseXhsNote, xhsImageProxyUrl } from '../../lib/xhs-client'
+import { downloadXhsImages } from '../../lib/xhs-import'
 import type { XhsNote } from '../../lib/xhs'
 import { reverseStore } from '../../store/reverseStore'
 import { Button, Field, Modal } from '../ui'
@@ -15,11 +16,6 @@ interface XhsImportDialogProps {
   onClose: () => void
   initialText: string
   onImported?: () => void
-}
-
-interface DownloadFailure {
-  url: string
-  message: string
 }
 
 export function XhsImportDialog({
@@ -128,26 +124,12 @@ export function XhsImportDialog({
     setError('')
     setProgress({ done: 0, total: chosen.length })
 
-    const files: File[] = []
-    const failures: DownloadFailure[] = []
-    for (let index = 0; index < chosen.length; index++) {
-      if (controller.signal.aborted) break
-      try {
-        const file = await fetchXhsImageFile(
-          chosen[index].url,
-          `xhs-${note.id || 'note'}-${index + 1}`,
-          controller.signal,
-        )
-        files.push(file)
-      } catch (err) {
-        if (controller.signal.aborted) break
-        failures.push({
-          url: chosen[index].url,
-          message: err instanceof Error ? err.message : String(err),
-        })
-      }
-      setProgress({ done: index + 1, total: chosen.length })
-    }
+    const { files, failures } = await downloadXhsImages({
+      note,
+      urls: chosen.map((image) => image.url),
+      signal: controller.signal,
+      onProgress: (done, total) => setProgress({ done, total }),
+    })
 
     if (controller.signal.aborted) {
       setImporting(false)
@@ -171,6 +153,7 @@ export function XhsImportDialog({
           title: note.title,
           author: note.author,
           url: note.url,
+          desc: note.desc,
         })
         onImported?.()
       }
@@ -253,9 +236,21 @@ export function XhsImportDialog({
                 <div className="mt-0.5 text-[11px] text-ink-3">
                   {note.author ? `${note.author} · ` : ''}
                   {note.images.length} 张图片
+                  {note.desc ? ` · 正文 ${note.desc.length} 字` : ' · 未读取到正文'}
                 </div>
+                {note.desc && (
+                  <div className="mt-1.5 line-clamp-3 text-[11px] leading-relaxed text-ink-2">
+                    {note.desc}
+                  </div>
+                )}
               </div>
             </div>
+            {(reverseStore.getState().project?.items.length ?? 0) > 0 && (
+              <div className="rounded-lg bg-warn-soft px-3 py-2 text-[11px] leading-relaxed text-warn">
+                当前项目已有 {reverseStore.getState().project?.items.length} 张图；继续导入会追加到同一项目，
+                可能混用两个笔记的来源和风格。建议先新建反推项目再导入。
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-2 text-[11px] text-ink-3">
               <span>点图片切换选择；解析到的图片默认全部选中，导入后不会自动反推。</span>

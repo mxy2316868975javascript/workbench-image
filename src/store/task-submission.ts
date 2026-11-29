@@ -1,4 +1,4 @@
-import type { GenParams, ImageRecord, TaskRecord } from '../lib/types'
+import type { GenParams, ImageRecord, TaskRecord, TaskSubmissionMeta } from '../lib/types'
 import { uid } from '../lib/image-utils'
 
 export interface BuildTaskSubmissionInput {
@@ -9,7 +9,7 @@ export interface BuildTaskSubmissionInput {
   model: string
   now?: number
   createId?: (prefix: string) => string
-  meta?: { origin?: TaskRecord['origin']; reverseItemId?: string }
+  meta?: TaskSubmissionMeta
 }
 
 export interface BuiltTaskSubmission {
@@ -61,6 +61,13 @@ export function buildTaskSubmission(input: BuildTaskSubmissionInput): BuiltTaskS
       refImages: refs,
       origin: input.meta?.origin,
       reverseItemId: input.meta?.reverseItemId,
+      ipId: input.meta?.ipId,
+      illustrationProjectId: input.meta?.illustrationProjectId,
+      illustrationShotId: input.meta?.illustrationShotId,
+      garmentProjectId: input.meta?.garmentProjectId,
+      garmentPartId: input.meta?.garmentPartId,
+      garmentVariantId: input.meta?.garmentVariantId,
+      outputAspect: input.meta?.outputAspect,
     },
   }
 }

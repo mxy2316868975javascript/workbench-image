@@ -12,3 +12,5 @@ dist
 tsconfig.tsbuildinfo
 coverage
 *.log
+# xhs-kit 的截图生成物，保留脚本与母版数据
+xhs-kit/out/

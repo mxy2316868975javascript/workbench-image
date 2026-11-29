@@ -2,10 +2,12 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Download, Eye, EyeOff, PlugZap, Trash2, Upload } from 'lucide-react'
 import { store, useStoreSelector } from '../store/store'
+import { illustrationStore } from '../store/illustrationStore'
 import { FALLBACK_SETTINGS } from '../lib/db'
 import { fetchModels } from '../lib/connection'
 import { parseBackup, type BackupCounts } from '../lib/backup'
 import { formatBytes } from '../lib/image-utils'
+import { formatEndpoint, startOperation } from '../lib/operation-log'
 import {
   BACKGROUND_OPTIONS,
   FORMAT_OPTIONS,
@@ -36,6 +38,7 @@ export function SettingsDialog() {
     file: File
     counts: BackupCounts
     size: number
+    warning?: string
   } | null>(null)
 
   // 每次打开时同步当前设置
@@ -53,8 +56,21 @@ export function SettingsDialog() {
 
   const testConnection = async () => {
     setTest({ status: 'testing' })
-    const probe = await fetchModels(draft.baseUrl, draft.apiKey)
+    const trace = startOperation({
+      groupId: 'settings:connect',
+      groupTitle: '生图端点测试',
+      workspace: 'settings',
+      kind: 'probe.models',
+      title: '测试连接',
+      model: draft.model,
+      modelSource: 'main-settings',
+      endpoint: formatEndpoint(draft.baseUrl, '/models'),
+      transport: 'models',
+      streaming: false,
+    })
+    const probe = await fetchModels(draft.baseUrl, draft.apiKey, undefined, trace)
     if (probe.status === 'ok') {
+      trace.finish({ preview: probe.models.length ? `${probe.models.length} 个可用模型` : '连接正常' })
       setModelOptions(probe.models)
       setTest({
         status: 'ok',
@@ -63,10 +79,12 @@ export function SettingsDialog() {
       return
     }
     if (probe.status === 'unknown') {
+      trace.finish({ preview: '连接正常，端点未提供模型列表' })
       setModelOptions([])
       setTest({ status: 'ok', message: '连接正常，端点未提供模型列表，可手动填写模型名' })
       return
     }
+    trace.fail(new Error(probe.message ?? '连接失败'))
     setModelOptions([])
     setTest({ status: 'error', message: `连接失败：${probe.message ?? '未知错误'}` })
   }
@@ -93,7 +111,7 @@ export function SettingsDialog() {
         setBackupError(result.error)
         return
       }
-      setPendingImport({ file, counts: result.counts, size: file.size })
+      setPendingImport({ file, counts: result.counts, size: file.size, warning: result.warning })
     } catch (err) {
       setBackupError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -107,6 +125,7 @@ export function SettingsDialog() {
     setBackupBusy('import')
     try {
       await store.importBackup(pendingImport.file)
+      await illustrationStore.reload()
       setPendingImport(null)
       store.closeSettings()
     } catch (err) {
@@ -139,7 +158,7 @@ export function SettingsDialog() {
               type={showKey ? 'text' : 'password'}
               value={draft.apiKey}
               onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
-              placeholder="sk-…"
+              placeholder="sk-…（免鉴权端点可留空）"
               className="h-9 w-full px-3 pr-9 text-[13px]"
             />
             <button
@@ -150,6 +169,9 @@ export function SettingsDialog() {
               {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
+          <p className="mt-1 text-[10px] leading-relaxed text-ink-3">
+            本地转发或无需鉴权的端点可以留空；远程端点通常必须填写，否则生成时会被拒绝。
+          </p>
         </Field>
 
         <Field label="模型" hint={modelOptions.length ? '可点选上次连接返回的模型' : undefined}>
@@ -224,7 +246,7 @@ export function SettingsDialog() {
             <div className="min-w-0 text-[11px] leading-5 text-ink-3">
               <div className="text-[13px] font-medium text-ink">数据备份</div>
               <div className="mt-0.5">
-                导出任务、图片、自定义模板、漫画项目和设置；不包含 API Key。
+                导出任务、图片、自定义模板、配图项目和设置；不包含 API Key。
               </div>
               <div>导入会覆盖当前任务与图片，设置合并但保留当前密钥。</div>
             </div>
@@ -299,7 +321,7 @@ export function SettingsDialog() {
           </Button>
           <div className="flex gap-2">
             <Button variant="ghost" onClick={() => store.closeSettings()}>取消</Button>
-            <Button variant="primary" onClick={save} disabled={!draft.baseUrl || !draft.apiKey}>保存</Button>
+            <Button variant="primary" onClick={save} disabled={!draft.baseUrl.trim() || !draft.model.trim()}>保存</Button>
           </div>
         </div>
       </div>
@@ -358,14 +380,17 @@ export function SettingsDialog() {
             <div className="flex gap-2 rounded-lg bg-warn-soft px-3 py-2.5 text-xs leading-relaxed text-warn">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>
-                将覆盖当前全部任务、图片、自定义模板和漫画项目；设置会合并，但 API Key 保留当前浏览器里的值。
+                将覆盖当前全部任务、图片、自定义模板和配图项目；设置会合并，但 API Key 保留当前浏览器里的值。
                 此操作不可撤销。
               </span>
             </div>
             <div className="rounded-lg border border-line px-3 py-2 text-xs leading-relaxed text-ink-2">
               备份包含：{pendingImport.counts.tasks} 个任务 / {pendingImport.counts.images} 张图片 /{' '}
-              {pendingImport.counts.customTemplates} 个自定义模板 / {pendingImport.counts.mangaProjects} 个漫画项目
+              {pendingImport.counts.customTemplates} 个自定义模板 / {pendingImport.counts.illustrationProjects} 个配图项目
               <div className="mt-1 text-ink-3">文件大小：{formatBytes(pendingImport.size)}</div>
+              {pendingImport.warning && (
+                <div className="mt-1 text-warn">{pendingImport.warning}</div>
+              )}
             </div>
             {backupError && (
               <div className="rounded-lg bg-danger-soft px-3 py-2 text-xs leading-relaxed text-danger">

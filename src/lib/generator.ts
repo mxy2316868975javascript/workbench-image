@@ -8,6 +8,8 @@
  */
 import { sseEvents } from './sse'
 import { ProgressEstimator } from './progress'
+import { LlmHttpError } from './llm'
+import { formatEndpoint, previewText, startOperation, type OperationTrace } from './operation-log'
 import type { GenParams, LogLevel, Settings, UsageInfo } from './types'
 
 export interface GenerateOptions {
@@ -19,6 +21,8 @@ export interface GenerateOptions {
   log: (level: LogLevel, text: string) => void
   onProgress: (progress: number, phase: string) => void
   onPartial: (b64: string) => void
+  /** 调用方传入时由调用方负责 finish/fail；缺省时请求层自动建 operation */
+  trace?: OperationTrace
 }
 
 export interface GenerateResult {
@@ -111,17 +115,42 @@ function extractErrorText(json: unknown, fallback: string): string {
 
 export async function generateOne(opts: GenerateOptions): Promise<GenerateResult> {
   const { settings, prompt, params, signal, log, onProgress, onPartial } = opts
+  const hasRefs = !!opts.referenceImages?.length
+  const owner = opts.trace
+    ? null
+    : startOperation({
+        groupId: 'auto:image',
+        groupTitle: '图片生成',
+        workspace: 'image',
+        kind: hasRefs ? 'image.edit' : 'image.generate',
+        title: '单张生成',
+        model: settings.model,
+        modelSource: 'main-settings',
+        endpoint: formatEndpoint(settings.baseUrl, hasRefs ? '/images/edits' : '/images/generations'),
+        transport: hasRefs ? 'edits' : 'images',
+        streaming: true,
+        request: {
+          preview: previewText(prompt),
+          chars: prompt.length,
+          refCount: opts.referenceImages?.length ?? 0,
+        },
+      })
+  const trace: OperationTrace = opts.trace ?? owner!
   const est = new ProgressEstimator()
+  const startedAt = Date.now()
   const tick = setInterval(() => {
-    onProgress(est.current(), '生成中')
+    const progress = est.current()
+    onProgress(progress, '生成中')
+    trace.progress(progress, '生成中')
   }, 250)
+  let firstEventAt: number | undefined
 
   try {
     let url: string
     let body: BodyInit
     const headers: Record<string, string> = { Authorization: `Bearer ${settings.apiKey}` }
 
-    if (opts.referenceImages?.length) {
+    if (hasRefs) {
       // 图生图：multipart/form-data，fetch 自动生成 boundary，不能手动设 Content-Type
       const fd = new FormData()
       fd.append('model', settings.model)
@@ -133,16 +162,16 @@ export async function generateOne(opts: GenerateOptions): Promise<GenerateResult
       fd.append('partial_images', '3')
       if (params.background !== 'auto') fd.append('background', params.background)
       if (params.output_format !== 'png') fd.append('output_format', params.output_format)
-      for (const [i, blob] of opts.referenceImages.entries()) {
+      for (const [i, blob] of opts.referenceImages!.entries()) {
         const file = blob instanceof File
           ? blob
           : new File([blob], `reference-${i + 1}.${(blob.type.split('/')[1] ?? 'png').replace('jpeg', 'jpg')}`, { type: blob.type || 'image/png' })
-        if (opts.referenceImages.length === 1) fd.append('image', file)
+        if (opts.referenceImages!.length === 1) fd.append('image', file)
         else fd.append('image[]', file)
       }
       url = apiUrl(settings, '/images/edits')
       body = fd
-      log('info', `请求 ${url}（图生图，参考图 ${opts.referenceImages.length} 张，model=${settings.model}，size=${params.size}，quality=${params.quality}，stream=true）`)
+      log('info', `请求 ${url}（图生图，参考图 ${opts.referenceImages!.length} 张，model=${settings.model}，size=${params.size}，quality=${params.quality}，stream=true）`)
     } else {
       const jsonBody: Record<string, unknown> = {
         model: settings.model,
@@ -161,11 +190,23 @@ export async function generateOne(opts: GenerateOptions): Promise<GenerateResult
       log('info', `请求 ${url}（model=${settings.model}，size=${params.size}，quality=${params.quality}，stream=true）`)
     }
 
+    trace.event('info', 'request', hasRefs ? '请求 /images/edits' : '请求 /images/generations', {
+      model: settings.model,
+      size: params.size,
+      quality: params.quality,
+      refCount: opts.referenceImages?.length ?? 0,
+      stream: true,
+    })
+
     const res = await fetch(url, {
       method: 'POST',
       headers,
       body,
       signal,
+    })
+    trace.event('debug', 'http', `HTTP ${res.status}`, {
+      httpStatus: res.status,
+      durationMs: est.elapsedMs(),
     })
 
     if (!res.ok) {
@@ -175,7 +216,7 @@ export async function generateOne(opts: GenerateOptions): Promise<GenerateResult
         try { detail = extractErrorText(JSON.parse(text), detail) } catch { if (text) detail = text.slice(0, 300) }
       } catch { /* 保留默认 */
       }
-      throw new Error(`HTTP ${res.status}：${detail}`)
+      throw new LlmHttpError(res.status, detail)
     }
 
     const ctype = res.headers.get('content-type') ?? ''
@@ -184,6 +225,7 @@ export async function generateOne(opts: GenerateOptions): Promise<GenerateResult
 
     if (ctype.includes('text/event-stream') || ctype.includes('event-stream')) {
       log('success', '流式连接已建立，开始接收事件')
+      trace.event('info', 'stream.open', '流式连接已建立')
       let chunkCount = 0
       let completed = false
       item = { }
@@ -192,6 +234,12 @@ export async function generateOne(opts: GenerateOptions): Promise<GenerateResult
         if (signal.aborted) throw new DOMException('已取消', 'AbortError')
         if (ev.data === '[DONE]') { log('info', '流结束（[DONE]）'); completed = true; break }
         if (!ev.data) continue
+        if (firstEventAt === undefined) {
+          firstEventAt = Date.now()
+          trace.event('info', 'stream.first-chunk', '收到首个流式事件', {
+            ttfbMs: firstEventAt - startedAt,
+          })
+        }
 
         let json: any
         try { json = JSON.parse(ev.data) } catch {
@@ -212,6 +260,7 @@ export async function generateOne(opts: GenerateOptions): Promise<GenerateResult
           const idx = json.partial_image_index ?? 0
           est.floor(Math.round(((idx + 1) / 4) * 88))
           log('info', `收到局部图 #${idx + 1}`)
+          trace.event('info', 'image.partial', `收到局部图 #${idx + 1}`, { index: idx + 1 })
           if (json.b64_json) onPartial(json.b64_json)
         } else if (objType === 'image_generation.completed') {
           item = { b64_json: json.b64_json, revised_prompt: json.revised_prompt }
@@ -245,6 +294,9 @@ export async function generateOne(opts: GenerateOptions): Promise<GenerateResult
     } else {
       // 非流式降级
       log('warn', `端点未返回 SSE 流（Content-Type: ${ctype || '未知'}），降级为普通请求解析`)
+      trace.event('warn', 'stream.fallback', '端点未返回 SSE 流，降级为普通 JSON 解析', {
+        contentType: ctype || 'unknown',
+      })
       const json = await res.json()
       const arr: any[] = Array.isArray(json?.data) ? json.data : []
       const first = arr[0]
@@ -264,14 +316,37 @@ export async function generateOne(opts: GenerateOptions): Promise<GenerateResult
     let blobResult: { blob: Blob; mime: string }
     if (item.b64_json) {
       log('info', '解码 base64 图片数据')
+      trace.event('info', 'decode', '解码 base64 图片数据')
       blobResult = await b64ToBlob(item.b64_json)
     } else {
+      trace.event('info', 'download', '下载结果图片')
       blobResult = await downloadBlob(item.url!, settings, signal, log)
     }
 
     const dims = await dimensionsOf(blobResult.blob)
     onProgress(100, '完成')
     log('success', `完成：${dims.width}×${dims.height}，用时 ${(est.elapsedMs() / 1000).toFixed(1)}s`)
+    trace.result({
+      imageCount: 1,
+      mime: blobResult.mime,
+      width: dims.width,
+      height: dims.height,
+      bytes: blobResult.blob.size,
+      ...(usage ? { usage } : {}),
+      ...(firstEventAt !== undefined ? { ttfbMs: firstEventAt - startedAt } : {}),
+      ...(item.revised_prompt ? { preview: previewText(item.revised_prompt) } : {}),
+    })
+    if (owner) {
+      owner.finish({
+        imageCount: 1,
+        mime: blobResult.mime,
+        width: dims.width,
+        height: dims.height,
+        bytes: blobResult.blob.size,
+        ...(usage ? { usage } : {}),
+        ...(firstEventAt !== undefined ? { ttfbMs: firstEventAt - startedAt } : {}),
+      })
+    }
 
     return {
       blob: blobResult.blob,
@@ -284,11 +359,13 @@ export async function generateOne(opts: GenerateOptions): Promise<GenerateResult
   } catch (err) {
     if ((err as Error).name === 'AbortError') {
       log('warn', '已取消')
+      owner?.cancel('用户取消')
       throw err
     }
     const msg = err instanceof Error ? err.message : String(err)
     log('error', `失败：${msg}`)
-    throw new Error(msg)
+    owner?.fail(err)
+    throw err instanceof Error ? err : new Error(msg)
   } finally {
     clearInterval(tick)
   }

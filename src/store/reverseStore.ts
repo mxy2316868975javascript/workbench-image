@@ -6,29 +6,33 @@ import { useSyncExternalStore } from 'react'
 import { useExternalStoreSelector } from './selector'
 import {
   deleteReverseProject,
-  loadIpLibrary,
   loadReverseProject,
   loadVisionSettings,
-  saveIpLibrary,
   saveReverseProject,
   saveVisionSettings,
 } from '../lib/db/reverse'
-import { loadMangaSettings } from '../lib/db/manga'
+import { loadIllustrationSettings } from '../lib/db/illustration'
 import { makeReverseSourceBlob, makeThumbBlob, uid } from '../lib/image-utils'
+import { formatEndpoint, previewText, startOperation, type OperationTracer } from '../lib/operation-log'
 import { normalizeReverseFiles } from '../lib/refs'
-import { sanitizeProject } from '../lib/reverse-project'
+import { groupArticleSignature, sanitizeProject } from '../lib/reverse-project'
 import { reversePromptFromImage, reversePromptFromImages } from '../lib/vision'
 import { generateGroupArticle, generateGroupVisuals } from '../lib/group-plan'
 import { buildGroupSectionPrompt } from '../lib/group-generation'
-import { buildIpSheetPrompt, MAX_IP_CHARACTERS, sanitizeIpLibrary } from '../lib/ip-library'
+import type { GroupIpProfile } from '../lib/ip-studio/types'
+import { buildIllustrationProjectFromReverse } from '../lib/reverse-handoff'
+import { ipStudioStore } from './ipStudioStore'
+import { illustrationStore } from './illustrationStore'
 import { getReverseVisionCandidates, runWithVisionFallback, type ReverseVisionCandidate } from '../lib/reverse-vision'
-import { requestChatJson } from '../lib/chat-client'
+import { reverseErrorMessage } from '../lib/reverse-errors'
+import { PROBE_IMAGE_PROMPT, PROBE_PNG_DATA_URL } from '../lib/probe-image'
+import { contentToText, requestChatJson } from '../lib/chat-client'
 import { ConcurrencyQueue } from '../lib/concurrency-queue'
 import type {
   GenParams,
+  IllustrationProject,
   ReverseArticleSection,
   ReverseGroupPlan,
-  ReverseIpCharacter,
   ReverseItem,
   ReverseProject,
   ReverseSourceNote,
@@ -60,11 +64,11 @@ export interface ReverseAppState {
   visualsGenerating: boolean
   visualsError?: string
   visualsWarning?: string
-  /** 全局原创 IP 库；只存 AI 生成的角色设定表 */
-  ipLibrary: ReverseIpCharacter[]
+  /** 从 IP 工坊投影来的可用角色；只包含有 approved_anchor 的 IP */
+  ipLibrary: GroupIpProfile[]
   ipLibraryOpen: boolean
   ipError?: string
-  /** 组图是否把 IP 设定表作为参考图传给 /images/edits */
+  /** 组图是否把 IP 原型锚点作为参考图传给 /images/edits */
   useIpReference: boolean
   /** 组图生成错误（逐段任务本身的状态在 mainStore.tasks 里） */
   groupImageError?: string
@@ -76,21 +80,6 @@ export interface ReverseAppState {
 
 const VISION_CONCURRENCY = 2
 const PERSIST_DEBOUNCE_MS = 500
-
-/** 用于判断画面方案生成期间文章是否被改过 */
-function groupArticleSignature(plan: ReverseGroupPlan): string {
-  return [
-    plan.title,
-    plan.article,
-    ...plan.sections.map((section) => `${section.id}|${section.title}|${section.text}`),
-  ].join('\n')
-}
-
-type IpEditableFields = Pick<
-  ReverseIpCharacter,
-  'name' | 'brief' | 'appearance' | 'outfit' | 'colors' | 'personality' | 'styleNote'
->
-
 
 class ReverseStore {
   private state: ReverseAppState = {
@@ -193,14 +182,19 @@ class ReverseStore {
       return
     }
     try {
-      const [settings, raw, rawIps] = await Promise.all([
-        loadVisionSettings(),
-        loadReverseProject(),
-        loadIpLibrary(),
-      ])
+      const [settings, raw] = await Promise.all([loadVisionSettings(), loadReverseProject()])
       const project = sanitizeProject(raw)
-      const ipLibrary = sanitizeIpLibrary(rawIps)
-      this.set({ loaded: true, settings, project, ipLibrary })
+      await ipStudioStore.init()
+      this.set({
+        loaded: true,
+        settings,
+        project,
+        ipLibrary: ipStudioStore.getState().groupProfiles,
+      })
+      // IP 工坊的项目/原型变化后，反推侧的选择器保持同步。
+      ipStudioStore.subscribe(() => {
+        this.set({ ipLibrary: ipStudioStore.getState().groupProfiles })
+      })
       await this.refreshEffectiveModel()
       if (raw && !project) this.main.log('warn', '反推项目记录损坏，已忽略')
     } catch (err) {
@@ -376,19 +370,25 @@ class ReverseStore {
     this.persistSoon()
   }
 
-  /* ---------------- 原创 IP 库 ---------------- */
+  /* ---------------- IP 工坊投影 ---------------- */
 
-  getSelectedIp(): ReverseIpCharacter | undefined {
+  getSelectedIp(): GroupIpProfile | undefined {
     const id = this.state.project?.selectedIpId
     return id ? this.state.ipLibrary.find((ip) => ip.id === id) : undefined
   }
 
-  openIpLibrary() {
+  async openIpLibrary() {
     if (this.main.isDemo()) {
-      this.set({ ipError: '演示模式不支持原创 IP 库' })
+      this.set({ ipError: '演示模式不支持 IP 工坊' })
       return
     }
-    this.set({ ipLibraryOpen: true, ipError: undefined })
+    await ipStudioStore.init()
+    await ipStudioStore.refreshGroupProfiles()
+    this.set({
+      ipLibrary: ipStudioStore.getState().groupProfiles,
+      ipLibraryOpen: true,
+      ipError: undefined,
+    })
   }
 
   closeIpLibrary() {
@@ -399,186 +399,22 @@ class ReverseStore {
     this.set({ useIpReference: value })
   }
 
-  private setIps(ipLibrary: ReverseIpCharacter[]) {
-    this.set({ ipLibrary })
-    void saveIpLibrary(ipLibrary).catch((err) => {
-      const msg = err instanceof Error ? err.message : String(err)
-      this.set({ ipError: `IP 库保存失败：${msg}` })
-      this.main.log('error', `IP 库保存失败：${msg}`)
-    })
-  }
-
-  createIpDraft(input: Partial<IpEditableFields>): string | null {
-    if (this.state.ipLibrary.length >= MAX_IP_CHARACTERS) {
-      this.set({ ipError: `IP 库最多保留 ${MAX_IP_CHARACTERS} 个角色，请先删除不用的 IP` })
-      return null
-    }
-    const now = Date.now()
-    const character: ReverseIpCharacter = {
-      id: uid('ip_'),
-      name: input.name?.trim() || '新 IP',
-      brief: input.brief?.trim() || '',
-      appearance: input.appearance?.trim() || '',
-      outfit: input.outfit?.trim() || '',
-      colors: input.colors?.trim() || '',
-      personality: input.personality?.trim() || '',
-      styleNote: input.styleNote?.trim() || undefined,
-      status: 'draft',
-      createdAt: now,
-      updatedAt: now,
-    }
-    this.setIps([character, ...this.state.ipLibrary])
-    this.set({ ipError: undefined })
-    return character.id
-  }
-
-  updateIp(id: string, patch: Partial<IpEditableFields>) {
-    const now = Date.now()
-    this.setIps(
-      this.state.ipLibrary.map((ip) =>
-        ip.id === id
-          ? {
-              ...ip,
-              ...patch,
-              name: (patch.name ?? ip.name).trim() || ip.name,
-              styleNote: (patch.styleNote ?? ip.styleNote ?? '').trim() || undefined,
-              updatedAt: now,
-            }
-          : ip,
-      ),
-    )
-  }
-
-  /** 提交 AI 角色设定表任务；设定表只存在主 store 的图片里，保存后才写入 IP 库 */
-  generateIpSheet(id: string): string | null {
-    if (this.main.isDemo()) {
-      this.set({ ipError: '演示模式不支持生成角色设定表' })
-      return null
-    }
-    const ip = this.state.ipLibrary.find((item) => item.id === id)
-    if (!ip) {
-      this.set({ ipError: 'IP 不存在' })
-      return null
-    }
-    if (!ip.name.trim()) {
-      this.set({ ipError: '先填写 IP 名称' })
-      return null
-    }
-    if (!this.main.getSettings().model.trim()) {
-      this.set({ ipError: '还没有配置生图模型，请先去生图设置' })
-      return null
-    }
-    const result = this.main.submitTask(
-      buildIpSheetPrompt(ip),
-      { size: '1536x1024', quality: 'high', background: 'opaque', output_format: 'png' },
-      1,
-    )
-    if (!result.ok || !result.taskId) {
-      this.set({ ipError: result.error ?? '提交 IP 设定表任务失败' })
-      return null
-    }
-    const now = Date.now()
-    this.setIps(
-      this.state.ipLibrary.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              sheetTaskId: result.taskId,
-              status: item.sheetBlob ? 'ready' : 'draft',
-              error: undefined,
-              updatedAt: now,
-            }
-          : item,
-      ),
-    )
-    this.set({ ipError: undefined })
-    this.main.log('info', `已提交 IP 设定表生成：${ip.name}`)
-    return result.taskId
-  }
-
-  /** 把主 store 里生成好的设定表保存进 IP 库 */
-  async saveIpSheet(id: string): Promise<boolean> {
-    const ip = this.state.ipLibrary.find((item) => item.id === id)
-    if (!ip?.sheetTaskId) {
-      this.set({ ipError: '还没有可保存的设定表任务' })
-      return false
-    }
-    const task = this.main.getTask(ip.sheetTaskId)
-    if (!task || (task.status !== 'completed' && task.status !== 'partial')) {
-      this.set({ ipError: '设定表还没有生成完成' })
-      return false
-    }
-    const imageId =
-      task.imageIds.find((id) => this.main.getImage(id)?.status === 'done') ??
-      task.imageIds[0]
-    if (!imageId) {
-      this.set({ ipError: '设定表任务没有返回图片' })
-      return false
-    }
-    try {
-      const full = await this.main.getFullImage(imageId)
-      const sheetBlob = full?.blob
-      if (!sheetBlob) throw new Error('读取设定表图片失败')
-      const now = Date.now()
-      this.setIps(
-        this.state.ipLibrary.map((item) =>
-          item.id === id
-            ? {
-                ...item,
-                sheetBlob,
-                sheetMime: full?.mime || sheetBlob.type || 'image/png',
-                sheetTaskId: undefined,
-                status: 'ready',
-                error: undefined,
-                updatedAt: now,
-              }
-            : item,
-        ),
-      )
-      this.set({ ipError: undefined })
-      this.main.log('success', `IP 设定表已保存：${ip.name}`)
-      return true
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      this.set({ ipError: `保存设定表失败：${msg}` })
-      return false
-    }
-  }
-
-  deleteIp(id: string) {
-    const next = this.state.ipLibrary.filter((ip) => ip.id !== id)
-    this.setIps(next)
-    const project = this.state.project
-    if (project?.selectedIpId === id) {
-      this.setProject({ ...project, selectedIpId: undefined })
-      this.persistSoon()
-    }
+  refreshIpProfiles() {
+    this.set({ ipLibrary: ipStudioStore.getState().groupProfiles })
   }
 
   selectIp(id: string): boolean {
     const ip = this.state.ipLibrary.find((item) => item.id === id)
-    if (!ip || ip.status !== 'ready' || !ip.sheetBlob) {
-      this.set({ ipError: '这个 IP 还没有保存设定表，先生成并保存后再选为当前 IP' })
+    if (!ip || (!ip.sheetBlob && !ip.templateId)) {
+      this.set({ ipError: '这个 IP 还没有冻结原型，先在 IP 工坊完成 vN 再选为当前 IP' })
       return false
     }
     const project = this.state.project ?? this.ensureProject()
     this.setProject({ ...project, selectedIpId: id })
     this.persistSoon()
     this.set({ ipError: undefined })
-    this.main.log('info', `当前原创 IP：${ip.name}`)
+    this.main.log('info', `当前 IP：${ip.name}（${ip.specVersion}）`)
     return true
-  }
-
-  /** 导入 IP 库 JSON 解析后的角色；同 id 覆盖，最多保留 30 个 */
-  importIps(characters: ReverseIpCharacter[]): number {
-    const incoming = sanitizeIpLibrary(characters)
-    if (incoming.length === 0) return 0
-    const byId = new Map(this.state.ipLibrary.map((ip) => [ip.id, ip]))
-    for (const ip of incoming) byId.set(ip.id, ip)
-    const merged = Array.from(byId.values()).slice(0, MAX_IP_CHARACTERS)
-    this.setIps(merged)
-    this.set({ ipError: undefined })
-    return incoming.length
   }
 
   /* ---------------- 视觉设置 ---------------- */
@@ -609,9 +445,29 @@ class ReverseStore {
   /** 测试当前实际生效的反推端点；图片能力由「一起反推」本身验证 */
   async testEffectiveModel(): Promise<{ ok: boolean; message: string }> {
     const candidates = await this.getReverseSettingsCandidates()
-    if (candidates.length === 0) return { ok: false, message: '还没有配置反推模型' }
+    const first = candidates[0]
+    const trace = startOperation({
+      groupId: 'settings:vision',
+      groupTitle: '反推模型测试',
+      workspace: 'settings',
+      kind: 'text.chat',
+      title: '测试当前反推模型',
+      model: first?.settings.visionModel,
+      modelSource: first?.source === 'vision' ? 'vision-settings' : 'fallback-text',
+      endpoint: first ? formatEndpoint(first.settings.visionBaseUrl, '/chat/completions') : undefined,
+      transport: 'chat',
+      streaming: false,
+      request: { messages: 1, maxTokens: 64 },
+    })
+    if (candidates.length === 0) {
+      const message = '还没有配置反推模型'
+      trace.fail(new Error(message))
+      return { ok: false, message }
+    }
     let last = ''
-    for (const candidate of candidates) {
+    for (let index = 0; index < candidates.length; index++) {
+      const candidate = candidates[index]
+      trace.attempt(index + 1, { model: candidate.settings.visionModel, source: candidate.source })
       try {
         await requestChatJson({
           baseUrl: candidate.settings.visionBaseUrl,
@@ -620,16 +476,78 @@ class ReverseStore {
           messages: [{ role: 'user', content: '请只回复 OK' }],
           maxTokens: 64,
           signal: AbortSignal.timeout(15000),
+          trace,
         })
+        trace.finish({ preview: `当前模型可用：${candidate.settings.visionModel}` })
         return { ok: true, message: `当前模型可用：${candidate.settings.visionModel}` }
       } catch (err) {
         last = err instanceof Error ? err.message : String(err)
+        trace.event('warn', 'fallback', `候选 ${index + 1} 失败：${last}`)
       }
     }
+    trace.fail(new Error(last || '连接失败'))
     return { ok: false, message: last || '连接失败' }
   }
 
-  setSourceNote(note: Pick<ReverseSourceNote, 'title' | 'author' | 'url'>) {
+  /** 用 64×64 纯红 PNG 验证当前模型是否真的接受 image_url，而不是只测文本可达 */
+  async testImageInput(): Promise<{ ok: boolean; message: string }> {
+    const candidates = await this.getReverseSettingsCandidates()
+    const first = candidates[0]
+    if (!first) return { ok: false, message: '还没有配置反推模型' }
+    const trace = startOperation({
+      groupId: 'settings:vision-image',
+      groupTitle: '反推模型测试',
+      workspace: 'settings',
+      kind: 'probe.models',
+      title: '测试图片输入',
+      model: first.settings.visionModel,
+      modelSource: first.source === 'vision' ? 'vision-settings' : 'fallback-text',
+      endpoint: formatEndpoint(first.settings.visionBaseUrl, '/chat/completions'),
+      transport: 'chat',
+      streaming: false,
+      // 推理模型会把 token 先花在 reasoning_content 上；64 会让探针误判为「读不出图」
+      request: { messages: 1, maxTokens: 512, imageCount: 1 },
+    })
+    try {
+      const choice = await requestChatJson({
+        baseUrl: first.settings.visionBaseUrl,
+        apiKey: first.settings.visionApiKey,
+        model: first.settings.visionModel,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: PROBE_IMAGE_PROMPT },
+              { type: 'image_url', image_url: { url: PROBE_PNG_DATA_URL } },
+            ],
+          },
+        ],
+        temperature: 0,
+        maxTokens: 512,
+        signal: AbortSignal.timeout(30000),
+        trace,
+      })
+      const text = contentToText(choice.content).trim()
+      const ok = /红|red/i.test(text)
+      const message = ok
+        ? `图片输入正常（${first.settings.visionModel}）`
+        : `模型没有读出测试图颜色，返回：${text.slice(0, 60) || '（空）'}`
+      if (ok) trace.finish({ preview: message })
+      else trace.fail(new Error(message))
+      return { ok, message }
+    } catch (err) {
+      const message = reverseErrorMessage(err, {
+        imageCount: 1,
+        model: first.settings.visionModel,
+        source: first.source,
+        probe: true,
+      })
+      trace.fail(err)
+      return { ok: false, message }
+    }
+  }
+
+  setSourceNote(note: Pick<ReverseSourceNote, 'title' | 'author' | 'url' | 'desc'>) {
     const project = this.state.project ?? this.ensureProject()
     const title = note.title.trim() || project.name
     this.setProject({
@@ -639,6 +557,7 @@ class ReverseStore {
         title,
         author: note.author.trim(),
         url: note.url.trim(),
+        desc: note.desc?.trim() || undefined,
       },
     })
     this.persistSoon()
@@ -668,11 +587,29 @@ class ReverseStore {
     }
     const candidates = await this.getReverseSettingsCandidates()
     if (candidates.length === 0) {
-      this.set({ groupError: '还没有配置反推模型：请在「漫画」设置里配置文本模型，或在「反推设置」里配置视觉模型' })
+      this.set({ groupError: '还没有配置反推模型：请在「正文配图」设置里配置文本模型，或在「反推设置」里配置视觉模型' })
       this.openSettings()
       return
     }
     const snapshotIds = project.items.map((item) => item.id)
+    const first = candidates[0]
+    const trace = startOperation({
+      groupId: `${project.id}:group`,
+      groupTitle: `${project.sourceNote?.title || project.name || '反推项目'} · 整组反推`,
+      workspace: 'reverse',
+      kind: 'vision.group',
+      title: `整组反推 · ${project.items.length} 张`,
+      model: first?.settings.visionModel,
+      modelSource: first?.source === 'vision' ? 'vision-settings' : 'fallback-text',
+      endpoint: first ? formatEndpoint(first.settings.visionBaseUrl, '/chat/completions') : undefined,
+      transport: 'chat',
+      streaming: true,
+      request: {
+        preview: previewText(project.sourceNote?.title || project.name),
+        imageCount: project.items.length,
+      },
+      links: { projectId: project.id },
+    })
     const controller = new AbortController()
     this.groupAbort = controller
     this.set({ groupReversing: true, groupError: undefined, groupWarning: undefined })
@@ -683,9 +620,17 @@ class ReverseStore {
           reversePromptFromImages(
             project.items.map((item) => item.sourceBlob),
             candidate.settings,
-            { signal: controller.signal },
+            {
+              signal: controller.signal,
+              trace,
+              noteTitle: project.sourceNote?.title,
+              noteText: project.sourceNote?.desc,
+            },
           ),
-        (message) => this.main.log('warn', message),
+        (message) => {
+          trace.event('warn', 'fallback', message)
+          this.main.log('warn', message)
+        },
       )
       const current = this.state.project
       if (!current || current.items.map((item) => item.id).join('|') !== snapshotIds.join('|')) {
@@ -697,19 +642,33 @@ class ReverseStore {
         stylePromptVersion: result.stylePromptVersion,
         sharedAnalysis: result.analysis,
         articleStyle: result.articleStyle,
-        sourceText: result.sourceText,
+        // 小红书正文优先；没有正文时才用视觉模型的图中 OCR。
+        sourceText: project.sourceNote?.desc?.trim() || result.sourceText,
         suggestedSections: result.suggestedSections,
         styleUpdatedAt: Date.now(),
+      })
+      trace.finish({
+        preview: previewText(result.prompt),
+        contentChars: result.prompt.length,
+        ...(result.warning ? {} : {}),
       })
       this.set({ groupWarning: result.warning })
       this.persistSoon()
       this.main.log('success', `整组反推完成（${snapshotIds.length} 张图片，纯风格 Prompt）`)
     } catch (err) {
       const aborted = err instanceof Error && err.name === 'AbortError'
+      if (aborted) trace.cancel('用户取消一起反推')
+      else trace.fail(err)
       if (aborted) {
         this.set({ groupWarning: this.groupAbortMessage ?? '已取消一起反推', groupError: undefined })
       } else {
-        this.set({ groupError: err instanceof Error ? err.message : String(err) })
+        this.set({
+          groupError: reverseErrorMessage(err, {
+            imageCount: snapshotIds.length,
+            model: first?.settings.visionModel,
+            source: first?.source,
+          }),
+        })
       }
     } finally {
       this.groupAbortMessage = null
@@ -753,7 +712,8 @@ class ReverseStore {
       this.set({ articleError: '当前已有反推或文案任务在进行，请先完成或取消' })
       return
     }
-    const styleSnapshot = `${project.sharedPrompt}\n${project.articleStyle ?? ''}\n${project.sourceText ?? ''}`
+    const styleSnapshot = `${project.sharedPrompt}\n${project.articleStyle ?? ''}\n${project.sourceText ?? ''}\n${project.sourceNote?.desc ?? ''}`
+    let trace: OperationTracer | null = null
     const controller = new AbortController()
     this.articleAbort = controller
     this.set({
@@ -764,19 +724,35 @@ class ReverseStore {
       visualsWarning: undefined,
     })
     try {
-      // 每次生成前重新读取文本设置，确保漫画设置里刚保存的新端点立即生效。
-      const textSettings = await loadMangaSettings()
+      // 每次生成前重新读取文本设置，确保正文配图设置里刚保存的新端点立即生效。
+      const textSettings = await loadIllustrationSettings()
+      trace = startOperation({
+        groupId: `${project.id}:article`,
+        groupTitle: project.sourceNote?.title || project.name || '反推项目',
+        workspace: 'reverse',
+        kind: 'text.article',
+        title: '生成完整文章',
+        model: textSettings.textModel,
+        modelSource: 'manga-settings',
+        endpoint: formatEndpoint(textSettings.textBaseUrl, '/chat/completions'),
+        transport: 'chat',
+        streaming: false,
+        request: { preview: previewText(input), chars: input.length },
+        links: { projectId: project.id },
+      })
       const result = await generateGroupArticle({
         textSettings,
         stylePrompt: project.sharedPrompt,
         articleStyle: project.articleStyle,
-        sourceText: project.sourceText,
+        sourceText: project.sourceNote?.desc || project.sourceText,
+        sourceTitle: project.sourceNote?.title,
         suggestedSections: project.suggestedSections,
         keywords: input,
         signal: controller.signal,
+        trace,
       })
       const current = this.state.project
-      const currentStyle = `${current?.sharedPrompt ?? ''}\n${current?.articleStyle ?? ''}\n${current?.sourceText ?? ''}`
+      const currentStyle = `${current?.sharedPrompt ?? ''}\n${current?.articleStyle ?? ''}\n${current?.sourceText ?? ''}\n${current?.sourceNote?.desc ?? ''}`
       if (!current || currentStyle !== styleSnapshot) {
         throw new Error('原文风格总结已被修改，请重新生成文章')
       }
@@ -789,18 +765,22 @@ class ReverseStore {
         groupPrompt: project.sharedPrompt.trim(),
         imageSeriesTitle: undefined,
         promptVersion: 3,
+        outputMode: 'xiaohei',
         articleUpdatedAt: now,
         visualsGeneratedAt: undefined,
         ipId: undefined,
         createdAt: now,
         updatedAt: now,
       }
+      trace?.finish({ preview: previewText(result.title), contentChars: result.article.length })
       this.setProject({ ...current, groupPlan: plan })
       this.set({ articleWarning: result.warning })
       this.persistSoon()
       this.main.log('success', `完整文章生成完成（${result.sections.length} 段），下一步生成画面方案`)
     } catch (err) {
       const aborted = err instanceof Error && err.name === 'AbortError'
+      if (aborted) trace?.cancel('用户取消文章生成')
+      else trace?.fail(err)
       if (aborted) {
         this.set({ articleWarning: this.articleAbortMessage ?? '已取消文章生成', articleError: undefined })
       } else {
@@ -821,6 +801,42 @@ class ReverseStore {
   /** 兼容旧调用点 */
   cancelGroupPlan() {
     this.cancelGroupArticle()
+  }
+
+  /**
+   * 把当前文章交给正文配图工作区；原创 IP 可选，缺省时用小黑。
+   * 反推不再自己生成组图；后续 shot list、生成、QA、导出都复用正文配图五步。
+   */
+  async handoffToIllustration(): Promise<IllustrationProject | null> {
+    const project = this.state.project
+    const plan = project?.groupPlan
+    if (!project || !plan?.article.trim()) {
+      this.set({ visualsError: '请先生成完整文章，再转到正文配图' })
+      return null
+    }
+    // IP 可选：没选原创 IP 时配图项目默认用小黑，不再阻塞主链路
+    const next = buildIllustrationProjectFromReverse({
+      reverseProject: project,
+      plan,
+      ip: this.getSelectedIp(),
+    })
+    await illustrationStore.importProject(next)
+    const current = this.state.project
+    if (current?.groupPlan) {
+      this.setProject({
+        ...current,
+        groupPlan: {
+          ...current.groupPlan,
+          outputMode: 'xiaohei',
+          illustrationProjectId: next.id,
+          updatedAt: Date.now(),
+        },
+      })
+      this.persistSoon()
+    }
+    this.set({ visualsError: undefined })
+    this.main.log('success', `已创建正文配图项目：${next.title}`)
+    return next
   }
 
   /** 阶段 B：用最终文章 + 选中 IP + 纯风格生成每段画面方案 */
@@ -854,8 +870,8 @@ class ReverseStore {
       return
     }
     const ip = this.getSelectedIp()
-    if (!ip || ip.status !== 'ready' || !ip.sheetBlob) {
-      this.set({ visualsError: '请先在原创 IP 库里选择并保存一个 IP 设定表' })
+    if (!ip || (!ip.sheetBlob && !ip.templateId)) {
+      this.set({ visualsError: '请先在 IP 工坊冻结一个原型，再选为当前 IP' })
       return
     }
     if (
@@ -870,11 +886,30 @@ class ReverseStore {
 
     const articleSignature = groupArticleSignature(plan)
     const ipSignature = `${ip.id}:${ip.updatedAt}`
+    let trace: OperationTracer | null = null
     const controller = new AbortController()
     this.visualsAbort = controller
     this.set({ visualsGenerating: true, visualsError: undefined, visualsWarning: undefined })
     try {
-      const textSettings = await loadMangaSettings()
+      const textSettings = await loadIllustrationSettings()
+      trace = startOperation({
+        groupId: `${project.id}:visuals`,
+        groupTitle: project.sourceNote?.title || project.name || '反推项目',
+        workspace: 'reverse',
+        kind: 'text.visuals',
+        title: '生成画面方案',
+        model: textSettings.textModel,
+        modelSource: 'manga-settings',
+        endpoint: formatEndpoint(textSettings.textBaseUrl, '/chat/completions'),
+        transport: 'chat',
+        streaming: false,
+        request: {
+          preview: previewText(plan.title || plan.article),
+          chars: plan.article.length,
+          imageCount: plan.sections.length,
+        },
+        links: { projectId: project.id },
+      })
       const result = await generateGroupVisuals({
         textSettings,
         stylePrompt,
@@ -883,6 +918,7 @@ class ReverseStore {
         article: plan.article,
         sections: plan.sections,
         signal: controller.signal,
+        trace,
       })
       const current = this.state.project
       const currentPlan = current?.groupPlan
@@ -923,11 +959,14 @@ class ReverseStore {
           updatedAt: now,
         },
       })
+      trace?.finish({ preview: previewText(result.seriesTitle), imageCount: sections.length })
       this.set({ visualsWarning: result.warning })
       this.persistSoon()
       this.main.log('success', `画面方案生成完成（${sections.length} 段，系列标题：${result.seriesTitle}）`)
     } catch (err) {
       const aborted = err instanceof Error && err.name === 'AbortError'
+      if (aborted) trace?.cancel('用户取消画面方案生成')
+      else trace?.fail(err)
       if (aborted) {
         this.set({ visualsWarning: this.visualsAbortMessage ?? '已取消画面方案生成', visualsError: undefined })
       } else {
@@ -973,7 +1012,7 @@ class ReverseStore {
   private prepareGroupGeneration(): {
     project: ReverseProject
     plan: ReverseGroupPlan
-    ip: ReverseIpCharacter
+    ip: GroupIpProfile
   } | null {
     const project = this.state.project
     const plan = project?.groupPlan
@@ -1018,8 +1057,8 @@ class ReverseStore {
       return null
     }
     const ip = this.getSelectedIp()
-    if (!ip || ip.status !== 'ready' || !ip.sheetBlob) {
-      this.set({ groupImageError: '请先在原创 IP 库里选择并保存一个 IP 设定表' })
+    if (!ip || (!ip.sheetBlob && !ip.templateId)) {
+      this.set({ groupImageError: '请先在 IP 工坊冻结一个原型，再选为当前 IP' })
       return null
     }
     if (plan.ipId !== ip.id) {
@@ -1042,7 +1081,7 @@ class ReverseStore {
     plan: ReverseGroupPlan,
     section: ReverseArticleSection,
     index: number,
-    ip: ReverseIpCharacter,
+    ip: GroupIpProfile,
   ): string | null {
     const prompt = buildGroupSectionPrompt({
       stylePrompt: plan.groupPrompt,
@@ -1112,7 +1151,7 @@ class ReverseStore {
     if (submitted > 0) {
       this.main.log(
         'success',
-        `已提交 ${submitted} 张组图任务（IP：${ip.name}${this.state.useIpReference ? '，使用设定表参考' : '，仅文本描述'}）`,
+        `已提交 ${submitted} 张组图任务（IP：${ip.name}${this.state.useIpReference ? '，使用原型锚点参考' : '，仅文本描述'}）`,
       )
     }
   }
@@ -1155,7 +1194,7 @@ class ReverseStore {
   private async getReverseSettingsCandidates(): Promise<ReverseVisionCandidate[]> {
     let text = { textBaseUrl: '', textApiKey: '', textModel: '' }
     try {
-      text = await loadMangaSettings()
+      text = await loadIllustrationSettings()
     } catch {
       // 文本设置读取失败时只用视觉端点
     }
@@ -1172,14 +1211,29 @@ class ReverseStore {
     if (this.state.groupReversing || this.state.articleGenerating || this.state.visualsGenerating) return
     const project = this.state.project
     const item = project?.items.find((x) => x.id === id)
-    if (!item) return
+    if (!project || !item) return
     const candidates = await this.getReverseSettingsCandidates()
     if (candidates.length === 0) {
-      this.setError('还没有配置反推模型：请在「漫画」设置里配置文本模型，或在「反推设置」里配置视觉模型')
+      this.setError('还没有配置反推模型：请在「正文配图」设置里配置文本模型，或在「反推设置」里配置视觉模型')
       this.openSettings()
       return
     }
 
+    const first = candidates[0]
+    const trace = startOperation({
+      groupId: `${project.id}:item:${item.id}`,
+      groupTitle: `${project.sourceNote?.title || project.name || '反推项目'} · 图片 #${item.position + 1}`,
+      workspace: 'reverse',
+      kind: 'vision.single',
+      title: `反推 · 图片 #${item.position + 1}`,
+      model: first?.settings.visionModel,
+      modelSource: first?.source === 'vision' ? 'vision-settings' : 'fallback-text',
+      endpoint: first ? formatEndpoint(first.settings.visionBaseUrl, '/chat/completions') : undefined,
+      transport: 'chat',
+      streaming: false,
+      request: { preview: previewText(project.sourceNote?.title || project.name), imageCount: 1 },
+      links: { projectId: project.id, itemId: item.id },
+    })
     const controller = new AbortController()
     this.visionAborts.set(id, controller)
     this.patchItem(id, { status: 'reversing', error: undefined, warning: undefined })
@@ -1190,12 +1244,20 @@ class ReverseStore {
           item,
           candidates,
           signal: controller.signal,
-          reverse: reversePromptFromImage,
+          errorContext: { model: first?.settings.visionModel, source: first?.source },
+          reverse: (image, settings, options) => reversePromptFromImage(image, settings, { ...options, trace }),
         },
         runWithVisionFallback,
-        (message) => this.main.log('warn', message),
+        (message) => {
+          trace.event('warn', 'fallback', message)
+          this.main.log('warn', message)
+        },
       )
       if (outcome.ok) {
+        trace.finish({
+          preview: previewText(outcome.result.prompt),
+          contentChars: outcome.result.prompt.length,
+        })
         this.patchItem(id, {
           status: 'ready',
           prompt: outcome.result.prompt,
@@ -1206,6 +1268,8 @@ class ReverseStore {
         if (outcome.result.warning) this.main.log('warn', `反推完成但有提示：${outcome.result.warning}`)
         else this.main.log('success', '反推提示词完成')
       } else {
+        if (outcome.aborted) trace.cancel('用户取消反推')
+        else trace.fail({ message: outcome.message })
         this.patchItem(id, { status: 'failed', error: outcome.message })
         this.main.log(outcome.aborted ? 'warn' : 'error', `反推失败：${outcome.message}`)
       }
@@ -1241,7 +1305,7 @@ class ReverseStore {
     }
     const candidates = await this.getReverseSettingsCandidates()
     if (candidates.length === 0) {
-      this.setError('还没有配置反推模型：请在「漫画」设置里配置文本模型，或在「反推设置」里配置视觉模型')
+      this.setError('还没有配置反推模型：请在「正文配图」设置里配置文本模型，或在「反推设置」里配置视觉模型')
       this.openSettings()
       return
     }

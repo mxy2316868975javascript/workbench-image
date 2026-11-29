@@ -29,8 +29,10 @@
 | 电商执行卡（视觉文案 SOP） | [feichanggege/ecommerce-visual-copywriting-skill](https://github.com/feichanggege/ecommerce-visual-copywriting-skill) | MIT | 改编为 `EVC_TEMPLATE` 的执行卡与文案规则 |
 | 文档配图（三风格） | [op7418/Document-illustrator-skill](https://github.com/op7418/Document-illustrator-skill) | MIT | 改编为 `DOC_ILLU_TEMPLATE` 的三种风格 |
 | 论文方法图解 | [zsyggg/paper-craft-skills](https://github.com/zsyggg/paper-craft-skills) | MIT（上游 README 声明，无 LICENSE 文件） | 改编为 `PAPER_COMIC_TEMPLATE` |
-| 小黑怪诞正文配图 | [helloianneo/ian-xiaohei-illustrations](https://github.com/helloianneo/ian-xiaohei-illustrations) | MIT | 改编为 `XIAOHEI_TEMPLATE` 的结构与 IP 约束 |
+| 小黑怪诞正文配图 | [helloianneo/ian-xiaohei-illustrations](https://github.com/helloianneo/ian-xiaohei-illustrations) | MIT | 改编为 `XIAOHEI_TEMPLATE` 与正文配图工作区；工作流、Prompt 模板、QA 清单和编辑 Prompt 逐字复刻并有保真测试，保留 Ian 署名 |
 | 极简 Zine 海报 | [LiamGvchi/gc-minimal-zine-poster](https://github.com/LiamGvchi/gc-minimal-zine-poster) | MIT | 改编为 `ZINE_TEMPLATE` 的布局与材质配方 |
+| 个人 IP 工坊 | [DoraRabbitYan/personal-ip-image-pack](https://github.com/DoraRabbitYan/personal-ip-image-pack) | 上游未提供 LICENSE 文件 | 按用户要求逐字复刻六种风格规范、五段式 Prompt、资产形态、交付契约和验收清单；`src/lib/ip-studio/` 内保留来源说明。上游未声明许可，公开分发前建议取得作者授权。内置风格参考图全部为 `pending_clearance`，本项目不复制、不传入生图端点，只使用文字规范。 |
+| ADHD 卡片输出规则 | 本地 `i-have-adhd` skill | MIT | 改编为 `src/lib/illustration/adhd-script.ts` 的 System Prompt 与卡片字段约束；保留「下一步行动优先、一步一动、具体时间、最多 5 条要点、可见完成标志、禁止寒暄」的原始规则 |
 
 ## 3. MIT 许可文本
 

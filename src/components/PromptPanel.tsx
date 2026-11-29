@@ -1,6 +1,6 @@
 /** 左栏：提示词 + 参考图（图生图） + 模板 + 生成参数 + 批量张数 / 并发数 + 提交 */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, BookMarked, CheckCircle2, ImagePlus, Loader2, Sparkles, X } from 'lucide-react'
+import { BookMarked, CheckCircle2, ImagePlus, Loader2, Sparkles, X } from 'lucide-react'
 import { store, useStore } from '../store/store'
 import {
   BACKGROUND_OPTIONS,
@@ -9,7 +9,6 @@ import {
   SIZE_OPTIONS,
   type ComposerDraft,
   type GenParams,
-  type PreflightFixKind,
 } from '../lib/types'
 import {
   draftHasContent,
@@ -21,7 +20,7 @@ import {
   readStoredDraft,
 } from '../lib/draft'
 import { ACCEPTED_REF_TYPES, MAX_REF_COUNT, normalizeRefFiles } from '../lib/refs'
-import { preflightGeneration } from '../lib/preflight'
+import { estimateDuration } from '../lib/estimate'
 import { Field, Select } from './ui'
 import { AsyncImage } from './viewer'
 
@@ -32,7 +31,7 @@ function emptyDraft(prompt: string, params: GenParams, count: number, refs: Blob
 }
 
 export function PromptPanel() {
-  const { settings, prefill, tasks, taskOrder, images, connection, storageUsage, demo } = useStore()
+  const { settings, prefill, tasks, taskOrder, images, demo } = useStore()
 
   // 首次渲染同步读 localStorage 镜像，避免异步恢复时输入框先闪空
   const [initialDraft] = useState(() => (demo ? null : readLocalDraft()))
@@ -284,46 +283,17 @@ export function PromptPanel() {
       .map((i) => i.durationMs!)
   }, [images, settings.model, params.size])
 
-  const preflight = useMemo(
-    () =>
-      preflightGeneration({
-        prompt,
-        params,
-        count,
-        refs,
-        settings,
-        connection,
-        storage: storageUsage,
-        durations,
-        concurrency: settings.concurrency,
-      }),
-    [prompt, params, count, refs, settings, connection, storageUsage, durations],
+  const estimate = useMemo(
+    () => estimateDuration(count, settings.concurrency, durations),
+    [count, settings.concurrency, durations],
   )
-
-  const errors = preflight.issues.filter((i) => i.level === 'error')
-  // 提示词为空由按钮禁用态与状态行表达，不再占一条红色 banner
-  const bannerErrors = errors.filter((e) => e.id !== 'prompt-empty')
-  const warnings = preflight.issues.filter((i) => i.level === 'warn')
-  const canSubmit = preflight.ok && !submitting && !demo
+  const canSubmit = !!prompt.trim() && !submitting && !demo
   const hasContent = !!prompt.trim() || refs.length > 0 || count !== 1
-  const storageWarn = warnings.some((w) => w.id === 'storage-full')
-
-  const applyFix = (kind: PreflightFixKind) => {
-    if (kind === 'settings' || kind === 'open-storage') store.openSettings()
-    else if (kind === 'set-png') {
-      markEdited()
-      paramsTouchedRef.current = true
-      setParams((p) => ({ ...p, output_format: 'png' }))
-    } else if (kind === 'clear-refs') {
-      markEdited()
-      setRefs([])
-    }
-  }
 
   const submit = () => {
     if (submittingRef.current) return
-    if (!preflight.ok) {
-      if (errors.some((e) => e.id === 'prompt-empty')) textareaRef.current?.focus()
+    if (!prompt.trim()) {
+      textareaRef.current?.focus()
       return
     }
     submittingRef.current = true
@@ -366,28 +336,10 @@ export function PromptPanel() {
           : '')
   const draftTone = draftStatus === 'error' ? 'text-danger' : draftError ? 'text-warn' : 'text-ink-3'
 
-  const statusDot = errors.length
-    ? 'bg-danger'
-    : connection.status === 'checking'
-      ? 'bg-ink-3 animate-pulse'
-      : connection.status === 'fail' || storageWarn
-        ? 'bg-warn'
-        : connection.status === 'ok'
-          ? 'bg-success'
-          : 'bg-ink-3'
-  const statusText = errors.length
-    ? bannerErrors.length === 0
-      ? errors[0].message
-      : `还有 ${errors.length} 项待处理`
-    : connection.status === 'checking'
-      ? `正在检查连接… · ${preflight.estimate.label}`
-      : connection.status === 'ok'
-        ? `已连接 · ${settings.model} · ${preflight.estimate.label}`
-        : connection.status === 'fail'
-          ? `上次连接失败，仍可尝试 · ${preflight.estimate.label}`
-          : storageWarn
-            ? warnings[0].message
-            : `${settings.model || '未设置模型'} · ${preflight.estimate.label}`
+  const statusDot = demo ? 'bg-ink-3' : prompt.trim() ? 'bg-accent' : 'bg-ink-3'
+  const statusText = demo
+    ? '演示模式不调用真实端点'
+    : `${settings.model || '未设置模型'} · ${estimate.label}`
 
   return (
     <aside
@@ -659,49 +611,9 @@ export function PromptPanel() {
         </div>
       )}
 
-      {bannerErrors.length > 0 && (
-        <div className="space-y-1 rounded-lg border border-danger/25 bg-danger-soft px-2.5 py-2 text-[11px] text-danger">
-          {bannerErrors.slice(0, 3).map((e) => (
-            <div key={e.id} className="flex items-start justify-between gap-2">
-              <span className="min-w-0">{e.message}</span>
-              {e.fix && (
-                <button
-                  onClick={() => applyFix(e.fix!.kind)}
-                  className="shrink-0 cursor-pointer underline underline-offset-2 hover:no-underline"
-                >
-                  {e.fix.label}
-                </button>
-              )}
-            </div>
-          ))}
-          {bannerErrors.length > 3 && <div className="text-danger/80">还有 {bannerErrors.length - 3} 项待处理</div>}
-        </div>
-      )}
-
-      {warnings.length > 0 && errors.length === 0 && (
-        <div className="space-y-1 rounded-lg bg-warn-soft px-2.5 py-2 text-[11px] text-warn">
-          {warnings.slice(0, 2).map((w) => (
-            <div key={w.id} className="flex items-start justify-between gap-2">
-              <span className="flex min-w-0 items-start gap-1.5">
-                <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
-                <span className="min-w-0">{w.message}</span>
-              </span>
-              {w.fix && (
-                <button
-                  onClick={() => applyFix(w.fix!.kind)}
-                  className="shrink-0 cursor-pointer underline underline-offset-2 hover:no-underline"
-                >
-                  {w.fix.label}
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* 提交区：预检状态、生成按钮与提交结果放在一起，滚到底即可提交 */}
+      {/* 提交区：模型/耗时提示、生成按钮与提交结果放在一起，滚到底即可提交 */}
       <div className="space-y-2 border-t border-line pt-3">
-        <div className="flex items-center gap-1.5 text-[11px] text-ink-3" title={connection.error}>
+        <div className="flex items-center gap-1.5 text-[11px] text-ink-3">
           <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot}`} />
           <span className="min-w-0 truncate">{statusText}</span>
         </div>

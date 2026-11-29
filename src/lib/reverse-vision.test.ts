@@ -4,7 +4,7 @@ import {
   isNotFoundError,
   runWithVisionFallback,
 } from './reverse-vision'
-import type { MangaSettings, VisionSettings } from './types'
+import type { IllustrationSettings, VisionSettings } from './types'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -14,7 +14,7 @@ const VISION: VisionSettings = {
   visionModel: 'vision-model',
 }
 
-const TEXT: Pick<MangaSettings, 'textBaseUrl' | 'textApiKey' | 'textModel'> = {
+const TEXT: Pick<IllustrationSettings, 'textBaseUrl' | 'textApiKey' | 'textModel'> = {
   textBaseUrl: 'http://text.test/v1',
   textApiKey: 'text-key',
   textModel: 'text-model',

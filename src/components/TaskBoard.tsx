@@ -2,6 +2,7 @@
 import { useMemo, useState } from 'react'
 import { Ban, ChevronDown, ChevronRight, Images, ListChecks, Maximize2, RotateCcw, Trash2, X } from 'lucide-react'
 import { store, useStoreSelector } from '../store/store'
+import { operationLog } from '../store/operationLog'
 import { Badge, Button, ProgressBar, SelectBox } from './ui'
 import { ImageCard } from './ImageCard'
 import type { TaskRecord } from '../lib/types'
@@ -166,6 +167,7 @@ export function TaskBoard() {
                   }}
                   onShowLog={() => {
                     store.setLogFilterImageId(img!.id)
+                    operationLog.setFocus({ imageId: img!.id })
                     store.expandLogs()
                   }}
                 />
@@ -252,6 +254,7 @@ export function TaskBoard() {
                             }}
                             onShowLog={() => {
                               store.setLogFilterImageId(img!.id)
+                              operationLog.setFocus({ imageId: img!.id })
                               store.expandLogs()
                             }}
                           />

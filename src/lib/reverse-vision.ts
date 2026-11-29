@@ -1,7 +1,7 @@
 /**
  * 反推视觉端点的候选顺序与 404 回退；与具体项目/store 解耦，供「反推重绘」和独立「图片反推」共用。
  */
-import type { MangaSettings, VisionSettings } from './types'
+import type { IllustrationSettings, VisionSettings } from './types'
 
 export interface ReverseVisionCandidate {
   settings: VisionSettings
@@ -25,7 +25,7 @@ function usesLocalVisionRelay(baseUrl: string): boolean {
  */
 export function getReverseVisionCandidates(
   vision: VisionSettings,
-  text: Pick<MangaSettings, 'textBaseUrl' | 'textApiKey' | 'textModel'>,
+  text: Pick<IllustrationSettings, 'textBaseUrl' | 'textApiKey' | 'textModel'>,
 ): ReverseVisionCandidate[] {
   const candidates: ReverseVisionCandidate[] = []
   const relayConfigured =

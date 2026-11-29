@@ -7,7 +7,6 @@ import { useSyncExternalStore } from 'react'
 import { useExternalStoreSelector } from './selector'
 import type { MainStorePort } from './ports'
 import type {
-  ConnectionState,
   CustomTemplate,
   GenParams,
   ImageRecord,
@@ -15,6 +14,7 @@ import type {
   LogLevel,
   Settings,
   TaskRecord,
+  TaskSubmissionMeta,
   StorageUsage,
 } from '../lib/types'
 import { cleanupRemovedLibraryCaches, loadSettings, saveSettings as dbSaveSettings } from '../lib/db'
@@ -31,10 +31,11 @@ import {
   sweepStaleImages,
 } from '../lib/db/tasks-images'
 import { downloadBlobAs } from '../lib/image-utils'
+import { formatEndpoint, previewText, startOperation } from '../lib/operation-log'
+import { operationLog } from './operationLog'
 import { buildTaskSubmission } from './task-submission'
 import { runImageJob as runImageJobWorkflow } from './image-job-runner'
 import { createBackup, parseBackup, restoreBackup, type BackupCounts } from '../lib/backup'
-import { fetchModels } from '../lib/connection'
 import { createDemoState, DEMO_PROMPT, DEMO_SETTINGS, isDemoMode } from '../lib/demo'
 
 const LOG_RING_MAX = 3000
@@ -47,7 +48,7 @@ const PANELS_KEY = 'image-workbench-panels'
 interface PanelPrefs {
   leftOpen: boolean
   historyOpen: boolean
-  workspace: 'image' | 'manga' | 'reverse' | 'image-reverse'
+  workspace: 'image' | 'manga' | 'reverse' | 'image-reverse' | 'ip' | 'garment'
   mangaLeftOpen: boolean
 }
 
@@ -56,10 +57,14 @@ function loadPanelPrefs(): PanelPrefs {
     const raw = localStorage.getItem(PANELS_KEY)
     if (raw) {
       const p = JSON.parse(raw)
+      const workspace: PanelPrefs['workspace'] =
+        p.workspace === 'manga' || p.workspace === 'reverse' || p.workspace === 'image-reverse' || p.workspace === 'ip' || p.workspace === 'garment'
+          ? p.workspace
+          : 'image'
       return {
         leftOpen: p.leftOpen !== false,
         historyOpen: p.historyOpen === true,
-        workspace: p.workspace === 'manga' || p.workspace === 'reverse' || p.workspace === 'image-reverse' ? p.workspace : 'image',
+        workspace,
         mangaLeftOpen: p.mangaLeftOpen !== false,
       }
     }
@@ -103,16 +108,14 @@ export interface AppState {
   settingsOpen: boolean
   lightbox: { imageIds: string[]; index: number } | null
   storageUsage: StorageUsage | null
-  /** 端点连通性：启动/保存设置后探测，提交预检只做软提示 */
-  connection: ConnectionState
   prefill: { prompt: string; params: GenParams; refImages?: Blob[]; keepRefs?: boolean; nonce: number } | null
   logDrawer: 'collapsed' | 'open' | 'full'
   historyOpen: boolean
   leftOpen: boolean
   /** 漫画工作室左栏（项目列表）展开状态 */
   mangaLeftOpen: boolean
-  /** 当前工作区：生图工作台 / 漫画工作室 / 反推重绘 / 图片反推 */
-  workspace: 'image' | 'manga' | 'reverse' | 'image-reverse'
+  /** 当前工作区：生图工作台 / 漫画工作室 / 反推重绘 / 图片反推 / IP 工坊 / 服装拆解 */
+  workspace: 'image' | 'manga' | 'reverse' | 'image-reverse' | 'ip' | 'garment'
   /** 窄屏（<lg）下的页签：生成面板 / 任务看板 */
   narrowView: 'generate' | 'board'
   customTemplates: CustomTemplate[]
@@ -157,7 +160,6 @@ class Store {
       settingsOpen: false,
       lightbox: null,
       storageUsage: null,
-      connection: { status: 'unknown' },
       prefill: null,
       logDrawer: 'collapsed' as const,
       leftOpen: prefs.leftOpen,
@@ -211,7 +213,6 @@ class Store {
         taskOrder: demo.taskOrder,
         activeTaskId: 'demo-task-0',
         storageUsage: { usage: 0, quota: 0 },
-        connection: { status: 'ok', models: ['gpt-image-1'], checkedAt: Date.now() },
         prefill: {
           prompt: DEMO_PROMPT,
           params: { ...DEMO_SETTINGS.defaultParams },
@@ -229,11 +230,10 @@ class Store {
     const swept = await sweepStaleImages()
     await this.loadHistoryFromDB()
     this.set({ settings, settingsLoaded: true, storageUsage: await estimateStorage() })
-    void this.checkConnection()
     if (swept > 0) {
       this.log('warn', `启动清扫：${swept} 张上次会话遗留的图片标记为失败，可重试`)
     }
-    if (!settings.apiKey || !settings.baseUrl) {
+    if (!settings.baseUrl || !settings.model) {
       this.set({ settingsOpen: true })
     }
     // 任务状态收敛：把 running 任务按图片实际状态重算
@@ -273,13 +273,16 @@ class Store {
     const logs = [...this.state.logs, line]
     if (logs.length > LOG_RING_MAX) logs.splice(0, logs.length - LOG_RING_MAX)
     const image = imageId ? this.state.images[imageId] : undefined
-    const images = { ...this.state.images }
-    if (image && imageId) {
-      const imgLogs = [...image.logs, line]
-      if (imgLogs.length > IMAGE_LOG_MAX) imgLogs.splice(0, imgLogs.length - IMAGE_LOG_MAX)
-      images[imageId] = { ...image, logs: imgLogs }
+    if (!image || !imageId) {
+      this.set({ logs })
+      return
     }
-    this.set({ logs, images })
+    const imgLogs = [...image.logs, line]
+    if (imgLogs.length > IMAGE_LOG_MAX) imgLogs.splice(0, imgLogs.length - IMAGE_LOG_MAX)
+    this.set({
+      logs,
+      images: { ...this.state.images, [imageId]: { ...image, logs: imgLogs } },
+    })
   }
 
   clearLogs() {
@@ -332,6 +335,7 @@ class Store {
     this.internal.aborts.clear()
     this.internal.queue = []
     await clearAllData()
+    await operationLog.clear()
     this.set({
       images: {},
       tasks: {},
@@ -349,18 +353,18 @@ class Store {
   async exportBackup(): Promise<BackupCounts> {
     if (this.state.demo) {
       this.log('warn', '演示模式不会导出本地数据')
-      return { tasks: 0, images: 0, customTemplates: 0, mangaProjects: 0 }
+      return { tasks: 0, images: 0, customTemplates: 0, illustrationProjects: 0 }
     }
     const { blob, filename, counts } = await createBackup()
     downloadBlobAs(blob, filename)
     this.log(
       'success',
-      `备份已导出：${counts.tasks} 个任务 / ${counts.images} 张图片 / ${counts.customTemplates} 个自定义模板`,
+      `备份已导出：${counts.tasks} 个任务 / ${counts.images} 张图片 / ${counts.customTemplates} 个自定义模板 / ${counts.illustrationProjects} 个配图项目`,
     )
     return counts
   }
 
-  /** 导入备份：覆盖任务/图片/模板/漫画，合并非密钥设置，保留当前 Key */
+  /** 导入备份：覆盖任务/图片/模板/正文配图项目，合并非密钥设置，保留当前 Key */
   async importBackup(file: File): Promise<BackupCounts> {
     if (this.state.demo) throw new Error('演示模式不会修改本地数据')
     const result = parseBackup(await file.text())
@@ -373,13 +377,11 @@ class Store {
     this.set({
       settings,
       settingsLoaded: true,
-      connection: { status: 'unknown' },
       storageUsage: await estimateStorage(),
     })
-    void this.checkConnection(true)
     this.log(
       'success',
-      `备份已恢复：${counts.tasks} 个任务 / ${counts.images} 张图片 / ${counts.mangaProjects} 个漫画项目`,
+      `备份已恢复：${counts.tasks} 个任务 / ${counts.images} 张图片 / ${counts.illustrationProjects} 个正文配图项目`,
     )
     return counts
   }
@@ -396,40 +398,9 @@ class Store {
       return
     }
     await dbSaveSettings(settings)
-    this.set({ settings, settingsOpen: false, connection: { status: 'unknown' } })
+    this.set({ settings, settingsOpen: false })
     this.pump() // 并发数可能变化
     this.log('info', `设置已保存（并发=${settings.concurrency}，自动重试=${settings.autoRetry ? '开' : '关'}）`)
-    void this.checkConnection(true)
-  }
-
-  /** 端点连通性探测：60 秒内复用结果；只用于预检提示，不阻塞生成 */
-  private connectionProbeSeq = 0
-
-  async checkConnection(force = false) {
-    if (this.state.demo) return
-    const { settings, connection } = this.state
-    if (!settings.baseUrl.trim() || !settings.apiKey.trim() || !settings.model.trim()) {
-      this.connectionProbeSeq++ // 让在途探测失效
-      this.set({ connection: { status: 'unknown', checkedAt: Date.now() } })
-      return
-    }
-    if (!force && connection.checkedAt && Date.now() - connection.checkedAt < 60_000) return
-
-    const seq = ++this.connectionProbeSeq
-    const { baseUrl, apiKey } = settings
-    this.set({ connection: { ...connection, status: 'checking' } })
-    const probe = await fetchModels(baseUrl, apiKey)
-    // 只接受最后一次探测，且设置未被改过
-    if (seq !== this.connectionProbeSeq) return
-    if (this.state.settings.baseUrl !== baseUrl || this.state.settings.apiKey !== apiKey) return
-    this.set({
-      connection: {
-        status: probe.status,
-        checkedAt: Date.now(),
-        models: probe.models,
-        error: probe.message,
-      },
-    })
   }
 
   /** 拖拽调整并发：内存即时生效，持久化防抖 */
@@ -493,7 +464,7 @@ class Store {
     params: GenParams,
     count: number,
     refImages?: Blob[],
-    meta?: { origin?: TaskRecord['origin']; reverseItemId?: string },
+    meta?: TaskSubmissionMeta,
   ): SubmitTaskResult {
     if (this.state.demo) return { ok: false, error: '演示模式不会调用真实端点' }
     const model = this.state.settings.model
@@ -580,6 +551,44 @@ class Store {
       return
     }
     const task = this.state.tasks[rec.taskId]
+    const settings = this.state.settings
+    const hasRefs = !!task?.refImages?.length
+    const imageIndex = task ? task.imageIds.indexOf(imageId) + 1 : 0
+    const trace = startOperation({
+      groupId: task?.id ?? imageId,
+      groupTitle: task ? previewText(task.prompt, 80) ?? '生图任务' : '单张生图',
+      workspace:
+        task?.origin === 'reverse'
+          ? 'reverse'
+          : task?.origin === 'illustration'
+            ? 'manga'
+            : task?.origin === 'ip'
+              ? 'ip'
+              : task?.origin === 'garment'
+                ? 'garment'
+                : 'image',
+      kind: hasRefs ? 'image.edit' : 'image.generate',
+      title: imageIndex > 0 ? `第 ${imageIndex} 张` : '单张生成',
+      model: rec.model ?? settings.model,
+      modelSource: 'main-settings',
+      endpoint: formatEndpoint(settings.baseUrl, hasRefs ? '/images/edits' : '/images/generations'),
+      transport: hasRefs ? 'edits' : 'images',
+      streaming: true,
+      attempt,
+      request: {
+        preview: previewText(rec.prompt),
+        chars: rec.prompt.length,
+        refCount: task?.refImages?.length ?? 0,
+      },
+      links: {
+        taskId: rec.taskId,
+        imageId,
+        ...(task?.reverseItemId ? { itemId: task.reverseItemId } : {}),
+        ...(task?.ipId ? { ipId: task.ipId } : {}),
+        ...(task?.illustrationProjectId ? { projectId: task.illustrationProjectId } : {}),
+        ...(task?.illustrationShotId ? { itemId: task.illustrationShotId } : {}),
+      },
+    })
     const startedAt = Date.now()
     const controller = new AbortController()
     this.internal.aborts.set(imageId, controller)
@@ -611,7 +620,11 @@ class Store {
         refreshStorage: () => this.refreshStorage(),
         log: (level, text, id) => this.log(level, text, id),
         enqueueRetry: (id, nextAttempt) => this.enqueueImage(id, nextAttempt),
+        trace,
       })
+    } catch (err) {
+      trace.fail(err)
+      throw err
     } finally {
       this.internal.aborts.delete(imageId)
       this.releaseSlot()

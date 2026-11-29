@@ -49,7 +49,7 @@ beforeEach(async () => {
     tasks: [],
     images: [],
     customTemplates: [],
-    mangaProjects: [],
+    illustrationProjects: [],
     appSettings: {
       baseUrl: '/api/relay/v1',
       model: 'gpt-image-1',
@@ -57,7 +57,7 @@ beforeEach(async () => {
       autoRetry: true,
       defaultParams: params,
     },
-    mangaSettings: {
+    illustrationSettings: {
       textBaseUrl: '/api/relay/v1',
       textModel: 'gpt-4o-mini',
     },

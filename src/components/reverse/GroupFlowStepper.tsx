@@ -9,6 +9,9 @@ interface GroupFlowStepperProps {
   hasVisuals: boolean
   sectionCount: number
   generatedCount: number
+  /** 新方案：文章生成后转到正文配图 */
+  xiaohei?: boolean
+  handoffDone?: boolean
 }
 
 function scrollToStep(step: number) {
@@ -23,39 +26,51 @@ export function GroupFlowStepper({
   hasVisuals,
   sectionCount,
   generatedCount,
+  xiaohei = false,
+  handoffDone = false,
 }: GroupFlowStepperProps) {
-  const styleAndIpDone = hasStyle && hasIp
-  const copyAndVisualsDone = hasPlan && hasVisuals
-  const currentStep = itemCount === 0 ? 1 : !styleAndIpDone ? 2 : !copyAndVisualsDone ? 3 : 4
+  // IP 可选：第 2 步只看风格是否就绪
+  const copyAndVisualsDone = hasPlan && (xiaohei ? handoffDone : hasVisuals)
+  const currentStep = itemCount === 0 ? 1 : !hasStyle ? 2 : !copyAndVisualsDone ? 3 : 4
   const steps = [
     { n: 1, title: '导入笔记', summary: itemCount > 0 ? `已导入 ${itemCount} 张` : '从小红书或本地添加图片', done: itemCount > 0 },
     {
       n: 2,
       title: '定风格与 IP',
-      summary: styleAndIpDone
-        ? '纯风格卡和原创 IP 已就绪'
-        : hasStyle
-          ? hasIp
-            ? '风格已生成，等待选择 IP'
-            : '风格已生成，去 IP 库创建角色'
-          : '整组反推纯风格 + 选择原创 IP',
-      done: styleAndIpDone,
+      summary: hasStyle
+        ? hasIp
+          ? '纯风格卡和原创 IP 已就绪'
+          : '风格已就绪；未选 IP 时用小黑'
+        : '整组反推纯风格；原创 IP 可选',
+      done: hasStyle,
     },
     {
       n: 3,
       title: '写文案与画面',
-      summary: copyAndVisualsDone
-        ? `文章和 ${sectionCount} 段画面方案已完成`
-        : hasPlan
-          ? '文章已生成，继续生成画面方案'
-          : '关键词 → 完整文章 → 每段画面方案',
+      summary: xiaohei
+        ? copyAndVisualsDone
+          ? '文章已生成，配图项目已创建'
+          : hasPlan
+            ? '文章已生成，去正文配图生成 shot list'
+            : '关键词 → 新文章 → 创建配图项目'
+        : copyAndVisualsDone
+          ? `文章和 ${sectionCount} 段画面方案已完成`
+          : hasPlan
+            ? '文章已生成，继续生成画面方案'
+            : '关键词 → 完整文章 → 每段画面方案',
       done: copyAndVisualsDone,
     },
     {
       n: 4,
-      title: '出组图',
-      summary: sectionCount > 0 ? `已生成 ${generatedCount}/${sectionCount} 张` : '确认 IP 与样张后生成组图',
-      done: sectionCount > 0 && generatedCount === sectionCount,
+      title: xiaohei ? '生成配图' : '出组图',
+      summary: xiaohei
+        ? handoffDone
+          ? '在正文配图工作区生成 / QA / 导出'
+          : '先创建配图项目'
+        : sectionCount > 0
+          ? `已生成 ${generatedCount}/${sectionCount} 张`
+          : '确认 IP 与样张后生成组图',
+      done: xiaohei ? handoffDone : sectionCount > 0 && generatedCount === sectionCount,
     },
   ]
 

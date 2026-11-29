@@ -4,7 +4,23 @@
  * - 把整套方案导出为可复制的 Markdown。
  * 内容优先：画面描述放在最前，风格放后面，避免长风格 Prompt 把每段内容淹没。
  */
-import type { ReverseArticleSection, ReverseIpCharacter, ReverseProject, TaskRecord } from './types'
+import type { ReverseArticleSection, ReverseProject, TaskRecord } from './types'
+import type { IpTemplateId } from './ip-template'
+import { buildTemplateIdentityBlock, buildTemplateStyleBlock, getIpTemplate, isIpTemplateId } from './ip-template'
+
+/** 组图 Prompt 需要的最小 IP 字段；IP 工坊投影与旧版 IP 都满足。 */
+export interface GroupPromptIp {
+  name: string
+  brief: string
+  appearance: string
+  outfit: string
+  colors: string
+  personality: string
+  /** 内置模板 id：有值时注入模板锁，而不是逐字段描述角色 */
+  templateId?: IpTemplateId
+  /** 仅用于 Markdown 导出时标注是否使用参考图；不参与文字 Prompt。 */
+  sheetBlob?: Blob
+}
 
 const ORIGINALITY_GUARD =
   "Do not copy the source note's exact composition, character likeness, original sentences, or distinctive props; use only the abstract style grammar."
@@ -18,7 +34,7 @@ const MAX_IMAGE_TEXT_CHARS = 20
 export interface GroupSectionPromptOptions {
   stylePrompt: string
   seriesTitle: string
-  ip?: Pick<ReverseIpCharacter, 'name' | 'brief' | 'appearance' | 'outfit' | 'colors' | 'personality'>
+  ip?: GroupPromptIp
   section: Pick<ReverseArticleSection, 'title' | 'text' | 'imageHint' | 'imageText' | 'imagePrompt'>
   index: number
   total: number
@@ -47,6 +63,15 @@ export function collectGroupImageEntries(
 
 function ipBlock(ip: GroupSectionPromptOptions['ip']): string {
   if (!ip?.name.trim()) return 'Main character: (no original IP selected).'
+  if (isIpTemplateId(ip.templateId)) {
+    const template = getIpTemplate(ip.templateId)
+    return [
+      `Main character: ${ip.name.trim()}.`,
+      buildTemplateIdentityBlock(template),
+      buildTemplateStyleBlock(template),
+      'If the visual style below conflicts with the template, keep the template character design and palette ratios; use the visual style only for scene rendering.',
+    ].join('\n')
+  }
   const details = [
     ip.brief.trim(),
     ip.appearance.trim() && `Appearance: ${ip.appearance.trim()}.`,
@@ -121,7 +146,7 @@ export function groupPromptWarnings(
   return warnings
 }
 
-export function buildGroupPlanMarkdown(project: ReverseProject, ip?: ReverseIpCharacter): string {
+export function buildGroupPlanMarkdown(project: ReverseProject, ip?: GroupPromptIp): string {
   const plan = project.groupPlan
   if (!plan) return ''
   const stylePrompt = plan.groupPrompt.trim() || project.sharedPrompt?.trim() || ''

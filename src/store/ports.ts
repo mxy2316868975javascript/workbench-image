@@ -1,4 +1,4 @@
-import type { GenParams, ImageRecord, LogLevel, Settings, TaskRecord } from '../lib/types'
+import type { GenParams, ImageRecord, LogLevel, Settings, TaskRecord, TaskSubmissionMeta } from '../lib/types'
 
 export interface SubmitTaskResult {
   ok: boolean
@@ -21,7 +21,7 @@ export interface MainStorePort {
     params: GenParams,
     count: number,
     refImages?: Blob[],
-    meta?: { origin?: TaskRecord['origin']; reverseItemId?: string },
+    meta?: TaskSubmissionMeta,
   ): SubmitTaskResult
   cancelTask(taskId: string): void
   getFullImage(imageId: string): Promise<ImageRecord | undefined>

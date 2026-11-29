@@ -141,6 +141,16 @@ describe('createXhsHandler', () => {
     expect(runEgo).toHaveBeenCalledWith('https://xhslink.cn/o/2umqTr3fYB6')
   })
 
+  it('保留笔记正文 desc，供文案风格参考', async () => {
+    const desc = '一家人过日子，最怕的不是穷，而是几个征兆同时出现。'
+    const result = await callHandler(
+      `/note?url=${encodeURIComponent('https://xhslink.cn/o/desc-test-unique')}`,
+      { runEgo: async () => ({ ...RAW_RESULT, desc }) },
+    )
+    expect(result.status).toBe(200)
+    expect((result.json.note as { desc: string }).desc).toBe(desc)
+  })
+
   it('同一篇笔记第二次解析命中缓存', async () => {
     const shareUrl = 'https://xhslink.cn/o/cache-test-1'
     const runEgo = vi.fn(async () => ({ ...RAW_RESULT, noteId: '111111111111111111111111' }))

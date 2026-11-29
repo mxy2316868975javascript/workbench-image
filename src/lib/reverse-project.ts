@@ -3,9 +3,9 @@
  * 抽成纯函数模块，便于单测，也避免 reverseStore 越写越大。
  */
 import { uid } from './image-utils'
+import { sanitizeAnalysis } from './reverse-analysis'
 import type {
   GenParams,
-  ReverseAnalysis,
   ReverseArticleSection,
   ReverseGroupPlan,
   ReverseItem,
@@ -20,6 +20,18 @@ export function isBlob(value: unknown): value is Blob {
   return value instanceof Blob
 }
 
+/**
+ * 文章内容签名：用于判断画面方案、配图策略是否基于同一版文章。
+ * 反推侧生成画面方案和配图侧同步上游都复用它。
+ */
+export function groupArticleSignature(plan: ReverseGroupPlan): string {
+  return [
+    plan.title,
+    plan.article,
+    ...plan.sections.map((section) => `${section.id}|${section.title}|${section.text}`),
+  ].join('\n')
+}
+
 export function sanitizeParams(raw: unknown): GenParams {
   const p = (raw ?? {}) as Partial<GenParams>
   return {
@@ -28,22 +40,6 @@ export function sanitizeParams(raw: unknown): GenParams {
     background: typeof p.background === 'string' ? p.background : DEFAULT_PARAMS.background,
     output_format: typeof p.output_format === 'string' ? p.output_format : DEFAULT_PARAMS.output_format,
   }
-}
-
-export function sanitizeAnalysis(raw: unknown): ReverseAnalysis | undefined {
-  if (!raw || typeof raw !== 'object') return undefined
-  const obj = raw as Record<string, unknown>
-  const pick = (key: string) => (typeof obj[key] === 'string' ? (obj[key] as string) : '')
-  const analysis = {
-    subject: pick('subject'),
-    style: pick('style'),
-    composition: pick('composition'),
-    lighting: pick('lighting'),
-    color: pick('color'),
-    text: pick('text'),
-    negative: pick('negative'),
-  }
-  return Object.values(analysis).some(Boolean) ? analysis : undefined
 }
 
 function pickText(raw: unknown): string | undefined {
@@ -101,6 +97,9 @@ export function sanitizeGroupPlan(raw: unknown): ReverseGroupPlan | undefined {
     articleUpdatedAt: typeof obj.articleUpdatedAt === 'number' ? obj.articleUpdatedAt : undefined,
     visualsGeneratedAt: typeof obj.visualsGeneratedAt === 'number' ? obj.visualsGeneratedAt : undefined,
     generationParams,
+    outputMode: obj.outputMode === 'xiaohei' ? 'xiaohei' : undefined,
+    illustrationProjectId:
+      typeof obj.illustrationProjectId === 'string' ? obj.illustrationProjectId : undefined,
     createdAt: typeof obj.createdAt === 'number' ? obj.createdAt : Date.now(),
     updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : Date.now(),
   }
@@ -116,6 +115,7 @@ export function sanitizeSourceNote(raw: unknown): ReverseSourceNote | undefined 
     title,
     author: typeof obj.author === 'string' ? obj.author.trim() : '',
     url,
+    desc: typeof obj.desc === 'string' ? obj.desc.trim() : undefined,
   }
 }
 

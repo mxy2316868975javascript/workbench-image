@@ -23,7 +23,7 @@ npm run build      # 类型检查 + 生产构建
 ## 目录约定
 
 ```
-src/components/   界面组件，按功能分文件；漫画工作室在 components/manga/
+src/components/   界面组件，按功能分文件；正文配图在 components/illustration/
 src/lib/          纯逻辑：SSE 解析、进度估算、生成器、IndexedDB、模板数据
 src/store/        全局状态与并发队列（useSyncExternalStore）
 server/           仅 dev/preview 用的 HTTP/2 转发中间件

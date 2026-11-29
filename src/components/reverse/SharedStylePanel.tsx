@@ -44,7 +44,7 @@ export function SharedStylePanel() {
   const styleVersionOk = project?.stylePromptVersion === 2
   const styleHasLayout = /(two-panel|split[- ]layout|multi-panel|comic page|each panel|panel layout|分格|拼图|多格|上下分镜|左右分镜)/i.test(sharedPrompt)
   const selectedIp = ipLibrary.find((ip) => ip.id === project?.selectedIpId)
-  const ipReady = selectedIp?.status === 'ready' && !!selectedIp.sheetBlob
+  const ipReady = !!selectedIp && (!!selectedIp.sheetBlob || !!selectedIp.templateId)
   const modelLabel = effectiveModel
     ? `${effectiveModel} · ${effectiveModelSource === 'text' ? '文本端点' : '视觉端点'}`
     : '未配置反推模型'
@@ -73,7 +73,8 @@ export function SharedStylePanel() {
   }
 
   const busy = groupReversing || articleGenerating || visualsGenerating
-  const canNext = hasStyle && styleVersionOk && ipReady && !busy
+  // IP 不再阻塞主链路；没选原创 IP 时后续统一用小黑
+  const canNext = hasStyle && styleVersionOk && !busy
 
   return (
     <section id="group-step-2" className="mt-4 rounded-xl border border-line bg-panel p-3">
@@ -82,8 +83,8 @@ export function SharedStylePanel() {
           <div className="flex items-center gap-2">
             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-accent-soft text-[11px] font-medium text-accent">2</span>
             <h3 className="text-xs font-semibold text-ink">定风格与 IP</h3>
-            <Badge tone={groupReversing ? 'accent' : hasStyle && ipReady ? 'success' : 'muted'}>
-              {groupReversing ? '一起反推中' : hasStyle && ipReady ? '已完成' : '待完成'}
+            <Badge tone={groupReversing ? 'accent' : hasStyle ? 'success' : 'muted'}>
+              {groupReversing ? '一起反推中' : hasStyle ? '风格已就绪' : '待完成'}
             </Badge>
           </div>
           <p className="mt-1 text-[11px] leading-relaxed text-ink-3">
@@ -92,6 +93,19 @@ export function SharedStylePanel() {
           <p className={`mt-1 text-[11px] ${effectiveModel ? 'text-ink-3' : 'text-warn'}`}>
             当前反推模型：{modelLabel}
           </p>
+          {effectiveModelSource === 'text' && (
+            <p className="mt-1 text-[11px] leading-relaxed text-ink-3">
+              当前用文本端点兜底。如果一起反推提示网关超时或模型拒收图片，请先在
+              <button
+                type="button"
+                className="mx-0.5 text-accent underline underline-offset-2"
+                onClick={() => reverseStore.openSettings()}
+              >
+                反推设置
+              </button>
+              里点「测试图片输入」，或配置视觉模型。
+            </p>
+          )}
         </div>
         <div className="flex shrink-0 gap-2">
           {groupReversing ? (
@@ -113,7 +127,7 @@ export function SharedStylePanel() {
       </div>
 
       {(groupError || groupWarning) && (
-        <div className={`mt-3 rounded-lg px-2.5 py-2 text-[11px] leading-relaxed ${groupError ? 'bg-danger-soft text-danger' : 'bg-warn-soft text-warn'}`}>
+        <div className={`mt-3 whitespace-pre-line break-words rounded-lg px-2.5 py-2 text-[11px] leading-relaxed ${groupError ? 'bg-danger-soft text-danger' : 'bg-warn-soft text-warn'}`}>
           {groupError || groupWarning}
         </div>
       )}
@@ -129,7 +143,7 @@ export function SharedStylePanel() {
         <div className="mt-3 grid gap-3 lg:grid-cols-2">
           <label className="flex flex-col gap-1.5 lg:col-span-2">
             <span className="flex items-center justify-between gap-2 text-[11px] font-medium text-ink-2">
-              <span>纯视觉风格 Prompt（不含原角色/场景）</span>
+              <span>纯视觉风格 Prompt（仅参考；最终画面按小黑视觉 DNA）</span>
               <Button variant="ghost" size="xs" onClick={() => void copyPrompt()}>
                 {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                 {copied ? '已复制' : '复制'}
@@ -141,13 +155,23 @@ export function SharedStylePanel() {
               onChange={(event) => reverseStore.updateSharedPrompt(event.target.value)}
               className="min-h-28 w-full resize-y p-2.5 text-[12px] leading-relaxed"
             />
-            <span className="text-[10px] text-ink-3">只写单幅插画的媒介、线条、配色、光线、情绪和字体/描边倾向；字体排版会用于图上系列标题和短句。不要写分格、拼图或每格标题，角色和场景由原创 IP 与新文章决定。</span>
+            <span className="text-[10px] text-ink-3">只用于理解原笔记的画面节奏和选题结构；转到正文配图后不会进入最终 Prompt，画面统一按小黑视觉 DNA。不要写分格、拼图或每格标题，角色和场景由你的 IP 与新文章决定。</span>
             {styleHasLayout && (
               <span className="text-[10px] leading-relaxed text-warn">
                 检测到分格 / 每格排版词；生图时会忽略这些指令，但建议删掉后再重新生成文章和画面，避免风格漂移。
               </span>
             )}
           </label>
+          {project?.sourceNote?.desc && (
+            <details className="rounded-lg border border-line bg-subtle/40 px-2.5 py-2 lg:col-span-2">
+              <summary className="cursor-pointer text-[11px] font-medium text-ink-2">
+                小红书笔记正文（只做文案风格参考，不直接作为新文章）
+              </summary>
+              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-relaxed text-ink-2">
+                {project.sourceNote.desc}
+              </pre>
+            </details>
+          )}
           <label className="flex flex-col gap-1.5">
             <span className="text-[11px] font-medium text-ink-2">原文文案风格总结</span>
             <textarea
@@ -160,7 +184,7 @@ export function SharedStylePanel() {
           </label>
           <div className="flex flex-col gap-2">
             <details className="rounded-lg border border-line bg-subtle/40 px-2.5 py-2">
-              <summary className="cursor-pointer text-[11px] font-medium text-ink-2">原文转录（可修正，仅作语感参考）</summary>
+              <summary className="cursor-pointer text-[11px] font-medium text-ink-2">原文文案（笔记正文优先，可修正，仅作语感参考）</summary>
               <textarea
                 value={project?.sourceText ?? ''}
                 disabled={groupReversing}
@@ -192,13 +216,13 @@ export function SharedStylePanel() {
             )}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-ink">原创 IP</span>
+                <span className="text-xs font-semibold text-ink">原创 IP（可选）</span>
                 {selectedIp ? (
                   <Badge tone={ipReady ? 'success' : 'warn'}>
-                    {ipReady ? '已选为画面主角' : '未保存设定表'}
+                    {ipReady ? '已选为画面主角' : '未冻结原型'}
                   </Badge>
                 ) : (
-                  <Badge tone="warn">未选择</Badge>
+                  <Badge tone="muted">未选择，用小黑</Badge>
                 )}
               </div>
               {selectedIp ? (
@@ -208,26 +232,26 @@ export function SharedStylePanel() {
                     {selectedIp.brief || selectedIp.appearance || '还没有填写 IP 设定'}
                   </div>
                   {!ipReady && (
-                    <div className="mt-1 text-[11px] text-warn">这个 IP 还没有保存设定表，先生成并保存，才能作为画面主角。</div>
+                    <div className="mt-1 text-[11px] text-warn">这个 IP 还没有冻结原型，先在 IP 库完成 vN，才能作为画面主角。</div>
                   )}
                 </>
               ) : (
                 <div className="mt-1 text-[11px] leading-relaxed text-ink-3">
-                  IP 只做画面主角，文章仍然按原文文案风格生成。先创建一个原创角色，AI 会生成角色设定表。
+                  不选也能继续：配图会使用小黑默认形象。只有需要保持固定原创角色时，才去 IP 库冻结一个 vN 原型。
                 </div>
               )}
             </div>
           </div>
           <Button variant={selectedIp ? 'ghost' : 'primary'} size="sm" onClick={() => reverseStore.openIpLibrary()}>
             <UserRound className="h-3.5 w-3.5" />
-            {selectedIp ? '管理 IP 库' : '打开原创 IP 库'}
+            {selectedIp ? '管理 IP' : '选原创 IP（可选）'}
           </Button>
         </div>
       </div>
 
       {groupReversing && (
         <div className="mt-3 flex items-center gap-2 text-[11px] text-ink-3">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" /> 正在分析整组图片，通常需要 30 到 60 秒…
+          <Loader2 className="h-3.5 w-3.5 animate-spin" /> 正在分析整组图片，通常需要 30 秒到几分钟；可以随时取消…
         </div>
       )}
 
@@ -237,15 +261,15 @@ export function SharedStylePanel() {
             ? '先一起反推生成纯风格'
             : !styleVersionOk
               ? '旧版风格需要重新反推'
-              : !ipReady
-                ? '还需要选择并保存一个原创 IP'
-                : '风格和 IP 已就绪'}
+              : ipReady
+                ? '风格和 IP 已就绪'
+                : '风格已就绪；未选 IP 时用小黑'}
         </span>
         <Button
           variant="primary"
           size="sm"
           disabled={!canNext}
-          title={!canNext ? '先完成纯风格反推并选择带设定表的原创 IP' : undefined}
+          title={!canNext ? '先完成纯风格反推' : undefined}
           onClick={next}
         >
           下一步：写文案与画面 <ArrowRight className="h-3.5 w-3.5" />

@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react'
 import { imageReverseStore, useImageReverseStore } from '../../store/imageReverseStore'
-import { reverseStore, useReverseStore } from '../../store/reverseStore'
+import { reverseStore } from '../../store/reverseStore'
 import { store, useStore } from '../../store/store'
 import { copyText } from '../../lib/clipboard'
 import { formatBytes } from '../../lib/image-utils'
@@ -40,7 +40,6 @@ function statusInfo(status: ImageReverseItem['status']): {
 export function ImageReverseWorkspace() {
   const main = useStore()
   const { loaded, items, error } = useImageReverseStore()
-  const { effectiveModel, effectiveModelSource } = useReverseStore()
   const [dragging, setDragging] = useState(false)
   const [previewIndex, setPreviewIndex] = useState<number | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -53,9 +52,6 @@ export function ImageReverseWorkspace() {
 
   const canAdd = !main.demo
   const reversing = items.some((item) => item.status === 'reversing')
-  const modelLabel = effectiveModel
-    ? `${effectiveModel} · ${effectiveModelSource === 'text' ? '文本端点' : '视觉端点'}`
-    : '未配置反推模型'
 
   const addFiles = (files: FileList | File[] | null | undefined) => {
     if (!files || files.length === 0) return
@@ -106,17 +102,7 @@ export function ImageReverseWorkspace() {
       />
 
       <div className="shrink-0 border-b border-line bg-panel px-4 py-3">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <ScanText className="h-4 w-4 text-accent" />
-              <h2 className="text-sm font-semibold text-ink">图片反推</h2>
-              <Badge tone={effectiveModel ? 'success' : 'warn'}>{modelLabel}</Badge>
-            </div>
-            <p className="mt-1 text-[11px] leading-relaxed text-ink-3">
-              上传一张图片反推可直接使用的 Prompt；也可以一次添加多张，逐张反推。不进入组图策划，也不自动重绘。
-            </p>
-          </div>
+        <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center justify-end gap-3">
           <div className="flex flex-wrap items-center gap-2">
             {items.length > 1 && (
               <Button

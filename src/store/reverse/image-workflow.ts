@@ -1,5 +1,6 @@
 import type { ReverseVisionCandidate } from '../../lib/reverse-vision'
 import type { ReversePromptResult } from '../../lib/vision'
+import { reverseErrorMessage, type ReverseErrorContext } from '../../lib/reverse-errors'
 import type { ReverseItem, ReverseProject } from '../../lib/types'
 import type { MainStorePort } from '../ports'
 
@@ -11,6 +12,8 @@ export interface RunReverseItemVisionInput {
   item: Pick<ReverseItem, 'sourceBlob'>
   candidates: ReverseVisionCandidate[]
   signal: AbortSignal
+  /** 失败提示需要的模型信息 */
+  errorContext?: Omit<ReverseErrorContext, 'imageCount' | 'probe'>
   reverse: (
     image: Blob,
     settings: ReverseVisionCandidate['settings'],
@@ -50,7 +53,9 @@ export async function runReverseItemVision(
     return {
       ok: false,
       aborted,
-      message: aborted ? '反推已取消' : err instanceof Error ? err.message : String(err),
+      message: aborted
+        ? '反推已取消'
+        : reverseErrorMessage(err, { imageCount: 1, ...input.errorContext }),
     }
   }
 }

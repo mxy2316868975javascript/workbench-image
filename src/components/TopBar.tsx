@@ -1,7 +1,7 @@
 /** 顶栏：工作区切换、左右栏开关、存储用量、主题切换、设置入口 */
 import {
-  BookOpen,
   Database,
+  FileText,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -10,13 +10,17 @@ import {
   ScanSearch,
   ScanText,
   Settings,
+  Shirt,
+  Sparkles,
   Sun,
   SunMoon,
+  UserRound,
   Wand2,
 } from 'lucide-react'
 import { store, useStoreSelector } from '../store/store'
-import { mangaStore, useMangaStoreSelector } from '../store/mangaStore'
+import { illustrationStore, useIllustrationStoreSelector } from '../store/illustrationStore'
 import { reverseStore, useReverseStoreSelector } from '../store/reverseStore'
+import { garmentStore, useGarmentStoreSelector } from '../store/garmentStore'
 import { useImageReverseStoreSelector } from '../store/imageReverseStore'
 import { useTheme, type ThemeMode } from '../theme/ThemeProvider'
 import { formatBytes } from '../lib/image-utils'
@@ -29,12 +33,19 @@ const THEME_OPTIONS: Array<{ mode: ThemeMode; icon: typeof Sun; title: string }>
 
 const WORKSPACES = [
   { id: 'image' as const, icon: Wand2, label: '生图', title: '生图工作台' },
-  { id: 'manga' as const, icon: BookOpen, label: '漫画', title: '漫画工作室' },
+  { id: 'manga' as const, icon: FileText, label: '配图', title: '正文配图' },
   { id: 'reverse' as const, icon: ScanSearch, label: '反推重绘', title: '反推重绘' },
   { id: 'image-reverse' as const, icon: ScanText, label: '图片反推', title: '图片反推' },
+  { id: 'ip' as const, icon: UserRound, label: 'IP 库', title: 'IP 库与模板' },
+  { id: 'garment' as const, icon: Shirt, label: '服装拆解', title: '服装拆解' },
 ]
 
-export function TopBar() {
+interface TopBarProps {
+  /** 打开「做一篇图文」一键向导 */
+  onOpenXhsPost?: () => void
+}
+
+export function TopBar({ onOpenXhsPost }: TopBarProps) {
   const { settings, storageUsage, settingsOpen, historyOpen, leftOpen, workspace } = useStoreSelector((state) => ({
     settings: state.settings,
     storageUsage: state.storageUsage,
@@ -50,17 +61,18 @@ export function TopBar() {
     previous.leftOpen === next.leftOpen &&
     previous.workspace === next.workspace,
   )
-  const { activeProjectId, projects, loaded: mangaLoaded, mangaSettingsOpen } = useMangaStoreSelector((state) => ({
-    activeProjectId: state.activeProjectId,
-    projects: state.projects,
-    loaded: state.loaded,
-    mangaSettingsOpen: state.mangaSettingsOpen,
-  }), (previous, next) =>
-    previous.activeProjectId === next.activeProjectId &&
-    previous.projects === next.projects &&
-    previous.loaded === next.loaded &&
-    previous.mangaSettingsOpen === next.mangaSettingsOpen,
-  )
+  const { activeProjectId, projects, loaded: illustrationLoaded, illustrationSettingsOpen } =
+    useIllustrationStoreSelector((state) => ({
+      activeProjectId: state.activeProjectId,
+      projects: state.projects,
+      loaded: state.loaded,
+      illustrationSettingsOpen: state.settingsOpen,
+    }), (previous, next) =>
+      previous.activeProjectId === next.activeProjectId &&
+      previous.projects === next.projects &&
+      previous.loaded === next.loaded &&
+      previous.illustrationSettingsOpen === next.illustrationSettingsOpen,
+    )
   const { project: reverseProject, settingsOpen: reverseSettingsOpen, effectiveModel, effectiveModelSource } =
     useReverseStoreSelector((state) => ({
       project: state.project,
@@ -74,12 +86,23 @@ export function TopBar() {
       previous.effectiveModelSource === next.effectiveModelSource,
     )
   const imageReverseItems = useImageReverseStoreSelector((state) => state.items)
+  const { project: garmentProject, settingsOpen: garmentSettingsOpen, settings: garmentSettings } =
+    useGarmentStoreSelector((state) => ({
+      project: state.activeProjectId ? state.projects[state.activeProjectId] : undefined,
+      settingsOpen: state.settingsOpen,
+      settings: state.settings,
+    }), (previous, next) =>
+      previous.project === next.project &&
+      previous.settingsOpen === next.settingsOpen &&
+      previous.settings === next.settings,
+    )
   const { mode, setMode } = useTheme()
   const activeProject = activeProjectId ? projects[activeProjectId] : undefined
 
   const openWorkspaceSettings = () => {
-    if (workspace === 'manga') mangaStore.openMangaSettings()
+    if (workspace === 'manga') illustrationStore.openSettings()
     else if (workspace === 'reverse' || workspace === 'image-reverse') reverseStore.openSettings()
+    else if (workspace === 'garment') garmentStore.openSettings()
     else store.openSettings()
   }
 
@@ -105,6 +128,18 @@ export function TopBar() {
           </svg>
         </div>
 
+        {/* 任务级入口：把反推 → 配图压成一条链路 */}
+        {onOpenXhsPost && (
+          <button
+            onClick={onOpenXhsPost}
+            title="做一篇小红书图文"
+            className="flex h-7.5 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-2.5 text-xs font-medium text-white transition-opacity cursor-pointer hover:opacity-90"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">做图文</span>
+          </button>
+        )}
+
         {/* 工作区切换：生图工作台 / 漫画工作室 */}
         <div className="flex max-w-full overflow-x-auto rounded-lg border border-line p-0.5">
           {WORKSPACES.map(({ id, icon: Icon, label, title }) => (
@@ -124,21 +159,33 @@ export function TopBar() {
         <div className="hidden min-w-0 leading-tight sm:block">
           <div className="truncate text-[13px] font-medium text-ink">
             {workspace === 'manga'
-              ? activeProject?.title ?? (mangaLoaded ? '未选择项目' : '…')
+              ? activeProject?.title ?? (illustrationLoaded ? '未选择项目' : '…')
               : workspace === 'reverse'
                 ? '反推重绘'
                 : workspace === 'image-reverse'
                   ? '图片反推'
-                  : '生图工作台'}
+                  : workspace === 'ip'
+                    ? 'IP 库与模板'
+                    : workspace === 'garment'
+                      ? garmentProject?.title ?? '服装拆解'
+                      : '生图工作台'}
           </div>
           <div className="truncate text-[11px] text-ink-3">
             {workspace === 'manga'
-              ? `${activeProject?.scenes.length ?? 0} 格 · 数据仅存本浏览器`
+              ? activeProject?.adhd?.cards.length
+                ? `${activeProject.adhd.cards.length} 张 ADHD 行动卡 / ${activeProject.shots.length} 张配图 · 数据仅存本浏览器`
+                : activeProject?.classic?.pages.length
+                  ? `${activeProject.classic.pages.length} 页古风双格 / ${activeProject.shots.length} 张配图 · 数据仅存本浏览器`
+                  : `${activeProject?.shots.length ?? 0} 张配图 · 数据仅存本浏览器`
               : workspace === 'reverse'
                 ? `${effectiveModel ? `${effectiveModel} · ${effectiveModelSource === 'text' ? '文本' : '视觉'}` : '未配置反推模型'} · ${reverseProject?.items.length ?? 0} 张原图`
                 : workspace === 'image-reverse'
                   ? `${effectiveModel ? `${effectiveModel} · ${effectiveModelSource === 'text' ? '文本' : '视觉'}` : '未配置反推模型'} · ${imageReverseItems.length} 张图片`
-                  : `${settings.model} · 数据仅存本浏览器`}
+                  : workspace === 'ip'
+                    ? '内置模板与自定义 IP · 数据仅存本浏览器'
+                    : workspace === 'garment'
+                      ? `${garmentSettings.model || '未配置拆解模型'} · ${garmentProject?.parts.length ?? 0} 个部件 · 数据仅存本浏览器`
+                      : `${settings.model} · 数据仅存本浏览器`}
           </div>
         </div>
       </div>
@@ -179,10 +226,11 @@ export function TopBar() {
 
         <button
           onClick={openWorkspaceSettings}
-          title={workspace === 'manga' ? '漫画设置' : workspace === 'reverse' || workspace === 'image-reverse' ? '反推设置' : '设置'}
+          title={workspace === 'manga' ? '正文配图设置' : workspace === 'reverse' || workspace === 'image-reverse' ? '反推设置' : workspace === 'garment' ? '服装拆解端点' : '设置'}
           className={`flex h-9 w-9 items-center justify-center rounded-lg border border-line transition-colors cursor-pointer ${
             (workspace === 'image' && settingsOpen) ||
-            (workspace === 'manga' && mangaSettingsOpen) ||
+            (workspace === 'manga' && illustrationSettingsOpen) ||
+            (workspace === 'garment' && garmentSettingsOpen) ||
             ((workspace === 'reverse' || workspace === 'image-reverse') && reverseSettingsOpen)
               ? 'bg-accent-soft text-accent'
               : 'text-ink-2 hover:bg-hover hover:text-ink'

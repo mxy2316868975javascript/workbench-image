@@ -54,6 +54,7 @@ export function toNote(raw: EgoRawResult, shareUrl: string): { note: XhsNote; wa
     id: raw.noteId || extractXhsNoteId(finalUrl) || extractXhsNoteId(shareUrl) || '',
     title: cleanXhsNoteTitle(raw.title),
     author: raw.author.trim(),
+    desc: raw.desc.trim(),
     url: finalUrl,
     images,
   }

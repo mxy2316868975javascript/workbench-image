@@ -236,6 +236,9 @@ export function HistoryPanel() {
                     <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-3">
                       <Badge tone={STATUS_TONE[t.status]}>{STATUS_TEXT[t.status]}</Badge>
                       {t.origin === 'reverse' ? <Badge tone="accent">反推重绘</Badge> : null}
+                      {t.origin === 'illustration' ? <Badge tone="accent">正文配图</Badge> : null}
+                      {t.origin === 'ip' ? <Badge tone="accent">IP 库</Badge> : null}
+                      {t.origin === 'garment' ? <Badge tone="accent">服装拆解</Badge> : null}
                       {t.refImages?.length ? <Badge tone="accent">图生图</Badge> : null}
                       <span className="tabular-nums">{stats.done}/{t.imageIds.length} 张</span>
                       {stats.failed > 0 && <span className="text-danger">· {stats.failed} 失败</span>}

@@ -35,15 +35,30 @@ export { deleteCustomTemplate, listCustomTemplates, putCustomTemplate } from './
 export { deleteKV, getKV, setKV } from './db/kv'
 
 export {
-  deleteMangaProject,
-  getMangaProject,
-  getRawMangaSettings,
-  listMangaProjects,
-  loadMangaSettings,
-  putMangaProject,
-  saveMangaSettings,
-  sweepStaleManga,
-} from './db/manga'
+  deleteIllustrationProject,
+  getIllustrationProject,
+  getRawIllustrationSettings,
+  listIllustrationProjects,
+  loadIllustrationSettings,
+  putIllustrationProject,
+  saveIllustrationSettings,
+} from './db/illustration'
+
+export {
+  deleteIpAsset,
+  deleteIpPhoto,
+  deleteIpProject,
+  getIpAsset,
+  loadIpAssets,
+  loadIpPhotos,
+  loadIpProject,
+  loadIpProjects,
+  saveIpAsset,
+  saveIpAssets,
+  saveIpPhoto,
+  saveIpProject,
+  saveIpProjects,
+} from './db/ip-studio'
 
 export {
   deleteImageReverseDraft,
@@ -57,6 +72,15 @@ export {
   saveReverseProject,
   saveVisionSettings,
 } from './db/reverse'
+
+export {
+  deleteGarmentProject,
+  getGarmentProject,
+  listGarmentProjects,
+  loadGarmentSettings,
+  putGarmentProject,
+  saveGarmentSettings,
+} from './db/garments'
 
 export {
   COMPOSER_DRAFT_KEY,

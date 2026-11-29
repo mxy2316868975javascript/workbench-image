@@ -54,6 +54,8 @@ function createRelayHandler(target: string) {
 
     const session = http2.connect(target)
     session.on('error', (err) => {
+      // 502 排查：只打印目标、方法和路径，不打印任何请求头或 Key。
+      console.error(`[relay] upstream connect error: ${req.method} ${upstreamPath} -> ${target}: ${err.message}`)
       if (!res.headersSent) {
         res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
         res.end(`relay upstream error: ${err.message}`)
@@ -74,6 +76,9 @@ function createRelayHandler(target: string) {
 
     h2req.on('response', (respHeaders) => {
       const status = (respHeaders[':status'] as number) ?? 500
+      if (status >= 500) {
+        console.warn(`[relay] upstream ${status}: ${req.method} ${upstreamPath} -> ${target}`)
+      }
       const out: Record<string, string | string[]> = {}
       for (const [k, v] of Object.entries(respHeaders)) {
         if (k.startsWith(':') || k === 'content-length') continue // 长度交给 node 自行分块
@@ -84,7 +89,8 @@ function createRelayHandler(target: string) {
       h2req.pipe(res)
     })
 
-    h2req.on('error', () => {
+    h2req.on('error', (err) => {
+      console.error(`[relay] upstream stream error: ${req.method} ${upstreamPath} -> ${target}: ${err.message}`)
       if (!res.headersSent) {
         res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
         res.end('relay stream error')

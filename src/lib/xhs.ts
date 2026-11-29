@@ -28,6 +28,8 @@ export interface XhsNote {
   id: string
   title: string
   author: string
+  /** 笔记正文（caption）；用于文案风格参考，不直接作为最终文章 */
+  desc: string
   url: string
   images: XhsNoteImage[]
 }

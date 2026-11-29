@@ -1,32 +1,31 @@
 /**
- * 本地数据备份：任务 + 图片 + 自定义模板 + 漫画项目 + 设置（排除 API Key）。
+ * 本地数据备份：任务 + 图片 + 自定义模板 + 正文配图项目 + 设置（排除 API Key）。
  * 图片 Blob 转 base64 data URL；缩略图不导出，导入时重建。
  */
 import {
   FALLBACK_SETTINGS,
   getAllImages,
   getAllTasks,
-  getRawMangaSettings,
+  getRawIllustrationSettings,
   getRawSettings,
   listCustomTemplates,
-  listMangaProjects,
+  listIllustrationProjects,
   restoreAllData,
 } from './db'
-import { DEFAULT_MANGA_SETTINGS } from './types'
+import { DEFAULT_ILLUSTRATION_SETTINGS } from './types'
 import { makeThumbBlob } from './image-utils'
 import type {
   CustomTemplate,
+  IllustrationIpSnapshot,
+  IllustrationProject,
+  IllustrationSettings,
   ImageRecord,
-  MangaCharacter,
-  MangaProject,
-  MangaScene,
-  MangaSettings,
   Settings,
   TaskRecord,
 } from './types'
 
 export const BACKUP_FORMAT = 'image-workbench-backup'
-export const BACKUP_SCHEMA_VERSION = 1
+export const BACKUP_SCHEMA_VERSION = 2
 export const BACKUP_APP_VERSION = '0.1.0'
 
 export interface SerializedBlob {
@@ -42,18 +41,12 @@ export type BackupTask = Omit<TaskRecord, 'refImages'> & {
   refImages?: SerializedBlob[]
 }
 
-export type BackupCharacter = Omit<MangaCharacter, 'refBlobs' | 'sheetBlob' | 'sheetThumb'> & {
-  refBlobs?: SerializedBlob[]
-  sheetBlob?: SerializedBlob
+export type BackupIpSnapshot = Omit<IllustrationIpSnapshot, 'sheetBlob'> & {
+  sheet?: SerializedBlob
 }
 
-export type BackupScene = Omit<MangaScene, 'imageBlob' | 'thumbBlob'> & {
-  imageBlob?: SerializedBlob
-}
-
-export type BackupMangaProject = Omit<MangaProject, 'characters' | 'scenes'> & {
-  characters: BackupCharacter[]
-  scenes: BackupScene[]
+export type BackupIllustrationProject = Omit<IllustrationProject, 'ip'> & {
+  ip: BackupIpSnapshot
 }
 
 export interface BackupPayload {
@@ -63,23 +56,23 @@ export interface BackupPayload {
   appVersion: string
   settings: {
     app: Omit<Settings, 'apiKey'>
-    manga: Omit<MangaSettings, 'textApiKey'>
+    illustration: Omit<IllustrationSettings, 'textApiKey'>
   }
   tasks: BackupTask[]
   images: BackupImage[]
   customTemplates: CustomTemplate[]
-  mangaProjects: BackupMangaProject[]
+  illustrationProjects: BackupIllustrationProject[]
 }
 
 export interface BackupCounts {
   tasks: number
   images: number
   customTemplates: number
-  mangaProjects: number
+  illustrationProjects: number
 }
 
 export type BackupValidation =
-  | { ok: true; backup: BackupPayload; counts: BackupCounts }
+  | { ok: true; backup: BackupPayload; counts: BackupCounts; warning?: string }
   | { ok: false; error: string }
 
 const IN_FLIGHT_IMAGE_STATUS = new Set<ImageRecord['status']>(['pending', 'generating', 'downloading'])
@@ -127,12 +120,12 @@ export function deserializeBlob(item: SerializedBlob): Blob {
   return new Blob([buffer], { type: item.mime || 'application/octet-stream' })
 }
 
-function countsOf(backup: Pick<BackupPayload, 'tasks' | 'images' | 'customTemplates' | 'mangaProjects'>): BackupCounts {
+function countsOf(backup: Pick<BackupPayload, 'tasks' | 'images' | 'customTemplates' | 'illustrationProjects'>): BackupCounts {
   return {
     tasks: backup.tasks.length,
     images: backup.images.length,
     customTemplates: backup.customTemplates.length,
-    mangaProjects: backup.mangaProjects.length,
+    illustrationProjects: backup.illustrationProjects.length,
   }
 }
 
@@ -150,13 +143,13 @@ export async function createBackup(): Promise<{
   filename: string
   counts: BackupCounts
 }> {
-  const [tasksRaw, imagesRaw, customs, mangaRaw, appRaw, mangaSettingsRaw] = await Promise.all([
+  const [tasksRaw, imagesRaw, customs, illustrationRaw, appRaw, illustrationSettingsRaw] = await Promise.all([
     getAllTasks(),
     getAllImages(),
     listCustomTemplates(),
-    listMangaProjects(),
+    listIllustrationProjects(),
     getRawSettings(),
-    getRawMangaSettings(),
+    getRawIllustrationSettings(),
   ])
 
   const now = Date.now()
@@ -184,41 +177,33 @@ export async function createBackup(): Promise<{
     })
   }
 
-  const mangaProjects: BackupMangaProject[] = []
-  for (const project of mangaRaw) {
-    const characters: BackupCharacter[] = []
-    for (const character of project.characters) {
-      characters.push({
-        ...omit(character, ['refBlobs', 'sheetBlob', 'sheetThumb']),
-        refBlobs: character.refBlobs?.length
-          ? await Promise.all(character.refBlobs.map((blob) => serializeBlob(blob)))
-          : undefined,
-        sheetBlob: character.sheetBlob ? await serializeBlob(character.sheetBlob) : undefined,
-      })
-    }
-    const scenes: BackupScene[] = []
-    for (const scene of project.scenes) {
-      scenes.push({
-        ...omit(scene, ['imageBlob', 'thumbBlob']),
-        imageBlob: scene.imageBlob ? await serializeBlob(scene.imageBlob) : undefined,
-      })
-    }
-    mangaProjects.push({ ...omit(project, ['characters', 'scenes']), characters, scenes })
+  const illustrationProjects: BackupIllustrationProject[] = []
+  for (const project of illustrationRaw) {
+    illustrationProjects.push({
+      ...omit(project, ['ip']),
+      ip: {
+        ...omit(project.ip, ['sheetBlob']),
+        sheet: project.ip.sheetBlob ? await serializeBlob(project.ip.sheetBlob) : undefined,
+      },
+    })
   }
 
   const appSettings = omit(appRaw ?? FALLBACK_SETTINGS, ['apiKey'])
-  const mangaSettings = omit(mangaSettingsRaw ?? DEFAULT_MANGA_SETTINGS, ['textApiKey'])
+  const illustrationSettings = omit(
+    illustrationSettingsRaw ?? DEFAULT_ILLUSTRATION_SETTINGS,
+    ['textApiKey'],
+  )
 
   const backup: BackupPayload = {
     format: BACKUP_FORMAT,
     schemaVersion: BACKUP_SCHEMA_VERSION,
     exportedAt: now,
     appVersion: BACKUP_APP_VERSION,
-    settings: { app: appSettings, manga: mangaSettings },
+    settings: { app: appSettings, illustration: illustrationSettings },
     tasks,
     images,
     customTemplates: customs,
-    mangaProjects,
+    illustrationProjects,
   }
 
   return {
@@ -237,21 +222,31 @@ function isSerializedBlob(value: unknown): value is SerializedBlob {
   )
 }
 
-/** 校验备份结构；不通过时给出可读原因 */
+/** 校验备份结构；不通过时给出可读原因。v1 备份只恢复非漫画数据。 */
 export function validateBackup(raw: unknown): BackupValidation {
   if (!isRecord(raw)) return { ok: false, error: '备份内容不是对象' }
   if (raw.format !== BACKUP_FORMAT) return { ok: false, error: '不是本应用的备份文件' }
-  if (raw.schemaVersion !== BACKUP_SCHEMA_VERSION) {
-    return { ok: false, error: `备份版本不支持：${String(raw.schemaVersion)}` }
+  const version = raw.schemaVersion
+  if (version !== 1 && version !== 2) {
+    return { ok: false, error: `备份版本不支持：${String(version)}` }
   }
-  if (!isRecord(raw.settings) || !isRecord(raw.settings.app) || !isRecord(raw.settings.manga)) {
+  const isV1 = version === 1
+  if (!isRecord(raw.settings) || !isRecord(raw.settings.app)) {
     return { ok: false, error: '备份缺少设置数据' }
+  }
+  const illustrationSettings = isV1 ? raw.settings.manga : raw.settings.illustration
+  if (!isRecord(illustrationSettings)) {
+    return { ok: false, error: isV1 ? '备份缺少旧文本设置' : '备份缺少正文配图设置' }
   }
   if (!Array.isArray(raw.tasks) || !Array.isArray(raw.images)) {
     return { ok: false, error: '备份缺少任务或图片数据' }
   }
-  if (!Array.isArray(raw.customTemplates) || !Array.isArray(raw.mangaProjects)) {
-    return { ok: false, error: '备份缺少模板或漫画数据' }
+  if (!Array.isArray(raw.customTemplates)) {
+    return { ok: false, error: '备份缺少模板数据' }
+  }
+  const projectsRaw = isV1 ? [] : raw.illustrationProjects
+  if (!Array.isArray(projectsRaw)) {
+    return { ok: false, error: '备份缺少配图项目数据' }
   }
 
   for (const task of raw.tasks) {
@@ -280,19 +275,30 @@ export function validateBackup(raw: unknown): BackupValidation {
     }
   }
 
-  for (const project of raw.mangaProjects) {
+  for (const project of projectsRaw) {
     if (!isRecord(project) || typeof project.id !== 'string' || typeof project.title !== 'string') {
-      return { ok: false, error: '漫画项目数据格式不正确' }
+      return { ok: false, error: '配图项目数据格式不正确' }
     }
-    if (!Array.isArray(project.characters) || !Array.isArray(project.scenes)) {
-      return { ok: false, error: '漫画项目缺少角色或分镜数据' }
+    if (!Array.isArray(project.shots) || !isRecord(project.ip)) {
+      return { ok: false, error: '配图项目缺少 shot 或 IP 数据' }
+    }
+    if (project.ip.sheet !== undefined && !isSerializedBlob(project.ip.sheet)) {
+      return { ok: false, error: '配图项目 IP 设定表格式不正确' }
     }
   }
 
+  const normalized = {
+    ...raw,
+    schemaVersion: 2,
+    settings: { app: raw.settings.app, illustration: illustrationSettings },
+    illustrationProjects: projectsRaw,
+  } as unknown as BackupPayload
+
   return {
     ok: true,
-    backup: raw as unknown as BackupPayload,
-    counts: countsOf(raw as unknown as BackupPayload),
+    backup: normalized,
+    counts: countsOf(normalized),
+    ...(isV1 ? { warning: '这是 v1 备份：旧漫画项目已跳过，只恢复任务、图片、模板和文本设置。' } : {}),
   }
 }
 
@@ -306,7 +312,7 @@ export function parseBackup(text: string): BackupValidation {
   return validateBackup(raw)
 }
 
-/** 恢复备份：覆盖任务/图片/模板/漫画，合并非密钥设置，保留当前 Key */
+/** 恢复备份：覆盖任务/图片/模板/配图项目，合并非密钥设置，保留当前 Key */
 export async function restoreBackup(backup: BackupPayload): Promise<BackupCounts> {
   const images: ImageRecord[] = []
   for (const image of backup.images) {
@@ -327,39 +333,27 @@ export async function restoreBackup(backup: BackupPayload): Promise<BackupCounts
     }
   })
 
-  const mangaProjects: MangaProject[] = []
-  for (const project of backup.mangaProjects) {
-    const characters: MangaCharacter[] = []
-    for (const character of project.characters) {
-      const { refBlobs, sheetBlob, ...rest } = character
-      const sheet = sheetBlob ? deserializeBlob(sheetBlob) : undefined
-      characters.push({
-        ...rest,
-        refBlobs: refBlobs?.map(deserializeBlob),
-        sheetBlob: sheet,
-        sheetThumb: sheet ? await makeThumbBlob(sheet) : undefined,
-      })
-    }
-    const scenes: MangaScene[] = []
-    for (const scene of project.scenes) {
-      const { imageBlob, ...rest } = scene
-      const image = imageBlob ? deserializeBlob(imageBlob) : undefined
-      scenes.push({
-        ...rest,
-        imageBlob: image,
-        thumbBlob: image ? await makeThumbBlob(image) : undefined,
-      })
-    }
-    mangaProjects.push({ ...project, characters, scenes })
+  const illustrationProjects: IllustrationProject[] = []
+  for (const project of backup.illustrationProjects) {
+    const { sheet, ...ipRest } = project.ip
+    const sheetBlob = sheet ? deserializeBlob(sheet) : undefined
+    illustrationProjects.push({
+      ...project,
+      ip: {
+        ...ipRest,
+        sheetBlob,
+        sheetMime: sheetBlob?.type || ipRest.sheetMime,
+      },
+    })
   }
 
   await restoreAllData({
     tasks,
     images,
     customTemplates: backup.customTemplates,
-    mangaProjects,
+    illustrationProjects,
     appSettings: backup.settings.app,
-    mangaSettings: backup.settings.manga,
+    illustrationSettings: backup.settings.illustration,
   })
 
   return countsOf(backup)

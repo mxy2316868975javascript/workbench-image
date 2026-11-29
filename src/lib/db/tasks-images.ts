@@ -80,7 +80,7 @@ export async function countImages(): Promise<number> {
   return db.count('images')
 }
 
-/** 清空任务与图片，保留 settings、templates、mangaProjects 和 drafts。 */
+/** 清空任务与图片，保留 settings、templates、illustrationProjects 和 drafts。 */
 export async function clearAllData(): Promise<void> {
   const db = await getDB()
   const tx = db.transaction(['tasks', 'images'], 'readwrite')

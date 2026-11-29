@@ -1,0 +1,121 @@
+/**
+ * 极简 ZIP 写入器：只支持 store（不压缩），足够打包 PNG。
+ * 不引入第三方依赖；文件名用 UTF-8 + 通用标志位 bit 11。
+ */
+
+export interface ZipEntry {
+  /** 压缩包内路径，例如 `article-illustrations/01-topic.png` */
+  name: string
+  data: Uint8Array
+  /** 默认当前时间 */
+  date?: Date
+}
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256)
+  for (let i = 0; i < 256; i++) {
+    let c = i
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    }
+    table[i] = c >>> 0
+  }
+  return table
+})()
+
+export function crc32(data: Uint8Array): number {
+  let crc = 0xffffffff
+  for (let i = 0; i < data.length; i++) {
+    crc = CRC_TABLE[(crc ^ data[i]) & 0xff] ^ (crc >>> 8)
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function dosDateTime(date: Date): { time: number; date: number } {
+  const year = Math.max(1980, date.getFullYear())
+  return {
+    time:
+      (date.getHours() << 11) |
+      (date.getMinutes() << 5) |
+      Math.floor(date.getSeconds() / 2),
+    date: ((year - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate(),
+  }
+}
+
+function bytesOf(value: string): Uint8Array {
+  return new TextEncoder().encode(value)
+}
+
+function writeU16(view: DataView, offset: number, value: number): void {
+  view.setUint16(offset, value, true)
+}
+
+function writeU32(view: DataView, offset: number, value: number): void {
+  view.setUint32(offset, value >>> 0, true)
+}
+
+/** 生成一个 store-only ZIP。 */
+export function createZip(entries: ZipEntry[]): Blob {
+  const chunks: Uint8Array[] = []
+  const central: Uint8Array[] = []
+  let offset = 0
+
+  for (const entry of entries) {
+    const name = bytesOf(entry.name)
+    const crc = crc32(entry.data)
+    const { time, date } = dosDateTime(entry.date ?? new Date())
+    const local = new Uint8Array(30 + name.length)
+    const localView = new DataView(local.buffer)
+    writeU32(localView, 0, 0x04034b50)
+    writeU16(localView, 4, 20)
+    writeU16(localView, 6, 0x0800)
+    writeU16(localView, 8, 0)
+    writeU16(localView, 10, time)
+    writeU16(localView, 12, date)
+    writeU32(localView, 14, crc)
+    writeU32(localView, 18, entry.data.length)
+    writeU32(localView, 22, entry.data.length)
+    writeU16(localView, 26, name.length)
+    writeU16(localView, 28, 0)
+    local.set(name, 30)
+    chunks.push(local, entry.data)
+
+    const centralHeader = new Uint8Array(46 + name.length)
+    const centralView = new DataView(centralHeader.buffer)
+    writeU32(centralView, 0, 0x02014b50)
+    writeU16(centralView, 4, 20)
+    writeU16(centralView, 6, 20)
+    writeU16(centralView, 8, 0x0800)
+    writeU16(centralView, 10, 0)
+    writeU16(centralView, 12, time)
+    writeU16(centralView, 14, date)
+    writeU32(centralView, 16, crc)
+    writeU32(centralView, 20, entry.data.length)
+    writeU32(centralView, 24, entry.data.length)
+    writeU16(centralView, 28, name.length)
+    writeU16(centralView, 30, 0)
+    writeU16(centralView, 32, 0)
+    writeU16(centralView, 34, 0)
+    writeU16(centralView, 36, 0)
+    writeU32(centralView, 38, 0)
+    writeU32(centralView, 42, offset)
+    centralHeader.set(name, 46)
+    central.push(centralHeader)
+
+    offset += local.length + entry.data.length
+  }
+
+  const centralSize = central.reduce((sum, item) => sum + item.length, 0)
+  const end = new Uint8Array(22)
+  const endView = new DataView(end.buffer)
+  writeU32(endView, 0, 0x06054b50)
+  writeU16(endView, 4, 0)
+  writeU16(endView, 6, 0)
+  writeU16(endView, 8, entries.length)
+  writeU16(endView, 10, entries.length)
+  writeU32(endView, 12, centralSize)
+  writeU32(endView, 16, offset)
+  writeU16(endView, 20, 0)
+
+  return new Blob([...chunks, ...central, end] as unknown as BlobPart[], { type: 'application/zip' })
+}

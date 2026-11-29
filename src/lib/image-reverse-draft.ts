@@ -3,7 +3,8 @@
  * 与组图项目分开，使用独立的 IndexedDB KV，不触碰 reverse-project。
  */
 import { uid } from './image-utils'
-import { isBlob, sanitizeAnalysis } from './reverse-project'
+import { sanitizeAnalysis } from './reverse-analysis'
+import { isBlob } from './reverse-project'
 import type { ImageReverseDraft, ImageReverseItem, ImageReverseStatus } from './types'
 
 export const MAX_IMAGE_REVERSE_ITEMS = 10

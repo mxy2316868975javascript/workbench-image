@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { reverseStore, useReverseStore } from '../../store/reverseStore'
 import { store, useStore } from '../../store/store'
+import { illustrationStore } from '../../store/illustrationStore'
 import {
   buildGroupPlanMarkdown,
   buildGroupSectionPrompt,
@@ -68,9 +69,44 @@ export function GroupGenerationPanel() {
   const sections = plan?.sections ?? []
   const total = sections.length
   const selectedIp = ipLibrary.find((ip) => ip.id === project?.selectedIpId)
-  const ipReady = selectedIp?.status === 'ready' && !!selectedIp.sheetBlob
+  const ipReady = !!selectedIp && (!!selectedIp.sheetBlob || !!selectedIp.templateId)
   const [sampleFirst, setSampleFirst] = useState(true)
   const [copied, setCopied] = useState(false)
+
+  if (plan?.outputMode === 'xiaohei') {
+    return (
+      <section id="group-step-4" className="mt-4 rounded-xl border border-line bg-panel p-4">
+        <div className="flex items-center gap-2 text-xs font-semibold text-ink-2">
+          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-accent-soft text-[11px] font-medium text-accent">4</span>
+          出图
+          <Badge tone={plan.illustrationProjectId ? 'success' : 'warn'}>
+            {plan.illustrationProjectId ? '配图项目已创建' : '未创建配图'}
+          </Badge>
+        </div>
+        <p className="mt-2 text-[11px] leading-relaxed text-ink-3">
+          小黑 shot list、生成、QA 和导出在「正文配图」工作区完成；这里不再重复一套组图流程。
+        </p>
+        {plan.illustrationProjectId ? (
+          <div className="mt-3">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={async () => {
+                await illustrationStore.openProject(plan.illustrationProjectId!)
+                store.setWorkspace('manga')
+              }}
+            >
+              打开正文配图 <Sparkles className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        ) : (
+          <div className="mt-3 rounded-lg bg-warn-soft px-2.5 py-2 text-[11px] leading-relaxed text-warn">
+            先回到第 3 步，点「生成小黑配图并打开」创建配图项目。
+          </div>
+        )}
+      </section>
+    )
+  }
 
   if (!plan) {
     return (
@@ -264,8 +300,8 @@ export function GroupGenerationPanel() {
                 </div>
                 {!ipReady && (
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-warn">
-                    先在原创 IP 库选择并保存设定表。
-                    <Button variant="ghost" size="xs" onClick={() => reverseStore.openIpLibrary()}>打开 IP 库</Button>
+                    先在 IP 库冻结并选择一个 vN 原型。
+                    <Button variant="ghost" size="xs" onClick={() => reverseStore.openIpLibrary()}>选择 IP</Button>
                   </div>
                 )}
               </div>
@@ -289,9 +325,9 @@ export function GroupGenerationPanel() {
               className="mt-0.5 h-3.5 w-3.5"
             />
             <span>
-              使用 IP 设定表作参考图
+              使用 IP 原型锚点作参考图
               <span className="block text-[10px] leading-relaxed text-ink-3">
-                通过 /images/edits 保持角色长相；如果设定表版式主导画面，可关闭后重新生成样张，仅用文字描述锁定角色。
+                通过 /images/edits 继承已冻结 vN 的脸型、发型、服装和配色；关闭后只用文字描述锁定角色。
               </span>
             </span>
           </label>
@@ -320,7 +356,7 @@ export function GroupGenerationPanel() {
               disabled={!canGenerate}
               title={
                 !ipReady
-                  ? '先选择带设定表的原创 IP'
+                  ? '先选择一个已冻结的 IP 原型'
                   : visualsStale
                     ? '画面方案已过期'
                     : busy

@@ -109,7 +109,7 @@ export function ReverseWorkspace() {
   const hasStyle = !!project?.sharedPrompt?.trim()
   const styleReady = hasStyle && project?.stylePromptVersion === 2
   const selectedIp = ipLibrary.find((ip) => ip.id === project?.selectedIpId)
-  const hasIp = selectedIp?.status === 'ready' && !!selectedIp.sheetBlob
+  const hasIp = !!selectedIp && (!!selectedIp.sheetBlob || !!selectedIp.templateId)
   const hasVisuals = !!groupPlan?.visualsGeneratedAt &&
     groupPlan.promptVersion === 3 &&
     !!groupPlan.imageSeriesTitle?.trim() &&
@@ -146,7 +146,7 @@ export function ReverseWorkspace() {
     store.requestConfirm({
       title: '清空当前项目',
       message:
-        '将删除当前项目的原图、单张 Prompt、纯风格总结、IP 选择、文章/分段/画面方案、图上文案和任务映射；原创 IP 库和已经生成的历史任务会保留。',
+        '将删除当前项目的原图、单张 Prompt、纯风格总结、IP 选择、文章/分段/画面方案、图上文案和任务映射；IP 库里的角色和已经生成的历史任务会保留。',
       confirmText: '清空',
       run: () => reverseStore.clearProject(),
     })
@@ -277,6 +277,8 @@ export function ReverseWorkspace() {
               hasVisuals={hasVisuals}
               sectionCount={sectionCount}
               generatedCount={generatedCount}
+              xiaohei={groupPlan?.outputMode === 'xiaohei'}
+              handoffDone={!!groupPlan?.illustrationProjectId}
             />
 
             <section id="group-step-1" className="mt-4 rounded-xl border border-line bg-panel p-3">

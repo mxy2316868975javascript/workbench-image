@@ -1,4 +1,5 @@
 import type { BuiltinTemplate, GenParams, TemplateField } from '../types'
+import { buildShotPrompt } from '../illustration/prompt'
 const DOC_ILLU_STYLE_GRADIENT = `
 你是一位专家级UI UX演示设计师，请生成高保真、未来科技感的16比9演示文稿幻灯片。请根据视觉平衡美学，自动在封面、网格布局或数据可视化中选择一种最完美的构图。
 
@@ -418,59 +419,40 @@ export const PAPER_COMIC_TEMPLATE: BuiltinTemplate = {
 
 /* ---------------- 小黑怪诞正文配图（helloianneo/ian-xiaohei-illustrations） ---------------- */
 
-/** 结构类型（来自 composition-patterns.md，8 选 1） */
+/** 结构类型（来自 composition-patterns.md，8 选 1；value 必须是上游原名） */
 const XIAOHEI_STRUCTURES = [
-  'Workflow（输入 → 处理 → 输出工作流）',
-  '系统局部（信息来源 / 过滤器 / 数据库 / 渲染器）',
-  '前后对比（混乱 vs 有序 / 手动 vs 自动）',
-  '角色状态（痛点 / 卡住 / 跑起来的状态变化）',
-  '概念隐喻（一个大怪物件或机器承载核心意思）',
-  '方法分层（方法论框架 / 能力栈 / 内容分层）',
-  '地图路线（路线图 / 迁移路径 / 决策地图）',
-  '小漫画分镜（2-4 格连续小分镜）',
+  { value: 'Workflow', label: 'Workflow（输入 → 处理 → 输出工作流）' },
+  { value: '系统局部', label: '系统局部（信息来源 / 过滤器 / 数据库 / 渲染器）' },
+  { value: '前后对比', label: '前后对比（混乱 vs 有序 / 手动 vs 自动）' },
+  { value: '角色状态', label: '角色状态（痛点 / 卡住 / 跑起来的状态变化）' },
+  { value: '概念隐喻', label: '概念隐喻（一个大怪物件或机器承载核心意思）' },
+  { value: '方法分层', label: '方法分层（方法论框架 / 能力栈 / 内容分层）' },
+  { value: '地图路线', label: '地图路线（路线图 / 迁移路径 / 决策地图）' },
+  { value: '小漫画分镜', label: '小漫画分镜（2-4 格连续小分镜）' },
 ]
 
-/** 风格 DNA 与 IP 定义（来自 style-dna.md / xiaohei-ip.md，逐字保留） */
-const XIAOHEI_VISUAL_DNA = [
-  'Pure white background. Minimalist black hand-drawn line art. Slightly wobbly pen lines. Lots of empty white space. Sparse red/orange/blue handwritten Chinese annotations. Clean absurd product-sketch feeling. No gradients, no shadows, no paper texture, no complex background, no commercial vector style, no PPT infographic look, no cute mascot poster, no children\'s illustration, no realistic UI.',
-].join('\n')
-
-const XIAOHEI_IP = '小黑, a small solid-black absurd creature with white dot eyes, tiny thin legs, blank serious expression, slightly uneven hand-drawn body shape. 小黑 must perform the core conceptual action, not decorate the scene. Make 小黑 serious, deadpan, and slightly bizarre, not cute.'
-
-const XIAOHEI_COLOR_USE = 'Black for main line art and 小黑. Orange for main flow/path/arrows. Red only for key warnings/problems/results. Blue only for secondary notes or feedback/system state.'
-
-const XIAOHEI_CONSTRAINTS = 'One image explains only one core structure. Keep the main subject around 40%-60% of the canvas. Preserve at least 35% blank white space. Use at most 5-8 short handwritten Chinese labels. Do not write a title in the top-left corner. Do not write the structure type on the image. Do not make it a formal diagram, course slide, or dense explainer. Do not copy prior examples or reuse known case compositions unless explicitly requested; invent a fresh visual metaphor for this specific article. It should be clear but not instructional, interesting but not childish, strange but clean.'
+function splitList(value: string | undefined, fallback: string[]): string[] {
+  const items = (value ?? '')
+    .split(/[/|｜、\n]/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+  return items.length > 0 ? items : fallback
+}
 
 function buildXiaohei(values: Record<string, string>): { prompt: string; params?: Partial<GenParams> } {
   const theme = values.theme?.trim() || '文章核心观点的视觉隐喻'
-  const structure = values.structure ?? '概念隐喻'
   const coreIdea = values.coreIdea?.trim() || theme
-  const composition = values.composition?.trim() || `Invent a fresh, slightly absurd but plausible composition: 小黑 performing the core conceptual action, with the main objects and information flow supporting the idea.`
-  const elements = values.elements?.trim() || 'minimal props that support the metaphor'
-  const labels = values.labels?.trim() || '2-4 short Chinese annotation words derived from the core idea'
-
-  const prompt = [
-    'Generate one standalone 16:9 horizontal Chinese article illustration.',
-    '',
-    'Visual DNA:',
-    XIAOHEI_VISUAL_DNA,
-    '',
-    'Recurring IP character required:',
-    XIAOHEI_IP,
-    '',
-    `Theme: ${theme}`,
-    `Structure type: ${structure}`,
-    `Core idea: ${coreIdea}`,
-    `Composition: ${composition}`,
-    `Suggested elements: ${elements}`,
-    `Chinese handwritten labels: ${labels}`,
-    '',
-    'Color use:',
-    XIAOHEI_COLOR_USE,
-    '',
-    'Constraints:',
-    XIAOHEI_CONSTRAINTS,
-  ].join('\n')
+  // 复用严格编译器，确保模板库与正文配图工作区使用同一份上游 Prompt 结构。
+  const prompt = buildShotPrompt({
+    theme,
+    structure: values.structure ?? '概念隐喻',
+    coreIdea,
+    composition:
+      values.composition?.trim() ||
+      '小黑在一台低科技装置前完成核心动作，主要物件支撑核心意思，信息从左侧输入流向右侧输出。',
+    elements: splitList(values.elements, ['低科技装置', '核心物件']),
+    labels: splitList(values.labels, ['输入', '处理', '输出']),
+  })
   return { prompt, params: { size: '1536x1024' } }
 }
 
@@ -485,9 +467,9 @@ export const XIAOHEI_TEMPLATE: BuiltinTemplate = {
     { key: 'theme', label: '文章主题 / 配图主题', type: 'text', required: true, placeholder: '例：AI 编程工具概念演化' },
     { key: 'structure', label: '结构类型', type: 'select', options: XIAOHEI_STRUCTURES },
     { key: 'coreIdea', label: '核心意思（这张图要表达什么）', type: 'textarea', required: true, placeholder: '例：上下文从静态配置进化为动态加载' },
-    { key: 'composition', label: '画面构图（可选，留空则按核心意思重新发明隐喻）', type: 'textarea', placeholder: '例：小黑在一条传送带上把散落的 rules 文件压成一块动态上下文砖' },
-    { key: 'elements', label: '建议元素（可选，斜杠分隔）', type: 'text', placeholder: '例：传送带 / rules 文件 / 压缩砖' },
-    { key: 'labels', label: '中文手写标注词（可选，斜杠分隔，2-8 处）', type: 'text', placeholder: '例：rules / 压砖 / 上下文' },
+    { key: 'composition', label: '画面构图（可选，留空则按核心意思重新发明隐喻）', type: 'textarea', placeholder: '例：小黑把散落的 rules 文件塞进一台旧机器，压成一块可移动的上下文砖' },
+    { key: 'elements', label: '建议元素（可选，斜杠分隔）', type: 'text', placeholder: '例：旧机器 / rules 文件 / 上下文砖' },
+    { key: 'labels', label: '中文手写标注词（可选，斜杠分隔，2-8 处）', type: 'text', placeholder: '例：rules / 上下文 / 加载' },
   ],
   build: buildXiaohei,
 }

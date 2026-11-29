@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ImageRecord, Settings, TaskRecord } from '../lib/types'
+import type { OperationTracer } from '../lib/operation-log'
 import { runImageJob } from './image-job-runner'
 
 const settings: Settings = {
@@ -35,6 +36,19 @@ function makeTask(): TaskRecord {
     status: 'running',
     createdAt: 1,
     imageIds: ['image-1'],
+  }
+}
+
+function makeTrace(): OperationTracer {
+  return {
+    id: 'op-test',
+    event: vi.fn(),
+    progress: vi.fn(),
+    attempt: vi.fn(),
+    result: vi.fn(),
+    finish: vi.fn(),
+    fail: vi.fn(),
+    cancel: vi.fn(),
   }
 }
 
@@ -93,6 +107,78 @@ describe('runImageJob', () => {
     expect(input.refreshStorage).toHaveBeenCalled()
   })
 
+  it('正文配图任务在写缩略图前补白到 16:9', async () => {
+    const trace = makeTrace()
+    const paddedBlob = new Blob(['padded'], { type: 'image/png' })
+    const padAspect = vi.fn(async () => ({ blob: paddedBlob, width: 18, height: 10, padded: true }))
+    const input = makeInput({
+      trace,
+      task: { ...makeTask(), outputAspect: '16:9' },
+      padAspect,
+      generate: vi.fn(async () => ({
+        blob: new Blob(['image'], { type: 'image/png' }),
+        mime: 'image/png',
+        width: 10,
+        height: 10,
+      })),
+    })
+
+    await runImageJob(input)
+    await vi.waitFor(() => expect(trace.finish).toHaveBeenCalled())
+
+    expect(padAspect).toHaveBeenCalledWith(expect.any(Blob), 16 / 9)
+    expect(input.makeThumb).toHaveBeenCalledWith(paddedBlob)
+    expect(trace.finish).toHaveBeenCalledWith(
+      expect.objectContaining({ width: 18, height: 10, bytes: paddedBlob.size }),
+    )
+    expect(input.log).toHaveBeenCalledWith('info', '已补白到 16:9', 'image-1')
+  })
+
+  it('补白失败时保留原图并继续完成', async () => {
+    const input = makeInput({
+      task: { ...makeTask(), outputAspect: '16:9' },
+      padAspect: vi.fn(async () => { throw new Error('canvas unavailable') }),
+      generate: vi.fn(async () => ({
+        blob: new Blob(['image']),
+        mime: 'image/png',
+        width: 10,
+        height: 20,
+      })),
+    })
+
+    await runImageJob(input)
+    expect(input.patchImage).toHaveBeenCalledWith(expect.objectContaining({
+      status: 'done',
+      width: 10,
+      height: 20,
+    }))
+    expect(input.log).toHaveBeenCalledWith(
+      'warn',
+      expect.stringContaining('16:9 补白失败'),
+      'image-1',
+    )
+  })
+
+  it('成功时结束 operation 并带上图片指标', async () => {
+    const trace = makeTrace()
+    const input = makeInput({
+      trace,
+      generate: vi.fn(async () => ({
+        blob: new Blob(['image']),
+        mime: 'image/png',
+        width: 10,
+        height: 20,
+        usage: { input_tokens: 1, output_tokens: 2, total_tokens: 3 },
+      })),
+    })
+
+    await runImageJob(input)
+    await vi.waitFor(() => expect(trace.finish).toHaveBeenCalled())
+    expect(trace.finish).toHaveBeenCalledWith(
+      expect.objectContaining({ imageCount: 1, width: 10, height: 20, mime: 'image/png' }),
+    )
+  })
+
   it('AbortError 时标记取消，不触发自动重试', async () => {
     const input = makeInput({
       generate: vi.fn(async () => { throw new DOMException('aborted', 'AbortError') }),
@@ -103,6 +189,17 @@ describe('runImageJob', () => {
     expect(input.patchImage).toHaveBeenCalledWith(expect.objectContaining({ status: 'cancelled', phase: '已取消' }))
     expect(input.enqueueRetry).not.toHaveBeenCalled()
     expect(input.refreshTaskStatus).toHaveBeenCalledWith('task-1')
+  })
+
+  it('取消时结束 operation 为 cancelled', async () => {
+    const trace = makeTrace()
+    const input = makeInput({
+      trace,
+      generate: vi.fn(async () => { throw new DOMException('aborted', 'AbortError') }),
+    })
+
+    await runImageJob(input)
+    expect(trace.cancel).toHaveBeenCalledWith('用户取消')
   })
 
   it('首次普通错误回到 pending 并安排下一次尝试', async () => {

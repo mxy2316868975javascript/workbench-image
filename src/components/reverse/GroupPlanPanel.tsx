@@ -9,6 +9,8 @@ import {
   X,
 } from 'lucide-react'
 import { reverseStore, useReverseStore } from '../../store/reverseStore'
+import { store } from '../../store/store'
+import { illustrationStore } from '../../store/illustrationStore'
 import { buildGroupSectionPrompt, groupPromptWarnings } from '../../lib/group-generation'
 import { Badge, Button } from '../ui'
 
@@ -38,9 +40,10 @@ export function GroupPlanPanel() {
   } = useReverseStore()
   const plan = project?.groupPlan
   const selectedIp = ipLibrary.find((ip) => ip.id === project?.selectedIpId)
-  const ipReady = selectedIp?.status === 'ready' && !!selectedIp.sheetBlob
+  const ipReady = !!selectedIp && (!!selectedIp.sheetBlob || !!selectedIp.templateId)
   const [keywords, setKeywords] = useState(() => plan?.keywords ?? '')
   const [copied, setCopied] = useState(false)
+  const [handoffBusy, setHandoffBusy] = useState(false)
 
   useEffect(() => {
     setKeywords(project?.groupPlan?.keywords ?? '')
@@ -91,6 +94,25 @@ export function GroupPlanPanel() {
     document.getElementById('group-step-4')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
+  const runHandoff = async () => {
+    if (!plan || handoffBusy) return
+    setHandoffBusy(true)
+    try {
+      const created = await reverseStore.handoffToIllustration()
+      if (!created) return
+      store.setWorkspace('manga')
+      await illustrationStore.generatePlan()
+    } finally {
+      setHandoffBusy(false)
+    }
+  }
+
+  const openHandoffProject = async () => {
+    if (!plan?.illustrationProjectId) return
+    await illustrationStore.openProject(plan.illustrationProjectId)
+    store.setWorkspace('manga')
+  }
+
   return (
     <section id="group-step-3" className="mt-4 rounded-xl border border-line bg-panel p-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -98,22 +120,42 @@ export function GroupPlanPanel() {
           <div className="flex items-center gap-2">
             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-accent-soft text-[11px] font-medium text-accent">3</span>
             <h3 className="text-xs font-semibold text-ink">写文案与画面</h3>
-            <Badge tone={articleGenerating || visualsGenerating ? 'accent' : canNext ? 'success' : plan ? 'warn' : 'muted'}>
+            <Badge
+              tone={
+                articleGenerating || visualsGenerating
+                  ? 'accent'
+                  : plan?.outputMode === 'xiaohei'
+                    ? plan.illustrationProjectId
+                      ? 'success'
+                      : 'warn'
+                    : canNext
+                      ? 'success'
+                      : plan
+                        ? 'warn'
+                        : 'muted'
+              }
+            >
               {articleGenerating
                 ? '生成文章中'
                 : visualsGenerating
                   ? '生成画面中'
-                  : canNext
-                    ? '已完成'
-                    : needsTextUpgrade
-                      ? '待补文案'
-                      : plan
-                        ? '待补画面方案'
-                        : '待开始'}
+                  : plan?.outputMode === 'xiaohei'
+                    ? plan.illustrationProjectId
+                      ? '配图项目已创建'
+                      : '可创建配图'
+                    : canNext
+                      ? '已完成'
+                      : needsTextUpgrade
+                        ? '待补文案'
+                        : plan
+                          ? '待补画面方案'
+                          : '待开始'}
             </Badge>
           </div>
           <p className="mt-1 text-[11px] leading-relaxed text-ink-3">
-            先生成完整文章；再基于最终分段和原创 IP，生成每段图上短句、中文画面提示和英文单幅画面 Prompt。
+            {plan?.outputMode === 'xiaohei'
+              ? '先生成完整文章；再一键创建配图项目，用小黑 shot list 出图。原创 IP 可选。'
+              : '先生成完整文章；再基于最终分段和原创 IP，生成每段图上短句、中文画面提示和英文单幅画面 Prompt。'}
           </p>
         </div>
         <div className="flex shrink-0 gap-2">
@@ -200,7 +242,11 @@ export function GroupPlanPanel() {
             <div className="text-[11px] text-ink-3">
               本方案关键词：<span className="text-ink-2">{plan.keywords || '未记录'}</span>
             </div>
-            <Badge tone="accent">将生成 {plan.sections.length} 张图（每段 1 张）</Badge>
+            <Badge tone="accent">
+              {plan.outputMode === 'xiaohei'
+                ? '小黑 shot list · 4-8 张（按认知锚点）'
+                : `将生成 ${plan.sections.length} 张图（每段 1 张）`}
+            </Badge>
           </div>
 
           <label className="flex flex-col gap-1.5">
@@ -220,9 +266,80 @@ export function GroupPlanPanel() {
               onChange={(event) => reverseStore.updateGroupPlan({ article: event.target.value })}
               className="min-h-40 w-full resize-y p-2.5 text-[12px] leading-relaxed"
             />
-            <span className="text-[10px] text-ink-3">文章只保留原文文案风格，不写 IP；修改正文后需要重新生成画面方案。</span>
+            <span className="text-[10px] text-ink-3">
+              文章只保留原文文案风格，不写 IP；修改正文后，配图工作区会提示上游已更新，可在那里一键同步。
+            </span>
           </label>
 
+          {plan.outputMode === 'xiaohei' ? (
+            <div className="rounded-lg border border-accent/40 bg-accent-soft/40 p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-ink">生成小黑配图并打开</div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-ink-2">
+                    反推只负责文案风格、新文章和 IP。shot list、生成、QA 和导出都在正文配图工作区完成；
+                    最终画面使用小黑视觉 DNA，你的 IP 只替换角色。
+                  </p>
+                </div>
+                <Badge tone={plan.illustrationProjectId ? 'success' : 'accent'}>
+                  {plan.illustrationProjectId ? '已创建配图项目' : '可创建'}
+                </Badge>
+              </div>
+
+              <div className="mt-2 grid grid-cols-1 gap-1.5 text-[11px] leading-relaxed text-ink-3 sm:grid-cols-2">
+                <div>主角：{selectedIp ? `${selectedIp.name} · ${selectedIp.specVersion}` : '小黑（默认）'}</div>
+                <div>来源：{project?.sourceNote?.title || '未记录'}</div>
+                <div>新文章：{plan.article.length} 字</div>
+                <div>小红书正文：{project?.sourceNote?.desc ? `${project.sourceNote.desc.length} 字` : '未读取'}</div>
+              </div>
+
+              <div className="mt-2 rounded-lg bg-panel/60 px-2.5 py-2 text-[10px] leading-relaxed text-ink-3">
+                小红书视觉风格只做选题/结构参考，不进入最终 Prompt；正文配图会重新生成 4-8 条 shot list。
+                之后改反推文章，配图工作区会提示上游已更新，可以一键同步，不需要重新创建项目。
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {plan.illustrationProjectId ? (
+                  <>
+                    <Button variant="primary" size="sm" onClick={() => void openHandoffProject()}>
+                      打开配图项目 <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={handoffBusy}
+                      onClick={() =>
+                        store.requestConfirm({
+                          title: '新建配图项目',
+                          message: '会基于当前文章新建一个配图项目；旧项目保留。',
+                          confirmText: '新建',
+                          run: () => void runHandoff(),
+                        })
+                      }
+                    >
+                      重新创建
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={handoffBusy || !plan.article.trim()}
+                    onClick={() => void runHandoff()}
+                  >
+                    {handoffBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
+                    {handoffBusy ? '正在创建并生成 shot list…' : '生成小黑配图并打开'}
+                  </Button>
+                )}
+                {!ipReady && (
+                  <Button variant="ghost" size="sm" onClick={() => reverseStore.openIpLibrary()}>
+                    选原创 IP（可选）
+                  </Button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
           <div className="rounded-lg border border-line bg-subtle/30 p-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-ink-2">图上文案</span>
@@ -254,7 +371,7 @@ export function GroupPlanPanel() {
                     {hasVisuals ? (visualsStale ? '已过期' : '已就绪') : needsTextUpgrade ? '待补文案' : '待生成'}
                   </Badge>
                   <span className="text-[11px] text-ink-3">
-                    {ipReady ? `主角：${selectedIp.name}` : '还没有选择带设定表的原创 IP'}
+                    {ipReady ? `主角：${selectedIp.name}` : '还没有选择已冻结的 IP 原型'}
                   </span>
                 </div>
                 <div className="mt-0.5 text-[11px] text-ink-3">
@@ -275,7 +392,7 @@ export function GroupPlanPanel() {
                     !hasArticle
                       ? '先生成完整文章'
                       : !ipReady
-                        ? '先在 IP 库选择并保存设定表'
+                        ? '先在 IP 库冻结并选择 vN 原型'
                         : styleChangedAfterPlan
                           ? '风格已修改，请先重新生成完整文章'
                           : busy
@@ -417,31 +534,46 @@ export function GroupPlanPanel() {
               {plan.groupPrompt || '（空）'}
             </pre>
           </details>
+            </>
+          )}
         </div>
       )}
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-        <span className="text-[11px] text-ink-3">
-          {!hasArticle
-            ? '先生成完整文章'
-            : needsTextUpgrade
-              ? '旧方案缺少图上文案，点「补充图上文案」'
-              : !hasVisuals
-                ? '文章已生成，继续生成画面方案'
-                : visualsStale
-                  ? '画面方案已过期，请重新生成'
-                  : '文章与画面方案已就绪'}
-        </span>
-        <Button
-          variant="primary"
-          size="sm"
-          disabled={!canNext}
-          title={!canNext ? '先完成文章和画面方案，并处理过期提示' : undefined}
-          onClick={next}
-        >
-          下一步：确认并出图 <ArrowRight className="h-3.5 w-3.5" />
-        </Button>
-      </div>
+      {plan?.outputMode !== 'xiaohei' && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+          <span className="text-[11px] text-ink-3">
+            {!hasArticle
+              ? '先生成完整文章'
+              : needsTextUpgrade
+                ? '旧方案缺少图上文案，点「补充图上文案」'
+                : !hasVisuals
+                  ? '文章已生成，继续生成画面方案'
+                  : visualsStale
+                    ? '画面方案已过期，请重新生成'
+                    : '文章与画面方案已就绪'}
+          </span>
+          <div className="flex items-center gap-2">
+            {plan && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => reverseStore.updateGroupPlan({ outputMode: 'xiaohei' })}
+              >
+                改用小黑配图
+              </Button>
+            )}
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!canNext}
+              title={!canNext ? '先完成文章和画面方案，并处理过期提示' : undefined}
+              onClick={next}
+            >
+              下一步：确认并出图 <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+      )}
     </section>
   )
 }

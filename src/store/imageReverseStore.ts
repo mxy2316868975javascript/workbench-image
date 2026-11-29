@@ -10,8 +10,9 @@ import {
   loadVisionSettings,
   saveImageReverseDraft,
 } from '../lib/db/reverse'
-import { loadMangaSettings } from '../lib/db/manga'
+import { loadIllustrationSettings } from '../lib/db/illustration'
 import { makeReverseSourceBlob, makeThumbBlob, uid } from '../lib/image-utils'
+import { formatEndpoint, previewText, startOperation } from '../lib/operation-log'
 import { MAX_IMAGE_REVERSE_ITEMS, sanitizeImageReverseDraft } from '../lib/image-reverse-draft'
 import { normalizeReverseFiles } from '../lib/refs'
 import { getReverseVisionCandidates, runWithVisionFallback } from '../lib/reverse-vision'
@@ -152,7 +153,7 @@ class ImageReverseStore {
 
     let text = { textBaseUrl: '', textApiKey: '', textModel: '' }
     try {
-      text = await loadMangaSettings()
+      text = await loadIllustrationSettings()
     } catch {
       // 文本设置读取失败时只用视觉端点
     }
@@ -163,6 +164,22 @@ class ImageReverseStore {
       return false
     }
 
+    const first = candidates[0]
+    const index = this.state.items.findIndex((entry) => entry.id === id) + 1
+    const trace = startOperation({
+      groupId: `image-reverse:${item.id}`,
+      groupTitle: `图片反推 · 图片 #${index}`,
+      workspace: 'image-reverse',
+      kind: 'vision.single',
+      title: `反推 · 图片 #${index}`,
+      model: first?.settings.visionModel,
+      modelSource: first?.source === 'vision' ? 'vision-settings' : 'fallback-text',
+      endpoint: first ? formatEndpoint(first.settings.visionBaseUrl, '/chat/completions') : undefined,
+      transport: 'chat',
+      streaming: false,
+      request: { imageCount: 1 },
+      links: { itemId: item.id },
+    })
     const controller = new AbortController()
     this.aborts.set(id, controller)
     this.setError(undefined)
@@ -171,9 +188,14 @@ class ImageReverseStore {
     try {
       const result = await runWithVisionFallback(
         candidates,
-        (candidate) => reversePromptFromImage(item.sourceBlob, candidate.settings, { signal: controller.signal }),
-        (message) => this.main.log('warn', message),
+        (candidate) =>
+          reversePromptFromImage(item.sourceBlob, candidate.settings, { signal: controller.signal, trace }),
+        (message) => {
+          trace.event('warn', 'fallback', message)
+          this.main.log('warn', message)
+        },
       )
+      trace.finish({ preview: previewText(result.prompt), contentChars: result.prompt.length })
       this.patchItem(id, {
         status: 'ready',
         prompt: result.prompt,
@@ -185,6 +207,8 @@ class ImageReverseStore {
       else this.main.log('success', '图片反推提示词完成')
     } catch (err) {
       const aborted = err instanceof Error && err.name === 'AbortError'
+      if (aborted) trace.cancel('用户取消反推')
+      else trace.fail(err)
       const msg = aborted ? '反推已取消' : err instanceof Error ? err.message : String(err)
       this.patchItem(id, { status: 'failed', error: msg })
       this.main.log(aborted ? 'warn' : 'error', `图片反推失败：${msg}`)

@@ -11,17 +11,25 @@ import {
 } from './backup'
 import {
   getImage,
-  getRawMangaSettings,
+  getRawIllustrationSettings,
   getRawSettings,
   getTask,
+  listIllustrationProjects,
   putCustomTemplate,
+  putIllustrationProject,
   putImage,
   putTask,
   restoreAllData,
   saveSettings,
   setKV,
 } from './db'
-import { DEFAULT_MANGA_SETTINGS, DEFAULT_PARAMS, type ImageRecord, type TaskRecord } from './types'
+import { createEmptyProject } from './illustration/project'
+import {
+  DEFAULT_ILLUSTRATION_SETTINGS,
+  DEFAULT_PARAMS,
+  type ImageRecord,
+  type TaskRecord,
+} from './types'
 
 const params = { ...DEFAULT_PARAMS }
 
@@ -61,12 +69,38 @@ function image(id: string, taskId: string, blob: Blob): ImageRecord {
   }
 }
 
+function projectWithShot() {
+  const project = createEmptyProject(1)
+  project.title = '测试配图'
+  project.article = '第一段\n\n第二段'
+  project.shots = [
+    {
+      id: 'shot-1',
+      afterParagraph: 1,
+      theme: '两个断点',
+      coreIdea: '从静态到动态',
+      structure: 'Workflow',
+      characterAction: '小黑搬规则文件',
+      elements: ['传送带', '规则'],
+      labels: ['规则', '断点'],
+      composition: '小黑在两段传送带之间搬规则文件',
+      updatedAt: 1,
+    },
+  ]
+  project.ip = {
+    ...project.ip,
+    sheetBlob: new Blob(['sheet-bytes'], { type: 'image/png' }),
+    sheetMime: 'image/png',
+  }
+  return project
+}
+
 beforeEach(async () => {
   await restoreAllData({
     tasks: [],
     images: [],
     customTemplates: [],
-    mangaProjects: [],
+    illustrationProjects: [],
     appSettings: {
       baseUrl: 'http://localhost:5173/v1',
       model: 'gpt-image-1',
@@ -74,7 +108,7 @@ beforeEach(async () => {
       autoRetry: true,
       defaultParams: params,
     },
-    mangaSettings: {
+    illustrationSettings: {
       textBaseUrl: 'http://localhost:5173/v1',
       textModel: 'gpt-4o-mini',
     },
@@ -107,10 +141,38 @@ describe('备份校验', () => {
     expect(
       validateBackup({
         format: 'image-workbench-backup',
-        schemaVersion: 1,
-        settings: { app: {}, manga: {} },
+        schemaVersion: 2,
+        settings: { app: {}, illustration: {} },
       }),
     ).toMatchObject({ ok: false })
+  })
+
+  it('接受 v1 备份并提示跳过旧漫画项目', () => {
+    const result = validateBackup({
+      format: 'image-workbench-backup',
+      schemaVersion: 1,
+      exportedAt: 1,
+      appVersion: '0.1.0',
+      settings: {
+        app: {
+          baseUrl: 'http://example/v1',
+          model: 'gpt-image-1',
+          concurrency: 2,
+          autoRetry: true,
+          defaultParams: params,
+        },
+        manga: { textBaseUrl: 'http://example/v1', textModel: 'gpt-4o-mini' },
+      },
+      tasks: [],
+      images: [],
+      customTemplates: [],
+      mangaProjects: [{ id: 'old' }],
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.warning).toContain('旧漫画项目已跳过')
+    expect(result.counts.illustrationProjects).toBe(0)
+    expect(result.backup.settings.illustration.textModel).toBe('gpt-4o-mini')
   })
 
   it('JSON 解析失败给出可读错误', () => {
@@ -119,7 +181,7 @@ describe('备份校验', () => {
 })
 
 describe('备份导出与恢复', () => {
-  it('导出不含 API Key，恢复后保留当前 Key 并还原数据', async () => {
+  it('导出不含 API Key，恢复后保留当前 Key 并还原任务、图片与配图项目', async () => {
     await saveSettings({
       baseUrl: 'http://current.example/v1',
       apiKey: 'current-key',
@@ -128,9 +190,13 @@ describe('备份导出与恢复', () => {
       autoRetry: true,
       defaultParams: params,
     })
-    await setKV('manga', { ...DEFAULT_MANGA_SETTINGS, textApiKey: 'current-text-key' })
+    await setKV('illustration', {
+      ...DEFAULT_ILLUSTRATION_SETTINGS,
+      textApiKey: 'current-text-key',
+    })
     await putTask(task('t1'))
     await putImage(image('img-t1', 't1', new Blob(['image-bytes'], { type: 'image/png' })))
+    await putIllustrationProject(projectWithShot())
     await putCustomTemplate({
       id: 'custom-1',
       name: '自定义',
@@ -143,9 +209,16 @@ describe('备份导出与恢复', () => {
 
     const exported = await createBackup()
     const text = await exported.blob.text()
-    expect(exported.counts).toEqual({ tasks: 1, images: 1, customTemplates: 1, mangaProjects: 0 })
+    expect(exported.counts).toEqual({
+      tasks: 1,
+      images: 1,
+      customTemplates: 1,
+      illustrationProjects: 1,
+    })
     expect(text).not.toContain('current-key')
     expect(text).not.toContain('current-text-key')
+    expect(text).toContain('shot-1')
+    expect(text).toContain('c2hlZXQtYnl0ZXM=')
 
     const parsed = parseBackup(text)
     expect(parsed.ok).toBe(true)
@@ -158,10 +231,16 @@ describe('备份导出与恢复', () => {
     expect(restoredTask?.status).toBe('completed')
     expect(await restoredImage?.blob?.text()).toBe('image-bytes')
 
+    const projects = await listIllustrationProjects()
+    expect(projects).toHaveLength(1)
+    expect(projects[0].title).toBe('测试配图')
+    expect(projects[0].shots[0].theme).toBe('两个断点')
+    expect(await projects[0].ip.sheetBlob?.text()).toBe('sheet-bytes')
+
     const appSettings = await getRawSettings()
     expect(appSettings?.baseUrl).toBe('http://current.example/v1')
     expect(appSettings?.apiKey).toBe('current-key')
-    const mangaSettings = await getRawMangaSettings()
-    expect(mangaSettings?.textApiKey).toBe('current-text-key')
+    const illustrationSettings = await getRawIllustrationSettings()
+    expect(illustrationSettings?.textApiKey).toBe('current-text-key')
   })
 })

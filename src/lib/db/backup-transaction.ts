@@ -1,17 +1,24 @@
 import type { IDBPDatabase } from 'idb'
 import type { WorkbenchDB } from './core'
 import { getDB } from './core'
-import { DEFAULT_MANGA_SETTINGS } from '../types'
-import type { MangaProject, MangaSettings, Settings, TaskRecord, ImageRecord, CustomTemplate } from '../types'
+import { DEFAULT_ILLUSTRATION_SETTINGS } from '../types'
+import type {
+  CustomTemplate,
+  IllustrationProject,
+  IllustrationSettings,
+  ImageRecord,
+  Settings,
+  TaskRecord,
+} from '../types'
 import { FALLBACK_SETTINGS } from './settings-defaults'
 
 export interface RestoreData {
   tasks: TaskRecord[]
   images: ImageRecord[]
   customTemplates: CustomTemplate[]
-  mangaProjects: MangaProject[]
+  illustrationProjects: IllustrationProject[]
   appSettings: Omit<Settings, 'apiKey'>
-  mangaSettings: Omit<MangaSettings, 'textApiKey'>
+  illustrationSettings: Omit<IllustrationSettings, 'textApiKey'>
 }
 
 /**
@@ -20,42 +27,47 @@ export interface RestoreData {
  */
 export async function restoreAllData(data: RestoreData): Promise<void> {
   const db: IDBPDatabase<WorkbenchDB> = await getDB()
-  const tx = db.transaction(['tasks', 'images', 'templates', 'mangaProjects', 'settings'], 'readwrite')
+  const tx = db.transaction(
+    ['tasks', 'images', 'templates', 'illustrationProjects', 'settings'],
+    'readwrite',
+  )
   const tasksStore = tx.objectStore('tasks')
   const imagesStore = tx.objectStore('images')
   const templatesStore = tx.objectStore('templates')
-  const mangaStore = tx.objectStore('mangaProjects')
+  const illustrationStore = tx.objectStore('illustrationProjects')
   const settingsStore = tx.objectStore('settings')
 
   await Promise.all([
     tasksStore.clear(),
     imagesStore.clear(),
     templatesStore.clear(),
-    mangaStore.clear(),
+    illustrationStore.clear(),
   ])
 
-  const [currentApp, currentManga] = await Promise.all([
+  const [currentApp, currentIllustration] = await Promise.all([
     settingsStore.get('app') as Promise<Settings | undefined>,
-    settingsStore.get('manga') as Promise<MangaSettings | undefined>,
+    settingsStore.get('illustration') as Promise<IllustrationSettings | undefined>,
   ])
 
   await Promise.all([
     ...data.tasks.map((task: TaskRecord) => tasksStore.put(task)),
     ...data.images.map((image: ImageRecord) => imagesStore.put(image)),
     ...data.customTemplates.map((template: CustomTemplate) => templatesStore.put(template)),
-    ...data.mangaProjects.map((project: MangaProject) => mangaStore.put(project)),
+    ...data.illustrationProjects.map((project: IllustrationProject) =>
+      illustrationStore.put(project),
+    ),
     settingsStore.put(
       { ...FALLBACK_SETTINGS, ...currentApp, ...data.appSettings, apiKey: currentApp?.apiKey ?? '' },
       'app',
     ),
     settingsStore.put(
       {
-        ...DEFAULT_MANGA_SETTINGS,
-        ...currentManga,
-        ...data.mangaSettings,
-        textApiKey: currentManga?.textApiKey ?? '',
+        ...DEFAULT_ILLUSTRATION_SETTINGS,
+        ...currentIllustration,
+        ...data.illustrationSettings,
+        textApiKey: currentIllustration?.textApiKey ?? '',
       },
-      'manga',
+      'illustration',
     ),
   ])
   await tx.done

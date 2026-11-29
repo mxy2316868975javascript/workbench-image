@@ -142,7 +142,7 @@ describe('parseGroupVisualsText', () => {
 })
 
 describe('generateGroupArticle', () => {
-  it('请求只带纯风格和截断后的原文样本，不传 analysis.subject', async () => {
+  it('请求只带纯风格和头尾采样的正文，不传 analysis.subject', async () => {
     const bodies: Array<Record<string, unknown>> = []
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
       bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
@@ -162,7 +162,9 @@ describe('generateGroupArticle', () => {
     expect(user).toContain('克制、分点、结尾提问')
     expect(user).toContain('低谷期重建生活')
     expect(user).not.toContain('analysis')
-    expect(user).not.toContain('乙')
+    expect(user).toContain('[...中间省略...]')
+    expect(user).toContain('乙')
+    expect(user.length).toBeLessThan(source.length)
   })
 
   it('finish_reason=length 时提示截断', async () => {

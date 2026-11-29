@@ -47,6 +47,12 @@ describe('sanitizeProject', () => {
         articleStyle: 'style',
         sourceText: 'source',
         suggestedSections: 7,
+        sourceNote: {
+          title: '小红书标题',
+          author: '作者',
+          url: 'https://www.xiaohongshu.com/explore/abc',
+          desc: '小红书正文',
+        },
         groupPlan: {
           keywords: 'topic',
           title: 'title',
@@ -61,6 +67,8 @@ describe('sanitizeProject', () => {
           groupPrompt: 'prompt',
           imageSeriesTitle: '家庭渐好七迹象',
           promptVersion: 3,
+          outputMode: 'xiaohei',
+          illustrationProjectId: 'ilp_1',
           ipId: 'ip_1',
           articleUpdatedAt: 3,
           visualsGeneratedAt: 4,
@@ -72,7 +80,10 @@ describe('sanitizeProject', () => {
     expect(project?.sharedPrompt).toBe('shared')
     expect(project?.stylePromptVersion).toBe(2)
     expect(project?.selectedIpId).toBe('ip_1')
+    expect(project?.sourceNote?.desc).toBe('小红书正文')
     expect(project?.groupPlan?.promptVersion).toBe(3)
+    expect(project?.groupPlan?.outputMode).toBe('xiaohei')
+    expect(project?.groupPlan?.illustrationProjectId).toBe('ilp_1')
     expect(project?.groupPlan?.imageSeriesTitle).toBe('家庭渐好七迹象')
     expect(project?.groupPlan?.ipId).toBe('ip_1')
     expect(project?.groupPlan?.sections[0].imageText).toBe('家渐好，必有话暖')

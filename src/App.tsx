@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Images, Wand2 } from 'lucide-react'
 import { store, useStoreSelector } from './store/store'
-import { mangaStore } from './store/mangaStore'
+import { operationLog } from './store/operationLog'
+import { illustrationStore } from './store/illustrationStore'
 import { ThemeProvider } from './theme/ThemeProvider'
 import { TopBar } from './components/TopBar'
 import { PromptPanel } from './components/PromptPanel'
@@ -12,12 +13,16 @@ import { Lightbox } from './components/Lightbox'
 import { SettingsDialog } from './components/SettingsDialog'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { TemplateDialog } from './components/TemplateDialog'
-import { MangaWorkspace } from './components/manga/MangaWorkspace'
+import { IllustrationWorkspace } from './components/illustration/IllustrationWorkspace'
+import { IpWorkspace } from './components/ip/IpWorkspace'
+import { GarmentWorkspace } from './components/garment/GarmentWorkspace'
 import { ReverseWorkspace } from './components/reverse/ReverseWorkspace'
 import { ImageReverseWorkspace } from './components/reverse/ImageReverseWorkspace'
+import { IpPickerDialog } from './components/reverse/IpPickerDialog'
 import { VisionSettingsDialog } from './components/reverse/VisionSettingsDialog'
 import { GlobalLauncher, LauncherPageView } from './components/launcher'
 import type { LauncherPageId } from './components/launcher'
+import { XhsPostWizard } from './components/xhs-post/XhsPostWizard'
 
 export default function App() {
   const { settingsLoaded, historyOpen, leftOpen, narrowView, workspace, demo } = useStoreSelector((state) => ({
@@ -43,10 +48,12 @@ export default function App() {
   // 占位页面与悬浮菜单状态；页面覆盖 main，不占用 workspace 枚举
   const [launcherPage, setLauncherPage] = useState<LauncherPageId | null>(null)
   const [launcherMenuOpen, setLauncherMenuOpen] = useState(false)
+  const [xhsPostOpen, setXhsPostOpen] = useState(false)
 
   useEffect(() => {
     void store.init()
-    if (!store.getState().demo) void mangaStore.init()
+    if (!store.getState().demo) void illustrationStore.init()
+    void operationLog.init({ persist: !store.getState().demo })
   }, [])
 
   // 数据库升级被其他标签页占用时，给出可操作的提示，而不是一直停在加载态
@@ -82,7 +89,7 @@ export default function App() {
     <ThemeProvider>
       <div className="grid h-full grid-rows-[auto_1fr_auto] overflow-hidden">
         <div className="flex flex-col">
-          <TopBar />
+          <TopBar onOpenXhsPost={() => setXhsPostOpen(true)} />
           {demo && (
             <div className="border-b border-line bg-accent-soft px-4 py-1.5 text-center text-[11px] leading-5 text-accent">
               演示模式 · 示例数据，不会调用真实 API。下载仓库后在本地配置端点即可生成。
@@ -122,9 +129,17 @@ export default function App() {
           <div className={`h-full min-h-0 w-full flex-col ${workspace === 'image-reverse' ? 'flex' : 'hidden'}`}>
             <ImageReverseWorkspace />
           </div>
-          {/* 漫画工作室：与生图三栏互斥显示，保持挂载以保留草稿与滚动位置 */}
+          {/* 正文配图：与生图三栏互斥显示，保持挂载以保留草稿与滚动位置 */}
           <div className={`h-full min-h-0 w-full flex-col ${workspace === 'manga' ? 'flex' : 'hidden'}`}>
-            <MangaWorkspace />
+            <IllustrationWorkspace />
+          </div>
+          {/* 个人 IP 工坊：独立工作区，保留项目与阶段状态 */}
+          <div className={`h-full min-h-0 w-full flex-col ${workspace === 'ip' ? 'flex' : 'hidden'}`}>
+            <IpWorkspace onOpenXhsPost={() => setXhsPostOpen(true)} />
+          </div>
+          {/* 服装拆解：独立项目与五步流程，保留上传和步骤状态 */}
+          <div className={`h-full min-h-0 w-full flex-col ${workspace === 'garment' ? 'flex' : 'hidden'}`}>
+            <GarmentWorkspace />
           </div>
           {/* 生成面板：宽屏常驻左栏，窄屏为「生成」页签页；保持挂载以保留草稿。
               收起时用宽度过渡而不是 display 切换，内层固定宽度防止内容在动画中回流。 */}
@@ -170,6 +185,9 @@ export default function App() {
               escapeDisabled={launcherMenuOpen}
             />
           )}
+
+          {/* 做图文：任务级入口，覆盖主区域，不占用 workspace 枚举 */}
+          {xhsPostOpen && <XhsPostWizard onClose={() => setXhsPostOpen(false)} />}
         </main>
         <LogConsole />
 
@@ -192,12 +210,13 @@ export default function App() {
         <SettingsDialog />
         <VisionSettingsDialog />
         <TemplateDialog />
-        {/* 悬浮入口与全局 IP 库；放在 ConfirmDialog 之前，删除确认框才能盖在 IP 库之上 */}
+        {/* 悬浮入口与全局 IP 选择器；放在 ConfirmDialog 之前，删除确认框才能盖在上面 */}
         <GlobalLauncher
           page={launcherPage}
           onPageChange={setLauncherPage}
           onMenuOpenChange={setLauncherMenuOpen}
         />
+        <IpPickerDialog />
         <ConfirmDialog />
       </div>
     </ThemeProvider>
