@@ -1,0 +1,438 @@
+/** 漫画草稿的纯数据层：类型、默认值、清洗、标题解析、prompt 拼装。不依赖 React。 */
+
+export type ComicQuality = 'low' | 'medium' | 'high' | 'auto'
+export type ComicCandidateCount = 2 | 4
+
+export interface ComicCharacter {
+  description: string
+  style: string
+  referenceDataUrl: string | null
+}
+
+export interface ComicPanelDraft {
+  scene: string
+  title: string
+  useReference: boolean
+  selectedImage: string | null
+}
+
+export interface ComicPageDraft {
+  id: string
+  panels: [ComicPanelDraft, ComicPanelDraft]
+}
+
+export type TitleFontFamily = 'zcool' | 'mashan' | 'custom'
+
+export interface TitleFontConfig {
+  family: TitleFontFamily
+  /** 上传时的文件名，仅用于展示 */
+  customName: string | null
+  /** 自定义字体的 CSS family，上传时生成，避免与系统字体重名 */
+  customFamily: string | null
+  /** 自定义字体文件 data URL；只存本机 */
+  customDataUrl: string | null
+}
+
+export const TITLE_FONT_OPTIONS = [
+  { value: 'zcool', label: '站酷快乐体' },
+  { value: 'mashan', label: '马善政毛笔楷书' },
+  { value: 'custom', label: '自定义字体' },
+] as const
+
+export const DEFAULT_TITLE_FONT: TitleFontConfig = {
+  family: 'zcool',
+  customName: null,
+  customFamily: null,
+  customDataUrl: null,
+}
+
+/** canvas 用的 CSS family；自定义字体没上传时回退站酷。 */
+export function titleFontFamily(font: TitleFontConfig): string {
+  if (font.family === 'mashan') return 'Ma Shan Zheng'
+  if (font.family === 'custom' && font.customFamily) return font.customFamily
+  return 'ZCOOL KuaiLe'
+}
+
+export const BEAT_PURPOSES = [
+  { value: 'hook', label: '钩子' },
+  { value: 'reframe', label: '重构' },
+  { value: 'example', label: '例子' },
+  { value: 'method', label: '方法' },
+  { value: 'boundary', label: '边界' },
+  { value: 'cta', label: '收尾' },
+] as const
+
+export type BeatPurpose = (typeof BEAT_PURPOSES)[number]['value']
+
+export interface ContentBrief {
+  claim: string
+  audience: string
+  emotion: string
+  action: string
+  keywords: string[]
+}
+
+export interface StoryBeat {
+  id: string
+  purpose: BeatPurpose
+  summary: string
+  emotion: string
+}
+
+export interface PagePlanItem {
+  id: string
+  beatIds: string[]
+  title: string
+  goal: string
+}
+
+export interface StoryboardPanel {
+  headline: string
+  scene: string
+}
+
+export interface StoryboardPage {
+  pageId: string
+  panels: [StoryboardPanel, StoryboardPanel]
+}
+
+export interface ComicScript {
+  source: string
+  brief: ContentBrief | null
+  beats: StoryBeat[]
+  pagePlan: PagePlanItem[]
+  storyboard: StoryboardPage[]
+}
+
+export interface ComicDraft {
+  version: 1
+  character: ComicCharacter
+  quality: ComicQuality
+  candidateCount: ComicCandidateCount
+  titleFont: TitleFontConfig
+  script: ComicScript
+  pages: ComicPageDraft[]
+}
+
+export interface TitleSegment {
+  text: string
+  accent: boolean
+}
+
+export type TitleLine = TitleSegment[]
+
+export const DEFAULT_CHARACTER_DESCRIPTION =
+  '白色鹅，橘色喙，紫色翅尖；男生穿青绿色衬衫、紫色领带；女生戴粉色蝴蝶结、穿粉色裙子；圆润可爱，表情丰富。'
+
+export const DEFAULT_CHARACTER_STYLE =
+  '手绘情感漫画，彩色铅笔和水彩质感，奶油色纸张背景，粗黑描边，暖色调，构图干净，留白充足。'
+
+export const MAX_CANDIDATES = 8
+export const MAX_PAGES = 12
+export const MAX_SCRIPT_SOURCE = 20_000
+
+const EMPTY_PANEL: ComicPanelDraft = {
+  scene: '',
+  title: '',
+  useReference: true,
+  selectedImage: null,
+}
+
+export function createComicId(prefix: string): string {
+  const random = globalThis.crypto?.randomUUID?.()
+  return random ? `${prefix}-${random}` : `${prefix}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+export function createPanelDraft(): ComicPanelDraft {
+  return { ...EMPTY_PANEL }
+}
+
+export function createPageDraft(id = createComicId('page')): ComicPageDraft {
+  return { id, panels: [createPanelDraft(), createPanelDraft()] }
+}
+
+export function createDefaultComicDraft(): ComicDraft {
+  return {
+    version: 1,
+    character: {
+      description: DEFAULT_CHARACTER_DESCRIPTION,
+      style: DEFAULT_CHARACTER_STYLE,
+      referenceDataUrl: null,
+    },
+    quality: 'high',
+    candidateCount: 4,
+    titleFont: { ...DEFAULT_TITLE_FONT },
+    script: {
+      source: '',
+      brief: null,
+      beats: [],
+      pagePlan: [],
+      storyboard: [],
+    },
+    pages: [createPageDraft('page-1')],
+  }
+}
+
+/** 画面 prompt 由固定模板拼装，不让文本模型改写，避免角色和画风漂移。 */
+export function buildPanelPrompt(character: ComicCharacter, scene: string): string {
+  return [
+    character.style.trim(),
+    character.description.trim(),
+    scene.trim(),
+    '画面中不要出现任何文字、字母、数字、对话气泡、水印。',
+    '横构图，主体居中，顶部预留约 30% 的空白区域，用于后期标题排版。',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/** `[[文字]]` 标记橙色强调；其余按普通黑字。按换行拆行。 */
+export function parseTitle(raw: string): TitleLine[] {
+  return raw
+    .split('\n')
+    .map((line) => {
+      const segments: TitleSegment[] = []
+      const pattern = /\[\[(.*?)\]\]/g
+      let lastIndex = 0
+      let match = pattern.exec(line)
+
+      while (match) {
+        if (match.index > lastIndex) {
+          segments.push({ text: line.slice(lastIndex, match.index), accent: false })
+        }
+        if (match[1]) segments.push({ text: match[1], accent: true })
+        lastIndex = pattern.lastIndex
+        match = pattern.exec(line)
+      }
+
+      if (lastIndex < line.length) {
+        segments.push({ text: line.slice(lastIndex), accent: false })
+      }
+      return segments.filter((segment) => segment.text.length > 0)
+    })
+    .filter((line) => line.length > 0)
+}
+
+/** 把 L4 分镜写进画布草稿；按 pageId 和格序保留已生成的图。 */
+export function pagesFromStoryboard(storyboard: StoryboardPage[], existingPages: ComicPageDraft[]): ComicPageDraft[] {
+  const existingById = new Map(existingPages.map((page) => [page.id, page]))
+  const usedIds = new Set<string>()
+
+  return storyboard.map((page, pageIndex) => {
+    const existing = existingById.get(page.pageId) ?? existingPages[pageIndex]
+    const pageId = uniqueId(page.pageId, `page-${pageIndex + 1}`, usedIds)
+
+    const panels = [0, 1].map((panelIndex) => {
+      const storyboardPanel = page.panels[panelIndex]
+      const previous = existing?.panels[panelIndex]
+      return {
+        scene: storyboardPanel?.scene ?? '',
+        title: storyboardPanel?.headline ?? '',
+        useReference: previous?.useReference ?? true,
+        selectedImage: previous?.selectedImage ?? null,
+      }
+    })
+
+    return { id: pageId, panels: panels as [ComicPanelDraft, ComicPanelDraft] }
+  })
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function readString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+function readStringArray(value: unknown, maxItems: number): string[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, maxItems)
+}
+
+function readBoolean(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback
+}
+
+function readNullableString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null
+}
+
+function readQuality(value: unknown): ComicQuality {
+  return value === 'low' || value === 'medium' || value === 'high' || value === 'auto' ? value : 'high'
+}
+
+function readCandidateCount(value: unknown): ComicCandidateCount {
+  return value === 2 ? 2 : 4
+}
+
+function readPurpose(value: unknown): BeatPurpose {
+  const match = BEAT_PURPOSES.find((purpose) => purpose.value === value)
+  return match?.value ?? 'example'
+}
+
+function uniqueId(value: string, fallback: string, used: Set<string>): string {
+  const base = value.trim() || fallback
+  let candidate = base
+  let suffix = 2
+  while (used.has(candidate)) {
+    candidate = `${base}-${suffix}`
+    suffix += 1
+  }
+  used.add(candidate)
+  return candidate
+}
+
+function sanitizeCharacter(raw: unknown): ComicCharacter {
+  const record = asRecord(raw)
+  return {
+    description: readString(record?.description, DEFAULT_CHARACTER_DESCRIPTION).slice(0, 2000),
+    style: readString(record?.style, DEFAULT_CHARACTER_STYLE).slice(0, 2000),
+    referenceDataUrl: readNullableString(record?.referenceDataUrl),
+  }
+}
+
+function sanitizePanel(raw: unknown): ComicPanelDraft {
+  const record = asRecord(raw)
+  return {
+    scene: readString(record?.scene).slice(0, 2000),
+    title: readString(record?.title).slice(0, 400),
+    useReference: readBoolean(record?.useReference, true),
+    selectedImage: readNullableString(record?.selectedImage),
+  }
+}
+
+function sanitizePage(raw: unknown, index: number): ComicPageDraft {
+  const record = asRecord(raw)
+  const panelsRaw = Array.isArray(record?.panels) ? record.panels : []
+  const panels = [0, 1].map((panelIndex) => sanitizePanel(panelsRaw[panelIndex]))
+  return {
+    id: readString(record?.id, `page-${index + 1}`).slice(0, 80) || `page-${index + 1}`,
+    panels: panels as [ComicPanelDraft, ComicPanelDraft],
+  }
+}
+
+function sanitizeBrief(raw: unknown): ContentBrief | null {
+  const record = asRecord(raw)
+  if (!record) return null
+  return {
+    claim: readString(record.claim).slice(0, 200),
+    audience: readString(record.audience).slice(0, 200),
+    emotion: readString(record.emotion).slice(0, 120),
+    action: readString(record.action).slice(0, 200),
+    keywords: readStringArray(record.keywords, 8),
+  }
+}
+
+function sanitizeBeats(raw: unknown): StoryBeat[] {
+  if (!Array.isArray(raw)) return []
+  const used = new Set<string>()
+  return raw
+    .map((item, index) => {
+      const record = asRecord(item)
+      if (!record) return null
+      return {
+        id: uniqueId(readString(record.id), `b${index + 1}`, used),
+        purpose: readPurpose(record.purpose),
+        summary: readString(record.summary).slice(0, 300),
+        emotion: readString(record.emotion).slice(0, 80),
+      }
+    })
+    .filter((beat): beat is StoryBeat => beat !== null)
+    .slice(0, MAX_PAGES)
+}
+
+function sanitizePagePlan(raw: unknown): PagePlanItem[] {
+  if (!Array.isArray(raw)) return []
+  const used = new Set<string>()
+  return raw
+    .map((item, index) => {
+      const record = asRecord(item)
+      if (!record) return null
+      return {
+        id: uniqueId(readString(record.id), `p${index + 1}`, used),
+        beatIds: readStringArray(record.beatIds, MAX_PAGES),
+        title: readString(record.title).slice(0, 120),
+        goal: readString(record.goal).slice(0, 240),
+      }
+    })
+    .filter((page): page is PagePlanItem => page !== null)
+    .slice(0, MAX_PAGES)
+}
+
+function sanitizeStoryboard(raw: unknown, pagePlan: PagePlanItem[]): StoryboardPage[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map((item, index) => {
+      const record = asRecord(item)
+      if (!record) return null
+      const panelsRaw = Array.isArray(record.panels) ? record.panels : []
+      const panels = [0, 1].map((panelIndex) => {
+        const panel = asRecord(panelsRaw[panelIndex])
+        return {
+          headline: readString(panel?.headline).slice(0, 200),
+          scene: readString(panel?.scene).slice(0, 1200),
+        }
+      })
+      return {
+        pageId: readString(record.pageId, pagePlan[index]?.id ?? `p${index + 1}`).slice(0, 80),
+        panels: panels as [StoryboardPanel, StoryboardPanel],
+      }
+    })
+    .filter((page): page is StoryboardPage => page !== null)
+    .slice(0, MAX_PAGES)
+}
+
+function sanitizeScript(raw: unknown): ComicScript {
+  const record = asRecord(raw)
+  const pagePlan = sanitizePagePlan(record?.pagePlan)
+  return {
+    source: readString(record?.source).slice(0, MAX_SCRIPT_SOURCE),
+    brief: sanitizeBrief(record?.brief),
+    beats: sanitizeBeats(record?.beats),
+    pagePlan,
+    storyboard: sanitizeStoryboard(record?.storyboard, pagePlan),
+  }
+}
+
+function sanitizeTitleFont(raw: unknown): TitleFontConfig {
+  const record = asRecord(raw)
+  const family = record?.family === 'mashan' || record?.family === 'custom' ? record.family : 'zcool'
+  const customName = readNullableString(record?.customName)
+  const customFamily = readNullableString(record?.customFamily)
+  const customDataUrl = readNullableString(record?.customDataUrl)
+
+  return {
+    family: family === 'custom' && (!customFamily || !customDataUrl) ? 'zcool' : family,
+    customName,
+    customFamily,
+    customDataUrl,
+  }
+}
+
+/** 读取草稿时做一次宽松收窄；版本不符或结构坏掉则回退默认值。 */
+export function sanitizeComicDraft(raw: unknown): ComicDraft | null {
+  const record = asRecord(raw)
+  if (!record) return null
+  if (record.version !== 1) return null
+
+  const pagesRaw = Array.isArray(record.pages) ? record.pages : []
+  const pages = pagesRaw.map((page, index) => sanitizePage(page, index)).slice(0, MAX_PAGES)
+  if (pages.length === 0) pages.push(createPageDraft('page-1'))
+
+  return {
+    version: 1,
+    character: sanitizeCharacter(record.character),
+    quality: readQuality(record.quality),
+    candidateCount: readCandidateCount(record.candidateCount),
+    titleFont: sanitizeTitleFont(record.titleFont),
+    script: sanitizeScript(record.script),
+    pages,
+  }
+}

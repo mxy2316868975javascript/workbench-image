@@ -6,7 +6,7 @@ const FACTS: Array<[string, string]> = [
   ['定位', '本地优先的 AI 生图工作台骨架'],
   ['技术栈', 'React 19 / Vite / TypeScript / Tailwind 4 / Zustand'],
   ['路由', 'HashRouter（静态托管零配置）'],
-  ['存储', 'IndexedDB，仅保存模型配置'],
+  ['存储', 'IndexedDB：settings、角色卡与生图草稿'],
 ]
 
 export function AboutDialog() {
@@ -24,7 +24,7 @@ export function AboutDialog() {
         ))}
       </dl>
       <p className="mt-5 border-t border-line pt-3 text-[11px] leading-5 text-ink-3">
-        当前为骨架阶段：只有 IP 工坊空页面和模型配置，生图、任务队列与其它业务模块尚未接入。
+        技能运行页、角色卡资产库和生图工具已可用；端点来自 .env，任务队列、产品图层与批量导出尚未接入。
       </p>
     </Modal>
   )

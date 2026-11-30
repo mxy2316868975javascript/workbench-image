@@ -1,18 +1,26 @@
 import { X } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { useActivityStore } from '@/store/activityStore'
 import { useAppStore } from '@/store/appStore'
 
 export function ToastViewport() {
   const toasts = useAppStore((state) => state.toasts)
   const dismissToast = useAppStore((state) => state.dismissToast)
+  // 日志面板展开时把它顶上去，避免压住刚写进来的记录
+  const activityOpen = useActivityStore((state) => state.open)
 
   return (
-    <div className="pointer-events-none fixed right-4 bottom-12 z-60 flex w-80 flex-col gap-2">
+    <div
+      className={cn(
+        'pointer-events-none fixed right-4 z-60 flex w-80 flex-col gap-2',
+        activityOpen ? 'bottom-[17rem]' : 'bottom-12',
+      )}
+    >
       {toasts.map((toast) => (
         <div
           key={toast.id}
           className={cn(
-            'pointer-events-auto flex items-start gap-2 rounded-lg border bg-panel px-3 py-2 text-xs shadow-lg',
+            'pointer-events-auto flex items-start gap-2 rounded-lg border bg-panel px-3 py-2 text-xs shadow-paper',
             toast.tone === 'error' ? 'border-danger/40' : 'border-success/40',
           )}
         >

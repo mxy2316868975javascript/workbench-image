@@ -1,46 +1,30 @@
 @import "tailwindcss";
 
-/* 深色模式由 html.dark 驱动，而不是仅跟随系统偏好 */
-@custom-variant dark (&:where(.dark, .dark *));
-
+/*
+ * 摄影纸配色：象牙纸底 + 银盐墨字 + 暗房安全灯琥珀。
+ * 只有一套浅色值，不再跟随系统或 html.dark。
+ */
 :root {
-  --bg: #f6f6f3;
-  --bg-panel: #ffffff;
-  --bg-subtle: #eeeee9;
-  --bg-hover: #e6e5de;
-  --border: #dcdbd3;
-  --text-1: #1b1b18;
-  --text-2: #56554d;
-  --text-3: #85847a;
-  --accent: #c2410c;
-  --accent-strong: #9a3412;
-  --accent-soft: #fdece2;
-  --success: #15803d;
-  --success-soft: #e8f6ec;
-  --warn: #b45309;
-  --warn-soft: #fdf3e0;
-  --danger: #b91c1c;
-  --danger-soft: #fdeaea;
-}
-
-.dark {
-  --bg: #131312;
-  --bg-panel: #1b1b19;
-  --bg-subtle: #232320;
-  --bg-hover: #2c2c27;
-  --border: #35352f;
-  --text-1: #f3f2ec;
-  --text-2: #b8b7ac;
-  --text-3: #838278;
-  --accent: #f97316;
-  --accent-strong: #fb923c;
-  --accent-soft: #3b2416;
-  --success: #4ade80;
-  --success-soft: #16301f;
-  --warn: #fbbf24;
-  --warn-soft: #33280f;
-  --danger: #f87171;
-  --danger-soft: #3b1a1a;
+  --bg: #f3ede1;
+  --bg-panel: #fbf7ed;
+  --bg-subtle: #eae2d2;
+  --bg-hover: #e1d7c2;
+  --border: #d5c7b0;
+  --text-1: #26221c;
+  --text-2: #5c5449;
+  --text-3: #746b5d;
+  --accent: #a64f1c;
+  --accent-strong: #8a3f14;
+  --accent-soft: #f6e5d2;
+  --on-accent: #fcf7ec;
+  --scrim: #2b2018;
+  --success: #3e6b47;
+  --success-soft: #e8eddf;
+  --warn: #8a6516;
+  --warn-soft: #f7ebcf;
+  --danger: #a23327;
+  --danger-soft: #f6e2dc;
+  --shadow-paper: 0 1px 2px rgb(72 52 34 / 0.06), 0 12px 28px -12px rgb(72 52 34 / 0.22);
 }
 
 @theme inline {
@@ -55,17 +39,24 @@
   --color-accent: var(--accent);
   --color-accent-strong: var(--accent-strong);
   --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--on-accent);
+  --color-scrim: var(--scrim);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --shadow-paper: var(--shadow-paper);
   --font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --font-mono: "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
 }
 
 @layer base {
+  html {
+    color-scheme: light;
+  }
+
   html,
   body,
   #root {
@@ -74,10 +65,19 @@
 
   body {
     margin: 0;
-    background: var(--bg);
+    /* 纸纹只铺在页面底，卡片保持平滑 */
+    background-color: var(--bg);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='paper'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23paper)' opacity='0.35'/%3E%3C/svg%3E");
+    background-repeat: repeat;
+    background-size: 180px 180px;
     color: var(--text-1);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+    color: var(--text-1);
   }
 
   :focus-visible {

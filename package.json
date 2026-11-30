@@ -8,15 +8,17 @@
     "node": ">=20.19.0"
   },
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview",
+    "dev": "node scripts/vite-runner.mjs",
+    "build": "tsc -b && node scripts/vite-runner.mjs build",
+    "preview": "node scripts/vite-runner.mjs preview",
     "typecheck": "tsc -b",
     "check": "biome check .",
     "check:fix": "biome check --write .",
     "check:secrets": "node scripts/check-secrets.mjs src scripts .github dist"
   },
   "dependencies": {
+    "@fontsource/ma-shan-zheng": "5.3.1",
+    "@fontsource/zcool-kuaile": "5.3.0",
     "clsx": "^2.1.1",
     "idb": "^8.0.4",
     "lucide-react": "^1.83.0",
@@ -24,6 +26,7 @@
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
     "tailwind-merge": "^3.7.1",
+    "yaml": "^2.9.1",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

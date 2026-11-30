@@ -1,15 +1,85 @@
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv, type Plugin, type ProxyOptions } from 'vite'
+import { xhsMiddleware } from './scripts/xhs-extract.mjs'
 
-export default defineConfig({
-  plugins: [react(), tailwindcss()],
-  resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
+const rootDir = fileURLToPath(new URL('.', import.meta.url))
+
+/**
+ * 浏览器只请求 /api/relay*；转发时由 Node 侧代理注入 Authorization。
+ * Key 只从 .env 读取，不进入前端 bundle。
+ */
+const RELAY_ROUTES: Array<{ prefix: string; targetKey: string; authKey: string }> = [
+  // 更长、更具体的路径必须排在 /api/relay 之前
+  { prefix: '/api/relay-text', targetKey: 'RELAY_TARGET_TEXT', authKey: 'VITE_TEXT_API_KEY' },
+  { prefix: '/api/relay-garment', targetKey: 'RELAY_TARGET_GARMENT', authKey: 'VITE_GARMENT_API_KEY' },
+  { prefix: '/api/relay', targetKey: 'RELAY_TARGET', authKey: 'VITE_DEFAULT_API_KEY' },
+]
+
+function buildRelayProxy(env: Record<string, string>): Record<string, ProxyOptions> {
+  const proxy: Record<string, ProxyOptions> = {}
+
+  for (const { prefix, targetKey, authKey } of RELAY_ROUTES) {
+    const target = env[targetKey]?.trim()
+    if (!target) continue
+
+    const headers: Record<string, string> = {}
+    const apiKey = env[authKey]?.trim()
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`
+
+    proxy[prefix] = {
+      target,
+      changeOrigin: true,
+      headers,
+      // /api/relay-text/v1/chat/completions → /v1/chat/completions
+      rewrite: (path) => path.slice(prefix.length) || '/',
+    }
+  }
+
+  return proxy
+}
+
+function buildEndpoints(env: Record<string, string>) {
+  const read = (key: string) => env[key]?.trim() ?? ''
+  const refMode = read('VITE_IMAGE_REF_MODE') === 'generations' ? 'generations' : 'edits'
+
+  return {
+    image: { baseUrl: read('VITE_DEFAULT_BASE_URL'), model: read('VITE_DEFAULT_MODEL'), refMode },
+    text: { baseUrl: read('VITE_TEXT_BASE_URL'), model: read('VITE_TEXT_MODEL') },
+    garment: { baseUrl: read('VITE_GARMENT_BASE_URL'), model: read('VITE_GARMENT_MODEL') },
+  }
+}
+
+/** 仅 dev/preview 存在：/api/xhs/extract 读取小红书分享页和配图。 */
+function xhsPlugin(): Plugin {
+  return {
+    name: 'workbench-xhs-extract',
+    configureServer(server) {
+      server.middlewares.use(xhsMiddleware)
     },
-  },
-  server: { port: 5173, host: '127.0.0.1' },
-  preview: { port: 4173, host: '127.0.0.1' },
+    configurePreviewServer(server) {
+      server.middlewares.use(xhsMiddleware)
+    },
+  }
+}
+
+export default defineConfig(({ mode }) => {
+  // 读全部 env：baseUrl/model 进前端，Key 只留给代理
+  const env = loadEnv(mode, rootDir, '')
+  const proxy = buildRelayProxy(env)
+
+  return {
+    plugins: [react(), tailwindcss(), xhsPlugin()],
+    define: {
+      __WORKBENCH_ENDPOINTS__: JSON.stringify(buildEndpoints(env)),
+    },
+    resolve: {
+      alias: {
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
+      },
+    },
+    server: { port: 5173, host: '127.0.0.1', proxy },
+    preview: { port: 4173, host: '127.0.0.1', proxy },
+  }
 })

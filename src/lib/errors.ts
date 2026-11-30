@@ -1,6 +1,6 @@
 /** 统一错误类型：网络层与仓储层抛出它，UI 只负责展示。 */
 
-export type AppErrorKind = 'network' | 'http' | 'timeout' | 'storage' | 'validation' | 'unknown'
+export type AppErrorKind = 'network' | 'http' | 'timeout' | 'aborted' | 'storage' | 'validation' | 'unknown'
 
 export interface AppErrorOptions {
   kind: AppErrorKind

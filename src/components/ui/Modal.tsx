@@ -63,7 +63,7 @@ export function Modal({
         type="button"
         tabIndex={-1}
         aria-label="关闭弹窗"
-        className="absolute inset-0 cursor-default bg-black/50"
+        className="absolute inset-0 cursor-default bg-scrim/45"
         onClick={onClose}
       />
       <div
@@ -72,7 +72,7 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          'relative flex max-h-[85vh] w-full flex-col overflow-hidden rounded-xl border border-line bg-panel shadow-2xl',
+          'relative flex max-h-[85vh] w-full flex-col overflow-hidden rounded-xl border border-line bg-panel shadow-paper',
           widthClassName,
         )}
       >

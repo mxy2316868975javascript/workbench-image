@@ -1,18 +1,35 @@
 import { type DBSchema, type IDBPDatabase, openDB } from 'idb'
+import type { CharacterCard, CharacterImageRecord } from '../characters/types'
 
 /**
- * 当前只有 settings 一个 object store，键值对存放（无 keyPath）。
- * 后续加业务表时在这里提升版本并补 upgrade 分支。
+ * v1 只有 settings 键值表。
+ * v2 加入角色卡与角色图片两张表；后续加业务表继续提升版本并补 upgrade 分支。
  */
 export interface WorkbenchDB extends DBSchema {
   settings: {
     key: string
     value: unknown
   }
+  characters: {
+    key: string
+    value: CharacterCard
+    indexes: {
+      'by-updated': number
+      'by-name': string
+      'by-archived': number
+    }
+  }
+  characterImages: {
+    key: string
+    value: CharacterImageRecord
+    indexes: {
+      'by-character': string
+    }
+  }
 }
 
 export const DB_NAME = 'workbench'
-export const DB_VERSION = 1
+export const DB_VERSION = 2
 
 let dbPromise: Promise<IDBPDatabase<WorkbenchDB>> | null = null
 
@@ -22,6 +39,16 @@ export function getDB(): Promise<IDBPDatabase<WorkbenchDB>> {
       upgrade(db, oldVersion) {
         if (oldVersion < 1) {
           db.createObjectStore('settings')
+        }
+
+        if (oldVersion < 2) {
+          const characters = db.createObjectStore('characters', { keyPath: 'id' })
+          characters.createIndex('by-updated', 'updatedAt')
+          characters.createIndex('by-name', 'nameLower')
+          characters.createIndex('by-archived', 'archived')
+
+          const images = db.createObjectStore('characterImages', { keyPath: 'id' })
+          images.createIndex('by-character', 'characterId')
         }
       },
       blocking(_currentVersion, blockedVersion, event) {

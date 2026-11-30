@@ -3,10 +3,10 @@ import { cn } from '@/lib/cn'
 import { Spinner } from './Spinner'
 
 const VARIANTS = {
-  primary: 'bg-accent text-white hover:opacity-90',
+  primary: 'bg-accent text-on-accent hover:opacity-90',
   secondary: 'border border-line bg-panel text-ink hover:bg-hover',
   ghost: 'text-ink-2 hover:bg-hover hover:text-ink',
-  danger: 'bg-danger text-white hover:opacity-90',
+  danger: 'bg-danger text-on-accent hover:opacity-90',
 } as const
 
 const SIZES = {

@@ -10,3 +10,5 @@ dist
 *.tsbuildinfo
 coverage
 *.log
+graphify-out
+.v2c

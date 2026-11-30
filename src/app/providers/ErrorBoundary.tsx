@@ -29,7 +29,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="mt-4 h-9 cursor-pointer rounded-lg bg-accent px-4 text-[13px] font-medium text-white"
+              className="mt-4 h-9 cursor-pointer rounded-lg bg-accent px-4 text-[13px] font-medium text-on-accent"
             >
               重新加载
             </button>
