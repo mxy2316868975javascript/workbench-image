@@ -12,6 +12,20 @@ export interface CharacterColor {
   hex: string
 }
 
+export type CharacterShotRole = 'cover' | 'reference'
+
+/** 出图镜头：编辑角色卡时可以按它重新生成图片 */
+export interface CharacterShot {
+  id: string
+  /** 用途，例如 封面 / 多视图设定、服装细节 */
+  purpose: string
+  /** 镜头指令，不含画风和角色卡 */
+  prompt: string
+  /** 生图尺寸，例如 1024x1536 */
+  size: string
+  role: CharacterShotRole
+}
+
 export interface CharacterDraft {
   name: string
   species: string
@@ -29,6 +43,8 @@ export interface CharacterDraft {
   flexible: string
   notes: string
   tags: string[]
+  /** 出图镜头，跟角色卡一起保存，编辑时可重新生成 */
+  shots: CharacterShot[]
 }
 
 export interface CharacterCard extends CharacterDraft {
@@ -79,10 +95,12 @@ export interface SaveCharacterInput {
   removeReferenceIds: string[]
 }
 
-export const CARD_SCHEMA_VERSION = 2
+export const CARD_SCHEMA_VERSION = 3
 export const NAME_MAX_LENGTH = 40
 export const STYLE_MAX_LENGTH = 400
+export const DEFAULT_SHOT_SIZE = '1024x1536'
 export const MAX_PALETTE = 6
 export const MAX_LOCKS = 8
 export const MAX_TAGS = 12
 export const MAX_REFERENCES = 5
+export const MAX_SHOTS = MAX_REFERENCES + 1

@@ -3,15 +3,7 @@ import { dataUrlToBlob } from '../image-data'
 import { recordActivity } from '../model-activity'
 import { parseSSE, textToChunks } from './sse'
 import { type OpenedStream, postEventStream, postFormStream, readAllText } from './transport'
-import type {
-  GeneratedImage,
-  ImageRequest,
-  ImageResult,
-  ImageStreamEvent,
-  ImageUsage,
-  OpenAIEndpoint,
-  StreamOptions,
-} from './types'
+import type { GeneratedImage, ImageRequest, ImageStreamEvent, ImageUsage, OpenAIEndpoint, StreamOptions } from './types'
 import { isRecord, parseJson, readPayloadError, readString, toNumber } from './wire'
 
 const MIME_BY_FORMAT: Record<string, string> = {
@@ -280,25 +272,6 @@ async function* consumeImageStream(opened: OpenedStream): AsyncGenerator<ImageSt
     throw new AppError({ kind: 'http', message: '端点没有返回最终图片，流可能被截断' })
   }
   yield { type: 'done' }
-}
-
-/** 只要最终图片、不要分片预览时用这个。 */
-export async function generateImages(
-  endpoint: OpenAIEndpoint,
-  request: ImageRequest,
-  options: StreamOptions = {},
-): Promise<ImageResult> {
-  const images: GeneratedImage[] = []
-  let usage: ImageUsage | null = null
-
-  for await (const event of streamImage(endpoint, request, options)) {
-    if (event.type === 'completed') {
-      images.push(event.image)
-      if (event.usage) usage = event.usage
-    }
-  }
-
-  return { images, usage }
 }
 
 /** b64_json 转成可直接放进 img.src 的 data URL；只有 url 时原样返回。 */

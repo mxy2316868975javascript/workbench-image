@@ -1,13 +1,16 @@
 import { ChevronDown, ChevronUp } from 'lucide-react'
+import { useLocation } from 'react-router-dom'
 import { cn } from '@/lib/cn'
-import { ENDPOINTS } from '@/lib/endpoints'
-import { APP_NAME, APP_VERSION, BUILD_MODE } from '@/lib/env'
+import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
+import { APP_VERSION } from '@/lib/env'
 import { describeActivity } from '@/lib/model-activity'
 import { useActivityStore } from '@/store/activityStore'
 import { TONE_DOT } from './ActivityPanel'
 
 export function StatusBar() {
-  const model = ENDPOINTS.image.model
+  const { pathname } = useLocation()
+  const imageOk = isEndpointConfigured(ENDPOINTS.image)
+  const textOk = isEndpointConfigured(ENDPOINTS.text)
   const open = useActivityStore((state) => state.open)
   const toggle = useActivityStore((state) => state.toggle)
   const entries = useActivityStore((state) => state.entries)
@@ -16,31 +19,40 @@ export function StatusBar() {
   const latest = entries[0]
   const summary = latest ? describeActivity(latest) : null
 
-  return (
-    <footer className="flex h-8 shrink-0 items-center gap-3 border-t border-line bg-panel px-3 text-[11px] text-ink-3">
-      <span className="shrink-0">
-        {APP_NAME} v{APP_VERSION}
-      </span>
+  const showImageOnly = pathname.startsWith('/characters')
 
+  return (
+    <footer className="flex h-8 shrink-0 items-center justify-between gap-3 border-t border-line bg-panel/95 px-3 text-[11px] text-ink-3">
       <button
         type="button"
         onClick={toggle}
         aria-expanded={open}
         aria-controls="activity-panel"
         title="展开调用记录"
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded px-1.5 py-0.5 text-left transition-colors hover:bg-hover hover:text-ink-2"
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-hover hover:text-ink-2"
       >
         <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', summary ? TONE_DOT[summary.tone] : 'bg-ink-3/40')} />
-        <span className="truncate">{summary ? summary.text : '暂无调用记录'}</span>
+        <span className="truncate">{summary ? summary.text : '就绪 · 等待任务'}</span>
         {unread > 0 ? (
-          <span className="shrink-0 rounded bg-accent-soft px-1 text-[10px] text-accent">{unread}</span>
+          <span className="shrink-0 rounded bg-accent-soft px-1 text-[10px] font-medium text-accent">{unread}</span>
         ) : null}
         {open ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronUp className="h-3 w-3 shrink-0" />}
       </button>
 
       <div className="flex shrink-0 items-center gap-3">
-        <span className="max-w-44 truncate">{model || '未配置图片模型'}</span>
-        <span>{BUILD_MODE}</span>
+        <span className="flex items-center gap-1.5" title={ENDPOINTS.image.baseUrl || '图片端点未配置'}>
+          <span className={cn('h-1.5 w-1.5 rounded-full', imageOk ? 'bg-success' : 'bg-warn')} />
+          <span className="max-w-36 truncate text-ink-2">{ENDPOINTS.image.model || '图片模型未配'}</span>
+        </span>
+
+        {!showImageOnly ? (
+          <span className="hidden items-center gap-1.5 sm:flex" title={ENDPOINTS.text.baseUrl || '文本端点未配置'}>
+            <span className={cn('h-1.5 w-1.5 rounded-full', textOk ? 'bg-success' : 'bg-warn')} />
+            <span className="max-w-36 truncate text-ink-2">{ENDPOINTS.text.model || '文本模型未配'}</span>
+          </span>
+        ) : null}
+
+        <span className="hidden font-mono text-[10px] text-ink-3/80 sm:inline">v{APP_VERSION}</span>
       </div>
     </footer>
   )

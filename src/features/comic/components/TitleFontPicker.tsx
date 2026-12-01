@@ -13,7 +13,6 @@ interface TitleFontPickerProps {
 export function TitleFontPicker({ font, onChange }: TitleFontPickerProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [error, setError] = useState<string | null>(null)
-  const selectedLabel = TITLE_FONT_OPTIONS.find((option) => option.value === font.family)?.label
 
   const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -35,17 +34,9 @@ export function TitleFontPicker({ font, onChange }: TitleFontPickerProps) {
   }
 
   return (
-    <section className="space-y-3 rounded-xl border border-line bg-panel p-4">
-      <header className="space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-semibold text-ink">标题字体</h2>
-          <span className="text-[11px] text-ink-3">{selectedLabel}</span>
-        </div>
-        <p className="text-[11px] leading-5 text-ink-3">字体只影响标题叠加，不会发给图片模型。自定义字体只存本机。</p>
-      </header>
-
+    <div className="space-y-2.5 rounded-xl border border-line bg-bg/50 p-3.5">
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <Field label="字体" htmlFor="comic-title-font">
+        <Field label="标题字体" htmlFor="comic-title-font">
           <Select
             id="comic-title-font"
             value={font.family}
@@ -67,7 +58,7 @@ export function TitleFontPicker({ font, onChange }: TitleFontPickerProps) {
               onClick={() => inputRef.current?.click()}
               leftIcon={<Upload className="h-3.5 w-3.5" />}
             >
-              {font.customDataUrl ? '更换字体' : '上传字体'}
+              {font.customDataUrl ? '换字体' : '传字体'}
             </Button>
             {font.customDataUrl ? (
               <IconButton
@@ -98,26 +89,24 @@ export function TitleFontPicker({ font, onChange }: TitleFontPickerProps) {
       />
 
       {font.family === 'custom' && !font.customDataUrl ? (
-        <p className="text-[11px] text-warn">还没有上传字体，画布会回退到站酷快乐体。</p>
+        <p className="text-[11px] text-warn">尚未上传字体文件，当前回退使用站酷快乐体。</p>
       ) : null}
 
       {font.family === 'custom' && font.customName ? (
-        <p className="text-[11px] text-ink-3">
-          当前：<span className="text-ink-2">{font.customName}</span>（ttf / otf / woff / woff2，≤8MB）
-        </p>
+        <p className="truncate text-[11px] text-ink-3">已载入：{font.customName}</p>
       ) : null}
 
-      {error ? <p className="text-[11px] text-danger">{error}</p> : null}
+      {error ? <p className="text-xs text-danger">{error}</p> : null}
 
-      <div className="flex items-center gap-2 rounded-lg border border-line bg-subtle/30 px-3 py-2">
-        <Type className="h-4 w-4 shrink-0 text-ink-3" />
+      <div className="flex items-center gap-2 rounded-lg border border-line bg-panel px-3 py-1.5">
+        <Type className="h-3.5 w-3.5 shrink-0 text-accent" />
         <p
-          className="min-w-0 truncate text-lg text-ink"
+          className="min-w-0 truncate text-base text-ink"
           style={{ fontFamily: `"${titleFontFamily(font)}", "PingFang SC", sans-serif` }}
         >
           越想摆脱越缠紧
         </p>
       </div>
-    </section>
+    </div>
   )
 }

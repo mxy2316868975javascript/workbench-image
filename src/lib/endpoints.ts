@@ -18,7 +18,6 @@ export interface ImageEndpoint extends EnvEndpoint {
 export interface AppEndpoints {
   image: ImageEndpoint
   text: EnvEndpoint
-  garment: EnvEndpoint
 }
 
 declare const __WORKBENCH_ENDPOINTS__: AppEndpoints

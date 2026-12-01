@@ -1,24 +1,14 @@
 /**
  * 小红书分析结果的导入契约。
- * 链接由会话里的 ZCode 用 ego 读取并分析，应用只负责解析用户粘贴的 JSON。
+ * 链接由本地 dev/preview 服务读取并交给视觉模型，应用解析结果并入库。
  */
 import { AppError } from '../errors'
 import { draftFromCard } from './draft'
-import { type CharacterDraft, MAX_REFERENCES, STYLE_MAX_LENGTH } from './types'
+import { type CharacterDraft, type CharacterShot, DEFAULT_SHOT_SIZE, MAX_SHOTS, STYLE_MAX_LENGTH } from './types'
 import { sanitizeCard, validateDraft } from './validate'
 
-export type CharacterShotRole = 'cover' | 'reference'
-
-export interface CharacterImportShot {
-  id: string
-  /** 用途，例如 封面 / 多视图设定、服装细节 */
-  purpose: string
-  /** 镜头指令，不含画风和角色卡 */
-  prompt: string
-  /** 生图尺寸，例如 1024x1536 */
-  size: string
-  role: CharacterShotRole
-}
+export type CharacterShotRole = CharacterShot['role']
+export type CharacterImportShot = CharacterShot
 
 export interface CharacterImportSource {
   url: string
@@ -29,11 +19,11 @@ export interface CharacterImportSource {
 export interface CharacterImport {
   source: CharacterImportSource
   character: CharacterDraft
-  shots: CharacterImportShot[]
+  shots: CharacterShot[]
 }
 
-export const MAX_IMPORT_SHOTS = MAX_REFERENCES + 1
-export const DEFAULT_SHOT_SIZE = '1024x1536'
+export { DEFAULT_SHOT_SIZE }
+export const MAX_IMPORT_SHOTS = MAX_SHOTS
 
 const SIZE_PATTERN = /^\d{3,4}x\d{3,4}$/
 const MAX_SHOT_PROMPT = 1200
@@ -90,7 +80,7 @@ function uniqueShotId(raw: string, used: Set<string>): string {
   return id
 }
 
-function readShot(value: unknown, index: number, used: Set<string>): CharacterImportShot {
+function readShot(value: unknown, index: number, used: Set<string>): CharacterShot {
   const record = asRecord(value, `shots[${index}]`)
   const prompt = readString(record.prompt, MAX_SHOT_PROMPT)
   if (!prompt) {
@@ -162,7 +152,7 @@ export function parseCharacterImport(raw: string): CharacterImport {
       title: readString(sourceRecord.title, 120),
       author: readString(sourceRecord.author, 60),
     },
-    character,
+    character: { ...character, shots },
     shots,
   }
 }

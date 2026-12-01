@@ -1,6 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react'
 import { Badge, Button, IconButton, Input, Textarea } from '@/components/ui'
-import { createComicId, type PagePlanItem, type StoryBeat } from '@/lib/comic'
+import { createComicId, MAX_PAGES, type PagePlanItem, type StoryBeat } from '@/lib/comic'
 
 interface PagePlanEditorProps {
   pages: PagePlanItem[]
@@ -45,13 +45,14 @@ export function PagePlanEditor({ pages, beats, onChange }: PagePlanEditorProps) 
           <div className="flex flex-wrap items-center gap-2">
             <Badge>{index + 1}</Badge>
             <Input
-              className="h-8 min-w-40 flex-1"
+              className="min-h-11 min-w-40 flex-1"
               aria-label={`第 ${index + 1} 页主题`}
+              maxLength={120}
               value={page.title}
               onChange={(event) => update(index, { title: event.target.value })}
               placeholder="页面主题"
             />
-            <IconButton size="sm" label="删除这一页" onClick={() => remove(index)}>
+            <IconButton className="min-h-11 min-w-11" size="sm" label="删除这一页" onClick={() => remove(index)}>
               <Trash2 className="h-3.5 w-3.5" />
             </IconButton>
           </div>
@@ -59,17 +60,29 @@ export function PagePlanEditor({ pages, beats, onChange }: PagePlanEditorProps) 
           <Textarea
             className="mt-2 min-h-16 text-xs"
             aria-label={`第 ${index + 1} 页目标`}
+            maxLength={240}
             value={page.goal}
             onChange={(event) => update(index, { goal: event.target.value })}
             placeholder="这一页要完成什么"
           />
 
+          {page.beatIds.some((id) => !beats.some((beat) => beat.id === id)) && (
+            <Button
+              className="mt-2 min-h-11"
+              size="sm"
+              onClick={() =>
+                update(index, { beatIds: page.beatIds.filter((id) => beats.some((beat) => beat.id === id)) })
+              }
+            >
+              清除已删除的转折关联
+            </Button>
+          )}
           {beats.length > 0 ? (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {beats.map((beat) => (
                 <label
                   key={beat.id}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-md border border-line px-2 py-1 text-[11px] text-ink-2 transition-colors hover:bg-hover"
+                  className="flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md border border-line px-2 py-1 text-[11px] text-ink-2 transition-colors hover:bg-hover"
                 >
                   <input
                     type="checkbox"
@@ -85,12 +98,19 @@ export function PagePlanEditor({ pages, beats, onChange }: PagePlanEditorProps) 
               ))}
             </div>
           ) : (
-            <p className="mt-2 text-[11px] text-ink-3">先生成情绪曲线，才能关联转折。</p>
+            <p className="mt-2 text-[11px] text-ink-3">还没有转折，可以先写页面主题和目标。</p>
           )}
         </div>
       ))}
 
-      <Button size="sm" variant="ghost" onClick={add} leftIcon={<Plus className="h-3.5 w-3.5" />}>
+      <Button
+        className="min-h-11"
+        disabled={pages.length >= MAX_PAGES}
+        size="sm"
+        variant="ghost"
+        onClick={add}
+        leftIcon={<Plus className="h-3.5 w-3.5" />}
+      >
         添加页面
       </Button>
     </div>

@@ -7,7 +7,6 @@ import {
   listCharacters,
   type SaveCharacterInput,
   saveCharacter,
-  seedExampleCharacters,
   setCharacterFlags,
 } from '@/lib/characters'
 import { messageOf } from '@/lib/errors'
@@ -25,7 +24,6 @@ export interface UseCharactersResult {
   duplicate: (id: string) => Promise<void>
   toggleFavorite: (card: CharacterCard) => Promise<void>
   toggleArchived: (card: CharacterCard) => Promise<void>
-  seed: () => Promise<number>
 }
 
 /** 角色卡列表与封面 URL 的加载器；Blob 不放进全局 store。 */
@@ -131,12 +129,6 @@ export function useCharacters(): UseCharactersResult {
     [reload],
   )
 
-  const seed = useCallback(async () => {
-    const count = await seedExampleCharacters()
-    await reload(true)
-    return count
-  }, [reload])
-
   return {
     items,
     covers,
@@ -148,6 +140,5 @@ export function useCharacters(): UseCharactersResult {
     duplicate,
     toggleFavorite,
     toggleArchived,
-    seed,
   }
 }

@@ -1,5 +1,5 @@
 export { chatText, streamChat } from './chat'
-export { generateImages, imageToDataUrl, streamImage } from './images'
+export { imageToDataUrl, streamImage } from './images'
 export type {
   ChatContentPart,
   ChatMessage,

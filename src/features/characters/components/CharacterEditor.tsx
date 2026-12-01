@@ -1,5 +1,7 @@
-import { Check, Copy, ImagePlus, Plus, Trash, Upload, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Camera, Check, Copy, ImagePlus, Maximize2, Plus, SlidersHorizontal, Trash, Upload, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useBlocker } from 'react-router-dom'
+import { useImageViewer, type ViewerImage } from '@/components/image-viewer'
 import { Badge, Button, Field, IconButton, Input, Modal, Spinner, Textarea } from '@/components/ui'
 import {
   appendSourceNote,
@@ -8,7 +10,7 @@ import {
   type CharacterColor,
   type CharacterDraft,
   type CharacterImport,
-  type CharacterImportShot,
+  type CharacterShot,
   draftFromCard,
   getCharacterImage,
   MAX_PALETTE,
@@ -17,40 +19,51 @@ import {
   type PreparedImage,
   type SaveCharacterInput,
   validateDraft,
+  withDefaultShots,
 } from '@/lib/characters'
+import { cn } from '@/lib/cn'
 import { messageOf } from '@/lib/errors'
 import { prepareImageFile } from '@/lib/image-file'
 import { useAppStore } from '@/store/appStore'
+import { characterChanges } from '../characterEditing'
 import type { ShotResult } from '../useShotGeneration'
 import { GenerationPanel } from './GenerationPanel'
 
 const HEX_PATTERN = /^#[0-9a-f]{6}$/i
 
+type EditorTab = 'profile' | 'shots'
+
 interface ReferenceItem {
   id: string
   url: string
-  /** 新选的文件；existing 图为 null */
   prepared: PreparedImage | null
-  /** 生成结果对应的镜头 id，用于重新生成时替换 */
   shotId?: string
 }
 
-interface CharacterEditorProps {
-  card: CharacterCard | null
-  importData?: CharacterImport | null
+interface CharacterEditorBaseProps {
   onSave: (input: SaveCharacterInput) => Promise<CharacterCard>
   onSaved: (card: CharacterCard) => void
   onClose: () => void
 }
 
+type CharacterEditorProps = CharacterEditorBaseProps &
+  ({ card: CharacterCard; importData?: null } | { card: null; importData: CharacterImport })
+
 function colorValue(hex: string): string {
   return HEX_PATTERN.test(hex) ? hex : '#FFFFFF'
 }
 
-export function CharacterEditor({ card, importData, onSave, onSaved, onClose }: CharacterEditorProps) {
+export function CharacterEditor(props: CharacterEditorProps) {
+  const { onSave, onSaved, onClose } = props
+  const card = props.card
+  const importData = props.card ? null : props.importData
   const pushToast = useAppStore((state) => state.pushToast)
+  const viewer = useImageViewer()
 
-  const [draft, setDraft] = useState<CharacterDraft>(() => importData?.character ?? draftFromCard(card))
+  const [activeTab, setActiveTab] = useState<EditorTab>('profile')
+  const [draft, setDraft] = useState<CharacterDraft>(() =>
+    props.card ? withDefaultShots(draftFromCard(props.card)) : withDefaultShots(props.importData.character),
+  )
   const [coverPreview, setCoverPreview] = useState<string | null>(null)
   const [coverMode, setCoverMode] = useState<'keep' | 'remove' | 'replace'>('keep')
   const [pendingCover, setPendingCover] = useState<PreparedImage | null>(null)
@@ -64,6 +77,18 @@ export function CharacterEditor({ card, importData, onSave, onSaved, onClose }: 
   const [generating, setGenerating] = useState(false)
   const [copied, setCopied] = useState(false)
 
+  const [initial] = useState(() => normalizeDraft(draft))
+  const [preparing, setPreparing] = useState(false)
+  const [closeRequested, setCloseRequested] = useState(false)
+  const alive = useRef(true)
+  const savingRef = useRef(false)
+  const stopGeneration = useRef<(() => void) | null>(null)
+  const viewerOpen = useRef(false)
+  const markViewer = (open: boolean) => {
+    viewerOpen.current = open
+  }
+  const stayButton = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
   const ownedUrlsRef = useRef<string[]>([])
   const coverInputRef = useRef<HTMLInputElement | null>(null)
   const referenceInputRef = useRef<HTMLInputElement | null>(null)
@@ -79,8 +104,98 @@ export function CharacterEditor({ card, importData, onSave, onSaved, onClose }: 
     [importData, normalized],
   )
 
+  const changes = characterChanges(initial, normalized, {
+    coverChanged: coverMode === 'replace' || (coverMode === 'remove' && Boolean(card?.coverImageId)),
+    added: references.filter((item) => item.prepared).length,
+    removed: removedReferenceIds.length,
+  })
+  if (importData) changes.unshift('提取的角色卡尚未保存')
+  if (preparing) changes.push('图片正在处理')
+  const guarded = changes.length > 0 || generating || saving
+  const blocker = useBlocker(guarded)
+  const confirming = !saving && (closeRequested || blocker.state === 'blocked')
+
+  useEffect(() => {
+    if (saving && blocker.state === 'blocked') blocker.reset()
+  }, [blocker, saving])
+
+  useEffect(() => {
+    if (!guarded) return
+    const protect = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', protect)
+    return () => window.removeEventListener('beforeunload', protect)
+  }, [guarded])
+
+  useLayoutEffect(() => {
+    if (confirming) {
+      if (!returnFocus.current && document.activeElement instanceof HTMLElement)
+        returnFocus.current = document.activeElement
+      stayButton.current?.focus()
+    } else if (returnFocus.current) {
+      const previous = returnFocus.current
+      returnFocus.current = null
+      if (previous !== document.body && previous.isConnected && previous.getClientRects().length) previous.focus()
+      else document.getElementById('character-name')?.focus()
+    }
+  }, [confirming])
+
+  const stay = () => {
+    if (blocker.state === 'blocked') blocker.reset()
+    setCloseRequested(false)
+  }
+  const requestClose = () => {
+    if (viewerOpen.current) {
+      viewer.close()
+      return
+    }
+    if (savingRef.current) return
+    if (confirming) {
+      stay()
+      return
+    }
+    if (!guarded) {
+      onClose()
+      return
+    }
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setCloseRequested(true)
+  }
+  const discard = () => {
+    if (savingRef.current) return
+    alive.current = false
+    stopGeneration.current?.()
+    if (blocker.state === 'blocked') blocker.proceed()
+    onClose()
+  }
+
   const referencesRef = useRef(references)
   referencesRef.current = references
+
+  const viewerImages = useMemo(() => {
+    const items: ViewerImage[] = []
+    if (coverPreview) {
+      items.push({ id: 'cover', src: coverPreview, title: '封面', alt: '封面预览', downloadName: '封面' })
+    }
+    references.forEach((item, index) => {
+      items.push({
+        id: item.id,
+        src: item.url,
+        title: `参考图 ${index + 1}`,
+        alt: '参考图',
+        downloadName: `参考图-${index + 1}`,
+      })
+    })
+    return items
+  }, [coverPreview, references])
+
+  const openViewer = (id: string) => {
+    const index = viewerImages.findIndex((image) => image.id === id)
+    if (index < 0) return
+    viewer.open(viewerImages, index, { callbacks: { onOpenChange: markViewer } })
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -95,6 +210,7 @@ export function CharacterEditor({ card, importData, onSave, onSaved, onClose }: 
 
       if (card.coverImageId) {
         const image = await getCharacterImage(card.coverImageId)
+        if (cancelled) return
         if (image) {
           const url = URL.createObjectURL(image.blob)
           ownedUrlsRef.current.push(url)
@@ -104,6 +220,7 @@ export function CharacterEditor({ card, importData, onSave, onSaved, onClose }: 
 
       for (const id of card.referenceImageIds) {
         const image = await getCharacterImage(id)
+        if (cancelled) return
         if (!image) continue
 
         const url = URL.createObjectURL(image.blob)
@@ -117,14 +234,21 @@ export function CharacterEditor({ card, importData, onSave, onSaved, onClose }: 
       }
     }
 
-    void loadImages()
+    void loadImages().catch((cause) => {
+      if (!cancelled) {
+        setImageError(messageOf(cause))
+        setLoadingImages(false)
+      }
+    })
     return () => {
       cancelled = true
     }
   }, [card])
 
   useEffect(() => {
+    alive.current = true
     return () => {
+      alive.current = false
       for (const url of ownedUrlsRef.current) URL.revokeObjectURL(url)
       ownedUrlsRef.current = []
     }
@@ -157,20 +281,24 @@ export function CharacterEditor({ card, importData, onSave, onSaved, onClose }: 
     if (!file) return
 
     setImageError(null)
+    setPreparing(true)
     try {
       const prepared = await prepareImageFile(file)
+      if (!alive.current) return
       const url = URL.createObjectURL(prepared.blob)
       ownedUrlsRef.current.push(url)
       setPendingCover(prepared)
       setCoverPreview(url)
       setCoverMode('replace')
     } catch (cause) {
-      setImageError(messageOf(cause))
+      if (alive.current) setImageError(messageOf(cause))
+    } finally {
+      if (alive.current) setPreparing(false)
     }
   }
 
-  const handleReferenceFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return
+  const handleReferenceFiles = async (files: File[]) => {
+    if (files.length === 0) return
 
     setImageError(null)
     const room = MAX_REFERENCES - references.length
@@ -179,13 +307,11 @@ export function CharacterEditor({ card, importData, onSave, onSaved, onClose }: 
       return
     }
 
+    setPreparing(true)
     try {
-      const preparedList = await Promise.all(
-        Array.from(files)
-          .slice(0, room)
-          .map((file) => prepareImageFile(file)),
-      )
+      const preparedList = await Promise.all(files.slice(0, room).map((file) => prepareImageFile(file)))
 
+      if (!alive.current) return
       const next = preparedList.map((prepared) => {
         const url = URL.createObjectURL(prepared.blob)
         ownedUrlsRef.current.push(url)
@@ -194,7 +320,9 @@ export function CharacterEditor({ card, importData, onSave, onSaved, onClose }: 
 
       setReferences((previous) => [...previous, ...next])
     } catch (cause) {
-      setImageError(messageOf(cause))
+      if (alive.current) setImageError(messageOf(cause))
+    } finally {
+      if (alive.current) setPreparing(false)
     }
   }
 
@@ -211,7 +339,8 @@ export function CharacterEditor({ card, importData, onSave, onSaved, onClose }: 
     }
   }
 
-  const handleShotResult = (shot: CharacterImportShot, result: ShotResult) => {
+  const handleShotResult = (shot: CharacterShot, result: ShotResult) => {
+    if (!alive.current) return
     setImageError(null)
 
     if (shot.role === 'cover') {
@@ -228,10 +357,12 @@ export function CharacterEditor({ card, importData, onSave, onSaved, onClose }: 
       return
     }
 
-    setReferences([
+    const next = [
       ...withoutShot,
       { id: result.prepared.id, url: result.preview, prepared: result.prepared, shotId: shot.id },
-    ])
+    ]
+    referencesRef.current = next
+    setReferences(next)
   }
 
   const copyPrompt = async () => {
@@ -247,10 +378,15 @@ export function CharacterEditor({ card, importData, onSave, onSaved, onClose }: 
   }
 
   const handleSave = async () => {
+    if (savingRef.current || generating || preparing || loadingImages) return
     setShowErrors(true)
     setSaveError(null)
-    if (errors.length > 0) return
+    if (errors.length > 0) {
+      setActiveTab('profile')
+      return
+    }
 
+    savingRef.current = true
     setSaving(true)
     try {
       const saved = await onSave({
@@ -261,403 +397,467 @@ export function CharacterEditor({ card, importData, onSave, onSaved, onClose }: 
         addReferences: references.flatMap((item) => (item.prepared ? [item.prepared] : [])),
         removeReferenceIds: removedReferenceIds,
       })
-      onSaved(saved)
+      if (alive.current) onSaved(saved)
     } catch (cause) {
-      setSaveError(messageOf(cause))
+      if (alive.current) setSaveError(messageOf(cause))
     } finally {
-      setSaving(false)
+      savingRef.current = false
+      if (alive.current) setSaving(false)
     }
   }
 
   return (
     <Modal
       open
-      title={card ? `编辑角色卡 · ${card.name}` : importData ? '确认分析结果' : '新建角色卡'}
-      description="只写角色固有设定和画风；场景、镜头交给出图面板。"
-      onClose={onClose}
-      widthClassName="max-w-5xl"
+      title={
+        confirming
+          ? generating
+            ? '还有镜头在生成'
+            : '放弃这次修改？'
+          : card
+            ? `编辑角色卡 · ${card.name}`
+            : '确认提取的角色卡'
+      }
+      onClose={requestClose}
+      closeDisabled={saving}
+      widthClassName="max-w-6xl"
       footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={saving}>
-            取消
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => void handleSave()}
-            loading={saving}
-            disabled={!normalized.name || generating}
-          >
-            {generating ? '生成中…' : '保存'}
-          </Button>
-        </>
+        confirming ? (
+          <>
+            <Button ref={stayButton} data-dialog-initial-focus className="min-h-11" onClick={stay}>
+              {generating ? '继续等待' : '继续编辑'}
+            </Button>
+            <Button variant="danger" className="min-h-11" onClick={discard}>
+              {generating ? '停止并离开' : '放弃修改'}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="ghost" onClick={requestClose} disabled={saving}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => void handleSave()}
+              loading={saving}
+              disabled={!normalized.name || generating || loadingImages || preparing}
+            >
+              {generating ? '镜头生成中…' : '保存角色卡'}
+            </Button>
+          </>
+        )
       }
     >
-      <div className="space-y-4">
+      {confirming && (
+        <p role="status" className="text-sm text-ink-2">
+          {[...changes, ...(generating ? ['离开将停止剩余镜头，未保存的图片不会写入角色卡'] : [])].join('；')}。
+        </p>
+      )}
+      <fieldset disabled={saving || loadingImages || preparing} hidden={confirming} className="min-w-0 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+          <div className="inline-flex rounded-xl border border-line bg-bg/60 p-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('profile')}
+              className={cn(
+                'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
+                activeTab === 'profile' ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:bg-hover hover:text-ink',
+              )}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              设定与参考图
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('shots')}
+              className={cn(
+                'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
+                activeTab === 'shots' ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:bg-hover hover:text-ink',
+              )}
+            >
+              <Camera className="h-3.5 w-3.5" />
+              镜头生图
+              <Badge tone={generating ? 'accent' : 'muted'}>{draft.shots.length}</Badge>
+            </button>
+          </div>
+
+          {importData?.source.url ? (
+            <div className="flex items-center gap-2 text-xs text-ink-3">
+              <Badge>来源</Badge>
+              <span className="max-w-64 truncate text-ink-2">{importData.source.title || importData.source.url}</span>
+              <a href={importData.source.url} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                原链接
+              </a>
+            </div>
+          ) : null}
+        </div>
+
         {saveError ? (
-          <p className="rounded-lg border border-line bg-danger-soft px-3 py-2 text-[11px] leading-5 text-danger">
-            {saveError}
-          </p>
+          <p className="rounded-xl border border-danger/35 bg-danger-soft px-3 py-2 text-xs text-danger">{saveError}</p>
         ) : null}
 
         {imageError ? (
-          <p className="rounded-lg border border-line bg-warn-soft px-3 py-2 text-[11px] leading-5 text-warn">
-            {imageError}
-          </p>
+          <p className="rounded-xl border border-warn/35 bg-warn-soft px-3 py-2 text-xs text-warn">{imageError}</p>
         ) : null}
 
         {showErrors && errors.length > 0 ? (
-          <ul className="space-y-1 rounded-lg border border-line bg-danger-soft px-3 py-2 text-[11px] leading-5 text-danger">
+          <ul className="space-y-1 rounded-xl border border-danger/35 bg-danger-soft px-3.5 py-2.5 text-xs text-danger">
             {errors.map((error) => (
               <li key={error}>{error}</li>
             ))}
           </ul>
         ) : null}
 
-        {importData?.source.url ? (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-subtle/30 px-3 py-2 text-[11px] text-ink-3">
-            <Badge>分析来源</Badge>
-            <span className="max-w-xl truncate text-ink-2">{importData.source.title || importData.source.url}</span>
-            {importData.source.author ? <span>@{importData.source.author}</span> : null}
-            <a href={importData.source.url} target="_blank" rel="noreferrer" className="text-accent hover:underline">
-              打开链接
-            </a>
-          </div>
-        ) : null}
-
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
-          <div className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="名称 *" htmlFor="character-name" hint="1 到 40 字">
-                <Input
-                  id="character-name"
-                  value={draft.name}
-                  onChange={(event) => patchDraft('name', event.target.value)}
-                  placeholder="例如：鹅叔"
-                  autoComplete="off"
-                  autoFocus
-                />
-              </Field>
-
-              <Field label="物种 / 拟人度" htmlFor="character-species">
-                <Input
-                  id="character-species"
-                  value={draft.species}
-                  onChange={(event) => patchDraft('species', event.target.value)}
-                  placeholder="例如：白鹅拟人，双足站立"
-                  autoComplete="off"
-                />
-              </Field>
-
-              <Field label="比例与轮廓" htmlFor="character-proportion" hint="头身比、颈长、体型">
-                <Textarea
-                  id="character-proportion"
-                  value={draft.proportion}
-                  onChange={(event) => patchDraft('proportion', event.target.value)}
-                  placeholder="例如：头身比 1:3.5，颈长约占身高 1/3"
-                  className="min-h-20"
-                />
-              </Field>
-
-              <Field label="头脸特征" htmlFor="character-face">
-                <Textarea
-                  id="character-face"
-                  value={draft.face}
-                  onChange={(event) => patchDraft('face', event.target.value)}
-                  placeholder="例如：宽扁橙红喙，小圆眼半睁，三撮乱呆毛"
-                  className="min-h-20"
-                />
-              </Field>
-            </div>
-
-            <section className="space-y-2 rounded-lg border border-line bg-subtle/30 p-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-medium text-ink">配色</p>
-                  <p className="text-[11px] text-ink-3">写 hex，不写“绿色”这类模糊词</p>
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
+          <div className={cn(activeTab !== 'profile' && 'hidden')}>
+            <div className="space-y-4">
+              <section className="grid gap-4 rounded-xl border border-line bg-bg/40 p-4 sm:grid-cols-[112px_minmax(0,1fr)]">
+                <div className="space-y-1.5">
+                  <div className="relative aspect-[3/4] w-28">
+                    <button
+                      type="button"
+                      onClick={() => coverInputRef.current?.click()}
+                      className="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border border-dashed border-line bg-panel text-ink-3 transition-colors hover:border-accent/50 hover:text-ink"
+                    >
+                      {coverPreview ? (
+                        <img src={coverPreview} alt="封面预览" className="h-full w-full object-cover" />
+                      ) : (
+                        <>
+                          <ImagePlus className="h-5 w-5" />
+                          <span className="text-[10px]">上传封面</span>
+                        </>
+                      )}
+                    </button>
+                    {coverPreview ? (
+                      <div className="absolute bottom-1 right-1 flex gap-1">
+                        <IconButton
+                          size="sm"
+                          label="预览封面"
+                          onClick={() => openViewer('cover')}
+                          className="h-6 w-6 border-transparent bg-scrim/70 text-ink"
+                        >
+                          <Maximize2 className="h-3 w-3" />
+                        </IconButton>
+                        <IconButton
+                          size="sm"
+                          label="移除封面"
+                          onClick={handleRemoveCover}
+                          className="h-6 w-6 border-transparent bg-scrim/70 text-ink hover:text-danger"
+                        >
+                          <Trash className="h-3 w-3" />
+                        </IconButton>
+                      </div>
+                    ) : null}
+                  </div>
+                  <input
+                    ref={coverInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0] ?? null
+                      event.target.value = ''
+                      void handleCoverFile(file)
+                    }}
+                  />
                 </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={addColor}
-                  disabled={draft.palette.length >= MAX_PALETTE}
-                  leftIcon={<Plus className="h-3.5 w-3.5" />}
-                >
-                  加一组
-                </Button>
+
+                <div className="space-y-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="角色名称 *" htmlFor="character-name">
+                      <Input
+                        id="character-name"
+                        value={draft.name}
+                        onChange={(event) => patchDraft('name', event.target.value)}
+                        placeholder="例如：鹅叔"
+                        autoComplete="off"
+                        data-dialog-initial-focus
+                      />
+                    </Field>
+
+                    <Field label="物种 / 拟人度" htmlFor="character-species">
+                      <Input
+                        id="character-species"
+                        value={draft.species}
+                        onChange={(event) => patchDraft('species', event.target.value)}
+                        placeholder="例如：白鹅拟人，双足站立"
+                        autoComplete="off"
+                      />
+                    </Field>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-ink">
+                        锁角参考图{' '}
+                        <span className="font-normal text-ink-3">
+                          ({loadingImages ? '读取中' : `${references.length}/${MAX_REFERENCES}`})
+                        </span>
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => referenceInputRef.current?.click()}
+                        disabled={references.length >= MAX_REFERENCES}
+                        leftIcon={<Upload className="h-3.5 w-3.5" />}
+                      >
+                        添加参考图
+                      </Button>
+                    </div>
+
+                    {loadingImages ? (
+                      <div className="flex items-center gap-2 text-xs text-ink-3">
+                        <Spinner className="h-3.5 w-3.5" />
+                        读取图片…
+                      </div>
+                    ) : references.length > 0 ? (
+                      <div className="flex flex-wrap gap-2">
+                        {references.map((item) => (
+                          <div
+                            key={item.id}
+                            className="relative h-16 w-14 overflow-hidden rounded-lg border border-line bg-panel"
+                          >
+                            <img src={item.url} alt="参考图" className="h-full w-full object-cover" />
+                            <button
+                              type="button"
+                              aria-label="删除参考图"
+                              onClick={() => handleRemoveReference(item)}
+                              className="absolute right-0.5 top-0.5 flex h-4 w-4 cursor-pointer items-center justify-center rounded bg-scrim/75 text-ink hover:text-danger"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="预览参考图"
+                              onClick={() => openViewer(item.id)}
+                              className="absolute bottom-0.5 left-0.5 flex h-4 w-4 cursor-pointer items-center justify-center rounded bg-scrim/75 text-ink"
+                            >
+                              <Maximize2 className="h-2.5 w-2.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-ink-3">上传干净的角色定妆图，或在「镜头生图」直接生成。</p>
+                    )}
+
+                    <input
+                      ref={referenceInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      multiple
+                      className="hidden"
+                      onChange={(event) => {
+                        const files = Array.from(event.target.files ?? [])
+                        event.target.value = ''
+                        void handleReferenceFiles(files)
+                      }}
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <div className="grid gap-3.5 sm:grid-cols-2">
+                <Field label="比例与轮廓" htmlFor="character-proportion" hint="头身比、颈长、体型">
+                  <Textarea
+                    id="character-proportion"
+                    value={draft.proportion}
+                    onChange={(event) => patchDraft('proportion', event.target.value)}
+                    placeholder="例如：头身比 1:3.5，颈长约占身高 1/3"
+                    className="min-h-20"
+                  />
+                </Field>
+
+                <Field label="头脸特征" htmlFor="character-face">
+                  <Textarea
+                    id="character-face"
+                    value={draft.face}
+                    onChange={(event) => patchDraft('face', event.target.value)}
+                    placeholder="例如：宽扁橙红喙，小圆眼半睁，三撮乱呆毛"
+                    className="min-h-20"
+                  />
+                </Field>
+
+                <Field label="服装结构" htmlFor="character-outfit">
+                  <Textarea
+                    id="character-outfit"
+                    value={draft.outfit}
+                    onChange={(event) => patchDraft('outfit', event.target.value)}
+                    placeholder="例如：绿色衬衫 #3E8E7E，紫色斜纹领带"
+                    className="min-h-20"
+                  />
+                </Field>
+
+                <Field label="标志物" htmlFor="character-markers" hint="一眼认出的 1-2 个锚点">
+                  <Textarea
+                    id="character-markers"
+                    value={draft.markers}
+                    onChange={(event) => patchDraft('markers', event.target.value)}
+                    placeholder="例如：紫色指甲、乱呆毛"
+                    className="min-h-20"
+                  />
+                </Field>
               </div>
 
-              {draft.palette.length === 0 ? (
-                <p className="text-[11px] text-ink-3">还没有配色，至少加一组主体色。</p>
-              ) : (
-                <div className="space-y-2">
-                  {draft.palette.map((color, index) => (
-                    <div key={color.id} className="flex items-center gap-2">
-                      <input
-                        type="color"
-                        aria-label={`${color.name || '配色'} ${index + 1}`}
-                        value={colorValue(color.hex)}
-                        onChange={(event) => updateColor(index, { hex: event.target.value })}
-                        className="h-8 w-9 shrink-0 cursor-pointer rounded border border-line bg-panel p-0.5"
-                      />
-                      <Input
-                        value={color.name}
-                        onChange={(event) => updateColor(index, { name: event.target.value })}
-                        placeholder="用途，如 主体"
-                        className="flex-1"
-                      />
-                      <Input
-                        value={color.hex}
-                        onChange={(event) => updateColor(index, { hex: event.target.value })}
-                        placeholder="#F5F2EA"
-                        className="w-28 font-mono"
-                        spellCheck={false}
-                      />
-                      <IconButton
-                        size="sm"
-                        label="删除配色"
-                        onClick={() => removeColor(index)}
-                        className="shrink-0 text-ink-3 hover:text-danger"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </IconButton>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="服装结构" htmlFor="character-outfit">
-                <Textarea
-                  id="character-outfit"
-                  value={draft.outfit}
-                  onChange={(event) => patchDraft('outfit', event.target.value)}
-                  placeholder="例如：绿色衬衫 #3E8E7E，紫色斜纹领带"
-                  className="min-h-20"
-                />
-              </Field>
-
-              <Field label="标志物" htmlFor="character-markers" hint="一眼认出的 1 到 2 个锚点">
-                <Textarea
-                  id="character-markers"
-                  value={draft.markers}
-                  onChange={(event) => patchDraft('markers', event.target.value)}
-                  placeholder="例如：紫色指甲、乱呆毛"
-                  className="min-h-20"
-                />
-              </Field>
-            </div>
-
-            <Field label="线条语言" htmlFor="character-line" hint="只写笔触特征；整张图的画风写在下面">
-              <Input
-                id="character-line"
-                value={draft.lineStyle}
-                onChange={(event) => patchDraft('lineStyle', event.target.value)}
-                placeholder="例如：断续墨线、边缘毛糙，马克笔平涂带纸纹"
-              />
-            </Field>
-
-            <Field label="出图画风" htmlFor="character-style" hint="只用于生图，跟着角色卡保存，不进入角色卡正文">
-              <Textarea
-                id="character-style"
-                value={draft.style}
-                onChange={(event) => patchDraft('style', event.target.value)}
-                placeholder="例如：手绘墨水线稿，断续墨边，马克笔平涂，米白纸张颗粒，白底"
-                className="min-h-20"
-              />
-            </Field>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="禁改项" htmlFor="character-locks" hint="一行一条，最多 8 条">
-                <Textarea
-                  id="character-locks"
-                  value={draft.locks.join('\n')}
-                  onChange={(event) => patchDraft('locks', event.target.value.split('\n'))}
-                  placeholder={'颈长\n喙形\n紫指甲'}
-                  className="min-h-24"
-                />
-              </Field>
-
-              <Field label="可变项" htmlFor="character-flexible" hint="允许模型自由发挥的部分">
-                <Textarea
-                  id="character-flexible"
-                  value={draft.flexible}
-                  onChange={(event) => patchDraft('flexible', event.target.value)}
-                  placeholder="例如：表情、姿势、手里道具"
-                  className="min-h-24"
-                />
-              </Field>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="标签" htmlFor="character-tags" hint="逗号分隔，最多 12 个">
-                <Input
-                  id="character-tags"
-                  value={draft.tags.join('，')}
-                  onChange={(event) => patchDraft('tags', event.target.value.split(/[,，]/))}
-                  placeholder="例如：拟人，鹅，情感漫画"
-                  autoComplete="off"
-                />
-              </Field>
-
-              <Field label="备注" htmlFor="character-notes">
-                <Input
-                  id="character-notes"
-                  value={draft.notes}
-                  onChange={(event) => patchDraft('notes', event.target.value)}
-                  placeholder="使用时的注意事项"
-                  autoComplete="off"
-                />
-              </Field>
-            </div>
-
-            <section className="space-y-3 rounded-lg border border-line bg-subtle/30 p-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <p className="text-xs font-medium text-ink">封面</p>
-                  <p className="text-[11px] text-ink-3">建议 3:4；落库前会压到长边 1024</p>
-                </div>
-                <div className="flex gap-1">
+              <section className="space-y-2.5 rounded-xl border border-line bg-bg/40 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-medium text-ink">精确色板（Hex）</p>
+                  </div>
                   <Button
                     size="sm"
-                    variant="ghost"
-                    onClick={() => coverInputRef.current?.click()}
-                    leftIcon={<Upload className="h-3.5 w-3.5" />}
+                    variant="secondary"
+                    onClick={addColor}
+                    disabled={draft.palette.length >= MAX_PALETTE}
+                    leftIcon={<Plus className="h-3.5 w-3.5" />}
                   >
-                    {coverPreview ? '更换' : '上传'}
+                    添加颜色
                   </Button>
-                  {coverPreview ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={handleRemoveCover}
-                      leftIcon={<Trash className="h-3.5 w-3.5" />}
-                    >
-                      移除
-                    </Button>
-                  ) : null}
                 </div>
-              </div>
 
-              <button
-                type="button"
-                onClick={() => coverInputRef.current?.click()}
-                className="flex aspect-[3/4] w-full max-w-32 items-center justify-center overflow-hidden rounded-lg border border-dashed border-line bg-panel text-ink-3 transition-colors hover:bg-hover"
-              >
-                {coverPreview ? (
-                  <img src={coverPreview} alt="封面预览" className="h-full w-full object-cover" />
+                {draft.palette.length === 0 ? (
+                  <p className="text-xs text-ink-3">添加角色主色 hex，避免每次生图偏色。</p>
                 ) : (
-                  <ImagePlus className="h-5 w-5" />
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {draft.palette.map((color, index) => (
+                      <div key={color.id} className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          aria-label={`${color.name || '配色'} ${index + 1}`}
+                          value={colorValue(color.hex)}
+                          onChange={(event) => updateColor(index, { hex: event.target.value })}
+                          className="h-8 w-9 shrink-0 cursor-pointer rounded-lg border border-line bg-panel p-0.5"
+                        />
+                        <Input
+                          value={color.name}
+                          onChange={(event) => updateColor(index, { name: event.target.value })}
+                          placeholder="部位"
+                          className="h-8 flex-1 text-xs"
+                        />
+                        <Input
+                          value={color.hex}
+                          onChange={(event) => updateColor(index, { hex: event.target.value })}
+                          placeholder="#F5F2EA"
+                          className="h-8 w-24 font-mono text-xs"
+                          spellCheck={false}
+                        />
+                        <IconButton
+                          size="sm"
+                          label="删除配色"
+                          onClick={() => removeColor(index)}
+                          className="shrink-0 hover:text-danger"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </IconButton>
+                      </div>
+                    ))}
+                  </div>
                 )}
-              </button>
+              </section>
 
-              <input
-                ref={coverInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(event) => {
-                  const file = event.target.files?.[0] ?? null
-                  event.target.value = ''
-                  void handleCoverFile(file)
-                }}
-              />
+              <div className="grid gap-3.5 sm:grid-cols-2">
+                <Field label="线条语言" htmlFor="character-line">
+                  <Input
+                    id="character-line"
+                    value={draft.lineStyle}
+                    onChange={(event) => patchDraft('lineStyle', event.target.value)}
+                    placeholder="例如：断续墨线、边缘毛糙"
+                  />
+                </Field>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-                <div>
-                  <p className="text-xs font-medium text-ink">参考图</p>
-                  <p className="text-[11px] text-ink-3">
-                    最多 {MAX_REFERENCES} 张，后续生成时用来锁角色
-                    {loadingImages ? ' · 加载中' : ` · ${references.length} / ${MAX_REFERENCES}`}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => referenceInputRef.current?.click()}
-                  disabled={references.length >= MAX_REFERENCES}
-                  leftIcon={<Upload className="h-3.5 w-3.5" />}
-                >
-                  添加
-                </Button>
+                <Field label="标签" htmlFor="character-tags" hint="逗号分隔">
+                  <Input
+                    id="character-tags"
+                    value={draft.tags.join('，')}
+                    onChange={(event) => patchDraft('tags', event.target.value.split(/[,，]/))}
+                    placeholder="例如：拟人，鹅，情感漫画"
+                    autoComplete="off"
+                  />
+                </Field>
               </div>
 
-              {loadingImages ? (
-                <div className="flex items-center gap-2 text-[11px] text-ink-3">
-                  <Spinner className="h-3.5 w-3.5" />
-                  正在读取本地图片
-                </div>
-              ) : null}
+              <Field label="出图画风" htmlFor="character-style" hint="跟随角色卡拼进生图提示词">
+                <Textarea
+                  id="character-style"
+                  value={draft.style}
+                  onChange={(event) => patchDraft('style', event.target.value)}
+                  placeholder="例如：手绘墨水线稿，断续墨边，马克笔平涂，米白纸张颗粒，白底"
+                  className="min-h-18"
+                />
+              </Field>
 
-              {references.length > 0 ? (
-                <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-                  {references.map((item) => (
-                    <div
-                      key={item.id}
-                      className="relative aspect-[3/4] overflow-hidden rounded-lg border border-line bg-panel"
-                    >
-                      <img src={item.url} alt="参考图" className="h-full w-full object-cover" />
-                      <button
-                        type="button"
-                        aria-label="删除参考图"
-                        onClick={() => handleRemoveReference(item)}
-                        className="absolute right-1 top-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-scrim/60 text-on-accent transition-colors hover:bg-scrim/80"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
+              <details className="rounded-xl border border-line bg-bg/40 px-3.5 py-2.5">
+                <summary className="cursor-pointer text-xs font-medium text-ink-2">
+                  进阶约束（禁改项 / 可变项 / 备注）
+                </summary>
+                <div className="mt-3 grid gap-3.5 sm:grid-cols-2">
+                  <Field label="禁改项（一行一条）" htmlFor="character-locks">
+                    <Textarea
+                      id="character-locks"
+                      value={draft.locks.join('\n')}
+                      onChange={(event) => patchDraft('locks', event.target.value.split('\n'))}
+                      placeholder={'颈长\n喙形\n紫指甲'}
+                      className="min-h-20"
+                    />
+                  </Field>
 
-              <input
-                ref={referenceInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                multiple
-                className="hidden"
-                onChange={(event) => {
-                  const files = event.target.files
-                  event.target.value = ''
-                  void handleReferenceFiles(files)
-                }}
-              />
-            </section>
+                  <Field label="可变项" htmlFor="character-flexible">
+                    <Textarea
+                      id="character-flexible"
+                      value={draft.flexible}
+                      onChange={(event) => patchDraft('flexible', event.target.value)}
+                      placeholder="例如：表情、姿势、手里道具"
+                      className="min-h-20"
+                    />
+                  </Field>
+
+                  <div className="sm:col-span-2">
+                    <Field label="备注" htmlFor="character-notes">
+                      <Input
+                        id="character-notes"
+                        value={draft.notes}
+                        onChange={(event) => patchDraft('notes', event.target.value)}
+                        placeholder="使用注意事项"
+                        autoComplete="off"
+                      />
+                    </Field>
+                  </div>
+                </div>
+              </details>
+            </div>
           </div>
 
-          <aside className="space-y-2 self-start rounded-xl border border-line bg-subtle/30 p-3 lg:sticky lg:top-0">
+          <div className={cn(activeTab !== 'shots' && 'hidden')}>
+            <GenerationPanel
+              draft={normalized}
+              shots={draft.shots}
+              onShotsChange={(shots) => patchDraft('shots', shots)}
+              onResult={handleShotResult}
+              onRunningChange={setGenerating}
+              stopRef={stopGeneration}
+              onViewerChange={markViewer}
+            />
+          </div>
+
+          <aside className="space-y-2.5 rounded-xl border border-line bg-bg/60 p-3.5 lg:sticky lg:top-0">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium text-ink">提示词预览</p>
+              <p className="text-xs font-semibold text-ink">合成提示词</p>
               <Button
                 size="sm"
                 variant="ghost"
                 onClick={() => void copyPrompt()}
                 disabled={!prompt}
-                leftIcon={
-                  copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                }
+                leftIcon={copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
               >
                 {copied ? '已复制' : '复制'}
               </Button>
             </div>
-            <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-5 text-ink-2">
-              {prompt || '填写字段后自动生成'}
+            <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-ink-2">
+              {prompt || '填写角色名称与设定后自动生成预览…'}
             </pre>
-            <p className="border-t border-line pt-2 text-[11px] leading-4 text-ink-3">
-              画风跟着角色卡保存；场景和镜头在下方出图面板里追加。换角色时只替换这一块。
-            </p>
           </aside>
         </div>
-
-        {importData && importData.shots.length > 0 ? (
-          <GenerationPanel
-            draft={normalized}
-            initialShots={importData.shots}
-            onResult={handleShotResult}
-            onRunningChange={setGenerating}
-          />
-        ) : null}
-      </div>
+      </fieldset>
     </Modal>
   )
 }

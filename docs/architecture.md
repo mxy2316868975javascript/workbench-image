@@ -13,22 +13,18 @@
 ```
 main.tsx
 └─ App
-   ├─ ErrorBoundary          渲染错误兜底
-   ├─ HashRouter
-   │  └─ AppRoutes
-   │     └─ AppShell         TopBar + Outlet + StatusBar + ToastViewport
-   │        ├─ HomePage
-   │        ├─ SkillsPage        /skills
-   │        ├─ CharactersPage    /characters
-   │        ├─ ComicStudioPage   /image
-   │        └─ NotFoundPage
-   └─ AboutDialog
+   └─ ErrorBoundary → ImageViewerProvider → RouterProvider（createHashRouter）
+      ├─ AboutDialog
+      └─ AppShell         AppRail + Outlet + ActivityPanel + StatusBar + ToastViewport
+         ├─ HomePage
+         ├─ CharactersPage    /characters
+         ├─ ComicStudioPage   /image
+         └─ NotFoundPage
 ```
 
 ## 目录与依赖方向
 
 ```
-skills/        项目 skill：<id>/SKILL.md + references/（构建时打包）
 src/
   app/          壳层：App、路由、布局、Provider、全局弹窗
   components/   components/ui 下的无业务组件
@@ -36,7 +32,7 @@ src/
   hooks/        React 流式消费 hooks，不依赖 store
   pages/        不属于具体业务的页面
   store/        跨模块 Zustand store
-  lib/          无 React 依赖的工具：DB、HTTP、错误、env 端点、OpenAI 客户端、skills 加载器、漫画草稿模型
+  lib/          无 React 依赖的工具：DB、HTTP、错误、env 端点、OpenAI 客户端、漫画草稿模型
   styles/       Tailwind 入口与 CSS 变量
 ```
 
@@ -48,7 +44,6 @@ src/
 - `hooks` 只依赖 React 与 `lib`；不依赖 store，跨 store 的组合由 feature 完成。
 - `features/<name>` 可以依赖 `components/ui`、`hooks`、`lib`、`store/appStore`（只做全局弹窗/toast 等 UI 动作）和自己的 store；不直接依赖另一个 feature 的内部文件。
 - 端点只从 `lib/endpoints.ts` 读，页面不可配置；不要在组件里直接读 `import.meta.env`。
-- 仓库根目录 `skills/` 是内容目录，只有 `lib/skills.ts` 通过 Vite glob 读取；不要从组件里直接 import Markdown。
 
 这些规则目前靠约定，没有自动校验。后续可加 dependency-cruiser 或 Biome 的 import 限制。
 
@@ -97,9 +92,9 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 
 端点配置不落库：端点和模型只从 env 读，API Key 由代理注入。角色卡仓储在 `lib/characters/repo.ts`，读取时用 `sanitizeCard` 修复旧记录，写入时卡片与图片在同一个事务提交，删除角色卡会一并清掉图片 Blob。
 
-角色卡记录当前 `schemaVersion 2`，新增 `style` 字段保存出图画风；IndexedDB 结构不变，旧记录读取时补空字符串。小红书链接由本地 Vite 中间件 `scripts/xhs-extract.mjs` 读取分享页和配图，配图转 data URL 后交给 `VITE_TEXT_*` 多模态模型分析；应用不直接跨域请求小红书。静态构建没有这个中间件，前端退回手动粘贴 JSON。
+角色卡记录当前 `schemaVersion 3`，新增 `style`（出图画风）和 `shots`（出图镜头），编辑页可以按镜头重新生成；IndexedDB 结构不变，旧记录读取时补空画风和空镜头。小红书链接由本地 Vite 中间件 `scripts/xhs-extract.mjs` 读取分享页和配图，配图转 data URL 后交给 `VITE_TEXT_*` 多模态模型分析；应用不直接跨域请求小红书。静态构建没有这个中间件，前端退回手动粘贴 JSON。
 
-生图草稿由 `lib/db/comicDraft.ts` 读写 `settings`，key 为 `comic-draft-v1`；只存已选图，不存全部候选，读取时用 `sanitizeComicDraft` 做宽松收窄，坏草稿回退默认值。
+`lib/db/comicDraft.ts` 在一个事务内写入 `comic-draft-v1` 和 `comic-position-v1`（页 ID、脚本或画布）。旧草稿没有位置时打开脚本页。写入串行，页面离开前提交待保存修改；读取失败不以空白草稿覆盖原稿。候选图保留在会话中，只有明确选用的图片才随草稿保存。
 
 加新表时：
 
@@ -110,20 +105,18 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 
 ## 路由
 
-使用 `HashRouter`。原因是静态托管不需要服务器 rewrite；代价是 URL 带 `#`。
+使用 `createHashRouter` + `RouterProvider`，支持 `useBlocker` 拦截站内链接与浏览器后退。原因是静态托管不需要服务器 rewrite；代价是 URL 带 `#`。
 
 当前路由：
 
 | 路径 | 组件 |
 | --- | --- |
 | `/` | `pages/HomePage.tsx` |
-| `/skills` | `features/skills/SkillsPage.tsx` |
-| `/ip` | 重定向到 `/characters` |
 | `/characters` | `features/characters/CharactersPage.tsx` |
 | `/image` | `features/comic/ComicStudioPage.tsx` |
 | `*` | `pages/NotFoundPage.tsx` |
 
-关于弹窗挂在 `App` 里，不属于任何路由；技能页在路由内，切换页面会卸载正在运行的流。
+关于弹窗挂在根布局内。
 
 要换成 `BrowserRouter` 时，需要同时给部署环境补 history fallback（GitHub Pages 需要 404.html 方案）。
 
@@ -138,11 +131,9 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 
 `lib/errors.ts` 定义 `AppError`（kind: network / http / timeout / aborted / storage / validation / unknown）和 `messageOf`。
 
-`lib/models.ts` 只依赖 `fetchJson`，请求 `{baseUrl}/models`，返回去重排序后的模型 ID。
+`lib/endpoints.ts` 暴露 `ENDPOINTS`（image / text 的 baseUrl 和 model）。这些值由 `vite.config.ts` 的 `__WORKBENCH_ENDPOINTS__` define 注入，页面只读；API Key 不在其中。
 
-`lib/endpoints.ts` 暴露 `ENDPOINTS`（image / text / garment 的 baseUrl 和 model）。这些值由 `vite.config.ts` 的 `__WORKBENCH_ENDPOINTS__` define 注入，页面只读；API Key 不在其中。
-
-开发/预览时 `vite.config.ts` 读取 `.env` 的 `RELAY_TARGET*` 和 `VITE_*_API_KEY`，把 `/api/relay`、`/api/relay-text`、`/api/relay-garment` 转发到对应上游，并按前缀截掉本地路径。代理会在 Node 侧给上游请求加 `Authorization`，Key 不进前端 bundle。代理只存在于 dev/preview，静态构建没有转发；上游 SSE 直接透传，不缓冲。更长、更具体的路径排在 `/api/relay` 之前，避免被宽前缀吃掉。
+开发/预览时 `vite.config.ts` 读取 `.env` 的 `RELAY_TARGET*` 和 `VITE_*_API_KEY`，把 `/api/relay`、`/api/relay-text` 转发到对应上游，并按前缀截掉本地路径。代理会在 Node 侧给上游请求加 `Authorization`，Key 不进前端 bundle。代理只存在于 dev/preview，静态构建没有转发；上游 SSE 直接透传，不缓冲。更长、更具体的路径排在 `/api/relay` 之前，避免被宽前缀吃掉。
 
 ### OpenAI 兼容客户端
 
@@ -166,7 +157,7 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 - 值为 `undefined` 的字段不下发；`extra` 最后合并，可覆盖默认请求体。
 - 图片有参考图时默认走 multipart `/images/edits`（字段 `image[]`，`input_fidelity=high`）；`referenceMode: 'generations'` 时退回 JSON `image: [dataUrl]`，由 `.env` 的 `VITE_IMAGE_REF_MODE` 控制。
 
-`hooks/useChatStream.ts` 与 `hooks/useImageStream.ts` 只做状态编排：累积增量、维护 partial 列表、处理取消与新请求覆盖；不直接读 env 或 store，端点由调用方传入。
+`hooks/useImageStream.ts` 只做状态编排：维护 partial 列表、处理取消与新请求覆盖；不直接读 env 或 store，端点由调用方传入。
 
 生图工具已按这个错误模型接入；后续业务沿用同一模型，不要在各业务里各自拼错误文案。
 
@@ -193,35 +184,15 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 - 画布一次渲染一页两格；页面条只切换已应用的分镜页，不做增删/排序/批量导出。`ComicDraft.pages` 是数组，后续加完整页面管理不需要迁移草稿。
 - 角色卡通过 `lib/characters` 的 `buildCharacterPrompt` 和 `getCharacterImage` 导入，不直接依赖 `features/characters`。
 
-### 项目 Skills
-
-`skills/` 是仓库根目录的内容目录，每个 skill 一个子目录：
-
-| 文件 | 作用 |
-| --- | --- |
-| `skills/<id>/SKILL.md` | frontmatter + 正文；正文作为 system prompt |
-| `skills/<id>/references/**/*.md` | 可选参考资料，页面勾选后追加到 system |
-| `skills/<id>/scripts/` | 只保留，不在浏览器执行 |
-
-约定：
-
-- `lib/skills.ts` 用 `import.meta.glob('/skills/*/SKILL.md', ...)` 构建时打包；references 用懒 glob，按需加载。
-- 只匹配一层 `skills/*/SKILL.md`，`examples/` 里的嵌套 SKILL.md 不会变成独立 skill。
-- frontmatter 标准字段是 `name` / `description` / `license` / `metadata.displayName`；项目扩展 `inputs` / `user` / `model` / `temperature` / `maxTokens`。
-- 页面 `features/skills` 用 `hooks/useChatStream` + `ENDPOINTS.text`；端点来自 `VITE_TEXT_*`，页面不可配置，Key 由代理注入。
-- 纯文本模式：不执行 `scripts/`，不提供搜索、子代理、文件写入。
-- 路由用 `React.lazy` 按需加载，把 `yaml` 和 SKILL.md 内容拆出首屏 chunk。
-
-已安装来源、commit 与许可见根目录 `skills/README.md`。
-
 ## UI 与样式
 
-- 设计 token 在 `styles/index.css` 的 `:root` 中，通过 `@theme inline` 映射为 Tailwind 颜色（`bg-panel`、`text-ink-2`、`border-line` 等）。
-- 配色是单一浅色的「摄影纸」：象牙纸底、银盐墨字、安全灯琥珀强调，`body` 底色叠一层细颗粒噪点（只铺页面底，卡片保持平滑）。没有深色模式，也不再读系统主题。
-- 纸面色块上的字用 `text-on-accent`，不要写 `text-white`；遮罩层用 `bg-scrim/*`，不要写 `bg-black/*`。新增这两类语义时优先扩 token，别落硬编码色。
+- 设计 token 在 `styles/index.css` 的 `:root` 中，通过 `@theme inline` 映射为 Tailwind 颜色（`bg-panel`、`text-ink-2`、`border-line`、`bg-canvas-paper` 等）。
+- 配色采用单一暗色的「Dark Studio（暗房工作室）」：深炭底（`#0f1115`）、悬浮墨灰层（`#161920`）、暗房安全灯琥珀（`#f0883e`），而成片画布保持纸白（`--canvas-paper`），让图像作品成为唯一高光焦点。
+- 色块强调底上的字用 `text-on-accent`，不要写硬编码黑白；遮罩层用 `bg-scrim/*`，不要写 `bg-black/*`。新增语义时优先扩 token，别落硬编码色。
+- 外层导航采用左侧窄边栏 `AppRail`（移动端自动退化为顶栏）配合底部路由感知的 `StatusBar`。
 - `components/ui` 提供 Button、IconButton、Input、Textarea、Select、Field、Badge、Spinner、EmptyState、Modal。
 - 类名统一用 `lib/cn.ts` 的 `cn()` 合并。
-- `Modal` 用 portal 渲染，处理 Esc、点击遮罩、初始焦点、焦点恢复和 body 滚动锁定。
+- `Modal` 用 portal 渲染，处理 Esc、Tab 焦点环绕（Focus Trap）、点击遮罩、初始焦点、焦点恢复和 body 滚动锁定。
 
 新增组件时优先放进 `components/ui`，带业务语义的组件放进对应 feature。
 
@@ -232,7 +203,7 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 1. 建目录：`features/xxx/XxxPage.tsx`、`features/xxx/index.ts`。
 2. 需要状态时建 `features/xxx/useXxxStore.ts`，只依赖 `lib`。
 3. 在 `app/router.tsx` 注册路由。
-4. 在 `app/layout/TopBar.tsx` 的 `NAV_ITEMS` 加入口。
+4. 在 `app/layout/AppRail.tsx` 的 `NAV_ITEMS` 加入口。
 5. 需要持久化时，在 `lib/db` 加 repository，并按上面的步骤升 DB 版本。
 6. 需要调用模型时，用 `lib/openai` + `lib/endpoints.ts`；不要在 feature 里读 `import.meta.env` 或拼端点。
 
@@ -245,21 +216,19 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 | pnpm | 安装快、严格依赖树，避免幽灵依赖 |
 | Biome 替代 ESLint + Prettier | 一个工具完成 lint、format、import 排序，配置更少 |
 | Zustand 而不是手写 store | 省掉 subscribe / selector / equality 样板，便于按领域拆分 |
-| HashRouter | 静态部署零配置；以后需要干净 URL 再换 |
+| createHashRouter | 静态部署零配置；以后需要干净 URL 再换 |
 | 端点只读 env | 端点、模型、Key 都由 `.env` 管理，避免页面状态和多来源；baseUrl/model 用 define 注入，Key 只在代理里注入 |
 | 暂不引入测试框架 | 本轮只验证工具链和壳；测试在第一个业务接入时补 |
 | 不做生产 relay | 纯静态部署没有同源转发；开发/预览用 Vite proxy 按 `RELAY_TARGET*` 转发并注入 Key |
-| Skills 用目录式 SKILL.md | 兼容社区 agent skill；references 按需加载，scripts 只在仓库保留 |
 | 标题在应用内排版 | 图片模型画中文不可控；文字层可以改字不改图，导出时再合成 |
 | 参考图默认走 `/images/edits` | 角色一致性靠参考图；只接受 JSON image 的中转用 `VITE_IMAGE_REF_MODE=generations` 兜底 |
 
 ## 当前缺口
 
-- 没有测试。`typecheck` 和 Biome 只覆盖类型与静态规则，env 端点、路由和主题没有自动化回归。
+- 离线测试覆盖操作链路与状态转换，不替代真实模型兼容性验证。
 - 没有自动依赖边界校验，目录规则靠约定。
 - 页面不能切换端点；修改 `.env` 后需要重启 dev server（`define` 在启动时取值）。
 - 生产环境仍受 CORS 与鉴权限制；开发/预览用 `/api/relay*` 代理并注入 Key，静态部署没有。
-- Skills 只做纯文本提示词执行；不执行 `scripts/`，不提供搜索、子代理或文件写入。
 - 生图一次只导出一页两格；多页批量导出、产品图层、局部重绘和长文自动拆页还没接。
 - 生图草稿和角色卡只存在当前浏览器；换设备不同步，也没有导出/导入。
 - 弹窗状态只在内存；生图草稿和角色卡在 IndexedDB，刷新可恢复。

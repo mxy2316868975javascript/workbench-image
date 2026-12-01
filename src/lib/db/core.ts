@@ -66,6 +66,9 @@ export function getDB(): Promise<IDBPDatabase<WorkbenchDB>> {
       terminated() {
         dbPromise = null
       },
+    }).catch((error) => {
+      dbPromise = null
+      throw error
     })
   }
   return dbPromise

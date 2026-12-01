@@ -43,11 +43,11 @@ export function ImportDialog({ onClose, onParsed }: ImportDialogProps) {
 
     const link = url.trim()
     if (!link) {
-      setError('先粘贴小红书链接')
+      setError('先粘贴小红书分享链接')
       return
     }
     if (!configured) {
-      setError('先在 .env 配置 VITE_TEXT_BASE_URL、VITE_TEXT_MODEL 和 RELAY_TARGET_TEXT')
+      setError('先在 .env 配置 VITE_TEXT_BASE_URL 与 VITE_TEXT_MODEL')
       return
     }
 
@@ -98,8 +98,8 @@ export function ImportDialog({ onClose, onParsed }: ImportDialogProps) {
   return (
     <Modal
       open
-      title="从链接创建角色卡"
-      description="只贴小红书链接，本地读取笔记和配图，视觉模型提取角色卡。"
+      title="从链接提取角色卡"
+      description="粘贴小红书链接，自动读取配图并提取角色比例、色板与画风。"
       onClose={close}
       widthClassName="max-w-xl"
       footer={
@@ -114,13 +114,13 @@ export function ImportDialog({ onClose, onParsed }: ImportDialogProps) {
             disabled={!url.trim() || !configured}
             leftIcon={<Sparkles className="h-3.5 w-3.5" />}
           >
-            {busy ? '分析中…' : '读取并分析'}
+            {busy ? '分析中…' : '读取并提取'}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
-        <Field label="小红书链接" htmlFor="xhs-url" hint="支持 xhslink.cn、xhslink.com 和 xiaohongshu.com 的分享链接">
+        <Field label="小红书分享链接" htmlFor="xhs-url" hint="支持 xhslink.cn、xhslink.com 与 xiaohongshu.com">
           <Input
             id="xhs-url"
             value={url}
@@ -134,40 +134,37 @@ export function ImportDialog({ onClose, onParsed }: ImportDialogProps) {
         </Field>
 
         {!configured ? (
-          <p className="rounded-lg border border-line bg-warn-soft px-3 py-2 text-[11px] leading-5 text-warn">
-            文本端点未配置，无法做视觉分析。请在 .env 设置 VITE_TEXT_BASE_URL、VITE_TEXT_MODEL，以及 RELAY_TARGET_TEXT
-            和 VITE_TEXT_API_KEY。
+          <p className="rounded-xl border border-warn/35 bg-warn-soft px-3 py-2 text-xs text-warn">
+            文本端点未配置：请在 .env 设置 VITE_TEXT_BASE_URL 与 VITE_TEXT_MODEL。
           </p>
         ) : null}
 
         {error ? (
-          <p className="rounded-lg border border-line bg-danger-soft px-3 py-2 text-[11px] leading-5 text-danger">
-            {error}
-          </p>
+          <p className="rounded-xl border border-danger/35 bg-danger-soft px-3 py-2 text-xs text-danger">{error}</p>
         ) : null}
 
         {busy ? (
-          <div className="space-y-2 rounded-lg border border-line bg-subtle/30 px-3 py-2">
-            <div className="flex items-center gap-2 text-[11px] text-ink-2">
+          <div className="space-y-2 rounded-xl border border-line bg-bg/60 px-3.5 py-3">
+            <div className="flex items-center gap-2 text-xs text-ink">
               <Spinner className="h-3.5 w-3.5" />
-              {phase === 'extracting' ? '正在读取笔记和配图…' : '正在分析配图，提取角色卡…'}
+              {phase === 'extracting' ? '第 1/2 步：读取笔记与配图…' : '第 2/2 步：多模态视觉提取角色设定…'}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge tone={phase === 'extracting' ? 'accent' : 'success'}>1 读取笔记</Badge>
               <Badge tone={phase === 'analyzing' ? 'accent' : 'muted'}>2 视觉分析</Badge>
-              <Badge>3 确认字段</Badge>
+              <Badge>3 确认保存</Badge>
             </div>
           </div>
         ) : null}
 
-        <details className="rounded-lg border border-line bg-subtle/30 px-3 py-2">
-          <summary className="cursor-pointer text-[11px] text-ink-2">手动粘贴分析 JSON</summary>
-          <div className="mt-2 space-y-2">
+        <details className="rounded-xl border border-line bg-bg/50 px-3.5 py-2.5">
+          <summary className="cursor-pointer text-xs text-ink-2">离线或静态环境：手动粘贴 JSON</summary>
+          <div className="mt-2.5 space-y-2.5">
             <Textarea
               value={manualRaw}
               onChange={(event) => setManualRaw(event.target.value)}
               placeholder={'{\n  "character": {...},\n  "style": "...",\n  "shots": [...]\n}'}
-              className="min-h-40 font-mono text-[11px] leading-5"
+              className="min-h-36 font-mono text-[11px] leading-5"
               spellCheck={false}
             />
             <div className="flex flex-wrap items-center gap-2">
@@ -182,14 +179,10 @@ export function ImportDialog({ onClose, onParsed }: ImportDialogProps) {
               >
                 填入示例
               </Button>
-              <span className="text-[11px] text-ink-3">character + style + shots，1 到 {MAX_IMPORT_SHOTS} 个镜头</span>
+              <span className="text-[11px] text-ink-3">最多 {MAX_IMPORT_SHOTS} 个镜头</span>
             </div>
           </div>
         </details>
-
-        <p className="text-[11px] leading-5 text-ink-3">
-          读取笔记和下载配图在本地 dev/preview 服务完成；静态部署没有这个接口，只能用手动 JSON。
-        </p>
       </div>
     </Modal>
   )

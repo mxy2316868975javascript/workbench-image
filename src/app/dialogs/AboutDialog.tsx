@@ -1,31 +1,36 @@
 import { Modal } from '@/components/ui'
+import { describeEndpoint, ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
 import { APP_NAME, APP_VERSION } from '@/lib/env'
 import { useAppStore } from '@/store/appStore'
-
-const FACTS: Array<[string, string]> = [
-  ['定位', '本地优先的 AI 生图工作台骨架'],
-  ['技术栈', 'React 19 / Vite / TypeScript / Tailwind 4 / Zustand'],
-  ['路由', 'HashRouter（静态托管零配置）'],
-  ['存储', 'IndexedDB：settings、角色卡与生图草稿'],
-]
 
 export function AboutDialog() {
   const open = useAppStore((state) => state.dialog === 'about')
   const closeDialog = useAppStore((state) => state.closeDialog)
 
+  const rows: Array<[string, string]> = [
+    ['图片端点', `${describeEndpoint(ENDPOINTS.image.baseUrl)} · ${ENDPOINTS.image.model || '未配置'}`],
+    ['文本端点', `${describeEndpoint(ENDPOINTS.text.baseUrl)} · ${ENDPOINTS.text.model || '未配置'}`],
+    ['参考图模式', ENDPOINTS.image.refMode],
+    ['本地存储', 'IndexedDB（角色卡、参考图、漫画草稿自动保存）'],
+  ]
+
+  const allReady = isEndpointConfigured(ENDPOINTS.image) && isEndpointConfigured(ENDPOINTS.text)
+
   return (
-    <Modal open={open} title="关于" description={`${APP_NAME} v${APP_VERSION}`} onClose={closeDialog}>
-      <dl className="grid grid-cols-[72px_1fr] gap-y-2.5 text-xs">
-        {FACTS.map(([label, value]) => (
-          <div key={label} className="col-span-2 grid grid-cols-subgrid">
+    <Modal open={open} title={APP_NAME} description={`版本 v${APP_VERSION}`} onClose={closeDialog}>
+      <dl className="grid grid-cols-[84px_1fr] gap-y-3 text-xs">
+        {rows.map(([label, value]) => (
+          <div key={label} className="col-span-2 grid grid-cols-subgrid items-baseline">
             <dt className="text-ink-3">{label}</dt>
-            <dd className="text-ink-2">{value}</dd>
+            <dd className="break-all text-ink-2">{value}</dd>
           </div>
         ))}
       </dl>
-      <p className="mt-5 border-t border-line pt-3 text-[11px] leading-5 text-ink-3">
-        技能运行页、角色卡资产库和生图工具已可用；端点来自 .env，任务队列、产品图层与批量导出尚未接入。
-      </p>
+      {!allReady ? (
+        <p className="mt-4 rounded-lg border border-warn/30 bg-warn-soft px-3 py-2 text-[11px] leading-5 text-warn">
+          部分模型端点未就绪，请在项目根目录 `.env` 配置后重启开发服。
+        </p>
+      ) : null}
     </Modal>
   )
 }

@@ -1,7 +1,6 @@
 import { getDB } from '../db/core'
 import { AppError } from '../errors'
 import { normalizeDraft } from './draft'
-import { EXAMPLE_CHARACTERS } from './examples'
 import { CARD_SCHEMA_VERSION, type CharacterCard, type CharacterImageRecord, type SaveCharacterInput } from './types'
 import { sanitizeCard, validateDraft } from './validate'
 
@@ -201,26 +200,6 @@ export async function setCharacterFlags(
   await cards.put(next)
   await tx.done
   return next
-}
-
-/** 空库时写入示例角色卡，返回实际写入数量。 */
-export async function seedExampleCharacters(): Promise<number> {
-  const db = await getDB()
-  const count = await db.count('characters')
-  if (count > 0) return 0
-
-  for (const draft of EXAMPLE_CHARACTERS) {
-    await saveCharacter({
-      id: null,
-      draft,
-      cover: null,
-      removeCover: false,
-      addReferences: [],
-      removeReferenceIds: [],
-    })
-  }
-
-  return EXAMPLE_CHARACTERS.length
 }
 
 export async function getCharacterImage(id: string): Promise<CharacterImageRecord | null> {

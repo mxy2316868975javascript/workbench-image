@@ -1,0 +1,163 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useBlocker } from 'react-router-dom'
+import { type ComicDraft, createDefaultComicDraft } from '@/lib/comic'
+import { type ComicPosition, loadComicWorkspace, saveComicDraft } from '@/lib/db/comicDraft'
+import { messageOf } from '@/lib/errors'
+
+interface Snapshot {
+  draft: ComicDraft
+  position: ComicPosition
+}
+type SaveState = 'clean' | 'saving' | 'saved' | 'failed'
+
+export function useComicWorkspace(running: boolean, stop: () => void) {
+  const [snapshot, setSnapshot] = useState<Snapshot>(() => ({
+    draft: createDefaultComicDraft(),
+    position: { tab: 'script', pageId: 'page-1' },
+  }))
+  const latest = useRef(snapshot)
+  const persisted = useRef(snapshot)
+  const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const [saveState, setSaveState] = useState<SaveState>('clean')
+  const [saveError, setSaveError] = useState('')
+  const mounted = useRef(false)
+  const timer = useRef<number | undefined>(undefined)
+  const writing = useRef<Promise<boolean> | null>(null)
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 手动重试读取需要重新打开工作区。
+  useEffect(() => {
+    mounted.current = true
+    let active = true
+    void loadComicWorkspace()
+      .then(({ draft, position }) => {
+        if (!active) return
+        const initial = draft ?? createDefaultComicDraft()
+        const pageId =
+          initial.pages.find((page) => page.id === position?.pageId)?.id ?? initial.pages[0]?.id ?? 'page-1'
+        const value = { draft: initial, position: { tab: position?.tab ?? 'script', pageId } }
+        latest.current = persisted.current = value
+        setSnapshot(value)
+        setSaveState(draft ? 'saved' : 'clean')
+        setLoaded(true)
+      })
+      .catch((error) => {
+        if (active) setLoadError(messageOf(error))
+      })
+    return () => {
+      active = mounted.current = false
+      window.clearTimeout(timer.current)
+    }
+  }, [attempt])
+
+  // 一次只写一份；写入过程中继续编辑，就在提交后再写最新快照。
+  const flush = useCallback((): Promise<boolean> => {
+    window.clearTimeout(timer.current)
+    if (writing.current) return writing.current
+    if (latest.current === persisted.current) return Promise.resolve(true)
+    setSaveState('saving')
+    const drain = async () => {
+      try {
+        while (latest.current !== persisted.current) {
+          const value = latest.current
+          await saveComicDraft(value.draft, value.position)
+          persisted.current = value
+        }
+        if (mounted.current) {
+          setSaveState('saved')
+          setSaveError('')
+        }
+        return true
+      } catch (error) {
+        if (mounted.current) {
+          setSaveError(messageOf(error))
+          setSaveState('failed')
+        }
+        return false
+      } finally {
+        writing.current = null
+      }
+    }
+    writing.current = drain()
+    return writing.current
+  }, [])
+
+  const edit = (next: Snapshot) => {
+    if (!loaded) return
+    latest.current = next
+    setSnapshot(next)
+    setSaveState('saving')
+    setSaveError('')
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(flush, 800)
+  }
+  const setDraft = (recipe: (current: ComicDraft) => ComicDraft) => {
+    const current = latest.current
+    const draft = recipe(current.draft)
+    if (draft === current.draft) return
+    const pageId = draft.pages.some((page) => page.id === current.position.pageId)
+      ? current.position.pageId
+      : (draft.pages[0]?.id ?? 'page-1')
+    edit({ draft, position: { ...current.position, pageId } })
+  }
+  const setPosition = (patch: Partial<ComicPosition>) => {
+    const current = latest.current
+    const position = { ...current.position, ...patch }
+    if (position.pageId !== current.position.pageId || position.tab !== current.position.tab)
+      edit({ ...current, position })
+  }
+
+  const blocker = useBlocker(() => running || latest.current !== persisted.current)
+  const [leaveFailed, setLeaveFailed] = useState(false)
+  const leaving = useRef(false)
+  const leave = useCallback(async () => {
+    if (blocker.state !== 'blocked' || leaving.current) return
+    leaving.current = true
+    const ok = await flush()
+    leaving.current = false
+    if (ok) blocker.proceed()
+    else setLeaveFailed(true)
+  }, [blocker, flush])
+  useEffect(() => {
+    if (blocker.state === 'blocked' && !running && !leaveFailed) void leave()
+  }, [blocker.state, running, leaveFailed, leave])
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (!running && latest.current === persisted.current) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [running])
+
+  return {
+    ...snapshot,
+    loaded,
+    loadError,
+    retryLoad: () => {
+      setLoadError('')
+      setAttempt((v) => v + 1)
+    },
+    saveState,
+    saveError,
+    flush,
+    setDraft,
+    setPosition,
+    departure:
+      blocker.state === 'blocked' && (running || leaveFailed)
+        ? {
+            failed: leaveFailed,
+            stay: () => {
+              blocker.reset()
+              setLeaveFailed(false)
+            },
+            leave: () => {
+              if (running) stop()
+              void leave()
+            },
+          }
+        : null,
+  }
+}

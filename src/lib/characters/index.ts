@@ -1,4 +1,4 @@
-export { draftFromCard, emptyCharacterDraft, normalizeDraft } from './draft'
+export { createDefaultShots, draftFromCard, normalizeDraft, withDefaultShots } from './draft'
 export {
   appendSourceNote,
   type CharacterImport,
@@ -18,7 +18,6 @@ export {
   getCharacterImage,
   listCharacters,
   saveCharacter,
-  seedExampleCharacters,
   setCharacterFlags,
 } from './repo'
 export type {
@@ -26,6 +25,7 @@ export type {
   CharacterColor,
   CharacterDraft,
   CharacterImageRecord,
+  CharacterShot,
   PreparedImage,
   SaveCharacterInput,
 } from './types'
@@ -34,6 +34,7 @@ export {
   MAX_LOCKS,
   MAX_PALETTE,
   MAX_REFERENCES,
+  MAX_SHOTS,
   MAX_TAGS,
   NAME_MAX_LENGTH,
   STYLE_MAX_LENGTH,

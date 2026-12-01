@@ -1,7 +1,8 @@
-import { ImagePlus, Trash2 } from 'lucide-react'
+import { ImagePlus, Maximize2, Trash2 } from 'lucide-react'
 import { type ChangeEvent, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Badge, Button, Field, IconButton, Input, Select, Textarea } from '@/components/ui'
+import { useImageViewer } from '@/components/image-viewer'
+import { Button, Field, IconButton, Select, Textarea } from '@/components/ui'
 import {
   buildCharacterPrompt,
   getCharacterImage,
@@ -9,6 +10,7 @@ import {
   type CharacterCard as StoredCharacter,
 } from '@/lib/characters'
 import type { ComicCharacter } from '@/lib/comic'
+import { previewCharacterImport, type ReferenceChoice } from '@/lib/comicCharacterImport'
 import { messageOf } from '@/lib/errors'
 import { blobToDataUrl, fileToDataUrl } from '@/lib/image-data'
 import type { ImageReferenceMode } from '@/lib/openai'
@@ -19,11 +21,24 @@ interface ComicCharacterCardProps {
   onChange: (patch: Partial<ComicCharacter>) => void
 }
 
-export function ComicCharacterCard({ character, refMode, onChange }: ComicCharacterCardProps) {
+export function ComicCharacterCard({ character, onChange }: ComicCharacterCardProps) {
   const inputRef = useRef<HTMLInputElement>(null)
+  const viewer = useImageViewer()
   const [error, setError] = useState<string | null>(null)
   const [library, setLibrary] = useState<StoredCharacter[]>([])
   const [importing, setImporting] = useState(false)
+  const [selected, setSelected] = useState('')
+  const [source, setSource] = useState<ComicCharacter | null>(null)
+  const [choice, setChoice] = useState<ReferenceChoice>('auto')
+  const request = useRef(0)
+  const upload = useRef(0)
+  const patch = source ? previewCharacterImport(character, source, choice) : {}
+  const differences = [
+    patch.description !== undefined && '替换角色描述',
+    patch.style !== undefined && '替换画风',
+    patch.referenceDataUrl !== undefined &&
+      (patch.referenceDataUrl ? (character.referenceDataUrl ? '替换参考图' : '添加参考图') : '移除参考图'),
+  ].filter(Boolean)
 
   useEffect(() => {
     let cancelled = false
@@ -36,6 +51,8 @@ export function ComicCharacterCard({ character, refMode, onChange }: ComicCharac
       })
     return () => {
       cancelled = true
+      request.current++
+      upload.current++
     }
   }, [])
 
@@ -44,21 +61,26 @@ export function ComicCharacterCard({ character, refMode, onChange }: ComicCharac
     event.target.value = ''
     if (!file) return
 
+    const token = ++upload.current
     setError(null)
     try {
       const dataUrl = await fileToDataUrl(file)
-      onChange({ referenceDataUrl: dataUrl })
+      if (token === upload.current) onChange({ referenceDataUrl: dataUrl })
     } catch (uploadError) {
-      setError(messageOf(uploadError))
+      if (token === upload.current) setError(messageOf(uploadError))
     }
   }
 
   const handleImport = async (id: string) => {
+    const token = ++request.current
+    setSelected(id)
+    setSource(null)
+    setChoice('auto')
+    setError(null)
+    setImporting(Boolean(id))
     const card = library.find((item) => item.id === id)
     if (!card) return
 
-    setImporting(true)
-    setError(null)
     try {
       const description = buildCharacterPrompt(card)
       const imageId = card.referenceImageIds[0] ?? card.coverImageId
@@ -69,125 +91,159 @@ export function ComicCharacterCard({ character, refMode, onChange }: ComicCharac
         if (image) referenceDataUrl = await blobToDataUrl(image.blob)
       }
 
-      onChange({ description, referenceDataUrl })
+      if (token === request.current) setSource({ description, style: card.style, referenceDataUrl })
     } catch (importError) {
-      setError(messageOf(importError))
+      if (token === request.current) setError(messageOf(importError))
     } finally {
-      setImporting(false)
+      if (token === request.current) setImporting(false)
     }
   }
 
   return (
-    <section className="space-y-4 rounded-xl border border-line bg-panel p-4">
-      <header className="space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-semibold text-ink">角色与画风</h2>
-          <Badge tone={character.referenceDataUrl ? 'success' : 'muted'}>
-            {character.referenceDataUrl ? '参考图已就绪' : '无参考图'}
-          </Badge>
-        </div>
-        <p className="text-[11px] leading-5 text-ink-3">
-          这段会拼进每一格的 prompt。参考图走 {refMode === 'edits' ? '/images/edits' : 'JSON image 数组'}
-          ，建议用干净的角色定妆图。
-        </p>
-      </header>
-
-      <div className="rounded-lg border border-line bg-subtle/30 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-medium text-ink">从角色卡导入</p>
-          <Badge>{library.length} 个</Badge>
-        </div>
-
+    <div className="space-y-3.5 rounded-xl border border-line bg-bg/50 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-ink">角色设定与参考图</span>
         {library.length > 0 ? (
-          <Select
-            className="mt-2 h-8"
-            aria-label="从角色卡导入"
-            value=""
-            disabled={importing}
-            onChange={(event) => {
-              if (event.target.value) void handleImport(event.target.value)
-            }}
-          >
-            <option value="">{importing ? '导入中…' : '选择角色…'}</option>
-            {library.map((card) => (
-              <option key={card.id} value={card.id}>
-                {card.name}
-                {card.archived === 1 ? '（归档）' : ''}
-              </option>
-            ))}
-          </Select>
+          <div className="w-48">
+            <Select
+              className="h-8 text-xs"
+              aria-label="从角色卡导入"
+              value={selected}
+              onChange={(event) => {
+                void handleImport(event.target.value)
+              }}
+            >
+              <option value="">{importing ? '导入中…' : `从角色卡载入 (${library.length})`}</option>
+              {library.map((card) => (
+                <option key={card.id} value={card.id}>
+                  {card.name}
+                  {card.archived === 1 ? '（归档）' : ''}
+                </option>
+              ))}
+            </Select>
+          </div>
         ) : (
-          <p className="mt-1 text-[11px] leading-4 text-ink-3">
-            角色卡里还没有角色。
-            <Link to="/characters" className="text-accent hover:underline">
-              去创建
-            </Link>
-          </p>
+          <Link to="/characters" className="text-xs text-accent hover:underline">
+            去角色库提取 →
+          </Link>
         )}
-
-        <p className="mt-1 text-[11px] leading-4 text-ink-3">导入会覆盖角色设定和参考图，不会反向修改角色卡。</p>
       </div>
 
-      <Field label="角色设定" htmlFor="comic-character-description">
-        <Textarea
-          id="comic-character-description"
-          className="min-h-24 text-xs leading-5"
-          value={character.description}
-          onChange={(event) => onChange({ description: event.target.value })}
-          placeholder="白色鹅，橘色喙；男生穿青绿色衬衫和紫色领带；女生戴粉色蝴蝶结…"
-        />
-      </Field>
+      {importing ? (
+        <p role="status" className="text-xs text-ink-2">
+          正在读取角色卡…
+        </p>
+      ) : null}
+      {source && (differences.length > 0 || character.referenceDataUrl || source.referenceDataUrl) ? (
+        <section aria-label="载入预览" className="space-y-2 rounded-xl border border-line p-3 text-xs text-ink-2">
+          <p role="status">
+            {differences.length ? differences.join('；') : '没有改动'}。
+            {!source.referenceDataUrl && '所选角色没有参考图。'}
+            {character.referenceDataUrl && patch.referenceDataUrl === undefined && '保留现有参考图。'}
+          </p>
+          {(character.referenceDataUrl || source.referenceDataUrl) && (
+            <Select
+              aria-label="导入时的参考图处理"
+              value={choice}
+              onChange={(event) => setChoice(event.target.value as ReferenceChoice)}
+            >
+              <option value="auto">{character.referenceDataUrl ? '保留现有参考图' : '使用角色卡参考图'}</option>
+              {source.referenceDataUrl &&
+                character.referenceDataUrl &&
+                source.referenceDataUrl !== character.referenceDataUrl && (
+                  <option value="replace">使用角色卡参考图</option>
+                )}
+              {character.referenceDataUrl ? (
+                <option value="remove">移除现有参考图</option>
+              ) : (
+                <option value="keep">不载入参考图</option>
+              )}
+            </Select>
+          )}
+          <div className="flex gap-2">
+            <Button className="min-h-11" variant="ghost" onClick={() => void handleImport('')}>
+              取消
+            </Button>
+            {differences.length > 0 && (
+              <Button
+                className="min-h-11"
+                onClick={() => {
+                  if ('referenceDataUrl' in patch) upload.current++
+                  onChange(patch)
+                  void handleImport('')
+                }}
+              >
+                应用角色
+              </Button>
+            )}
+          </div>
+        </section>
+      ) : null}
 
-      <Field label="画风" htmlFor="comic-character-style">
-        <Textarea
-          id="comic-character-style"
-          className="min-h-20 text-xs leading-5"
-          value={character.style}
-          onChange={(event) => onChange({ style: event.target.value })}
-          placeholder="手绘情感漫画，彩色铅笔和水彩质感，奶油色背景，粗黑描边…"
-        />
-      </Field>
-
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-medium text-ink">角色参考图</p>
-          <span className="text-[11px] text-ink-3">PNG / JPEG / WebP</span>
-        </div>
-
-        <div className="flex items-center gap-3">
-          {character.referenceDataUrl ? (
-            <div className="relative">
-              <img
-                src={character.referenceDataUrl}
-                alt="角色参考图"
-                className="h-20 w-20 rounded-lg border border-line object-cover"
-              />
+      <div className="flex items-center gap-3">
+        {character.referenceDataUrl ? (
+          <div className="relative shrink-0">
+            <img
+              src={character.referenceDataUrl}
+              alt="角色参考图"
+              className="h-18 w-18 rounded-xl border border-line object-cover"
+            />
+            <div className="absolute bottom-1 right-1">
               <IconButton
                 size="sm"
-                label="移除参考图"
-                className="absolute -top-2 -right-2 h-6 w-6 bg-panel"
-                onClick={() => onChange({ referenceDataUrl: null })}
+                label="预览参考图"
+                className="h-6 w-6 border-transparent bg-scrim/75 text-ink"
+                onClick={() =>
+                  viewer.open(
+                    [
+                      {
+                        id: 'comic-character-reference',
+                        src: character.referenceDataUrl as string,
+                        title: '角色参考图',
+                        alt: '角色参考图',
+                        downloadName: '角色参考图',
+                      },
+                    ],
+                    0,
+                  )
+                }
               >
-                <Trash2 className="h-3 w-3" />
+                <Maximize2 className="h-3 w-3" />
               </IconButton>
             </div>
-          ) : (
-            <div className="flex h-20 w-20 items-center justify-center rounded-lg border border-dashed border-line text-ink-3">
-              <ImagePlus className="h-5 w-5" />
-            </div>
-          )}
-
-          <div className="space-y-1.5">
-            <Button
+            <IconButton
               size="sm"
-              variant="secondary"
-              onClick={() => inputRef.current?.click()}
-              leftIcon={<ImagePlus className="h-3.5 w-3.5" />}
+              label="移除参考图"
+              className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-panel hover:text-danger"
+              onClick={() => {
+                upload.current++
+                onChange({ referenceDataUrl: null })
+              }}
             >
-              {character.referenceDataUrl ? '更换参考图' : '上传参考图'}
-            </Button>
-            <p className="text-[11px] leading-4 text-ink-3">会自动压到最长边 1536，转成 JPEG。</p>
+              <Trash2 className="h-2.5 w-2.5" />
+            </IconButton>
           </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            className="flex h-18 w-18 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line text-ink-3 transition-colors hover:border-accent/50 hover:text-ink"
+          >
+            <ImagePlus className="h-4 w-4" />
+            <span className="text-[10px]">参考图</span>
+          </button>
+        )}
+
+        <div className="space-y-1">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => inputRef.current?.click()}
+            leftIcon={<ImagePlus className="h-3.5 w-3.5" />}
+          >
+            {character.referenceDataUrl ? '更换参考图' : '上传参考图'}
+          </Button>
+          <p className="text-[11px] text-ink-3">锁定角色长相与配色（PNG/JPEG/WebP）</p>
         </div>
 
         <input
@@ -197,13 +253,29 @@ export function ComicCharacterCard({ character, refMode, onChange }: ComicCharac
           className="hidden"
           onChange={handleFile}
         />
-
-        {error ? <p className="text-[11px] text-danger">{error}</p> : null}
       </div>
 
-      <Field label="生成尺寸" hint="每格固定 1536×1024（3:2），画布按两格竖排裁切。">
-        <Input value="1536 × 1024" readOnly disabled />
+      {error ? <p className="text-xs text-danger">{error}</p> : null}
+
+      <Field label="角色描述" htmlFor="comic-character-description">
+        <Textarea
+          id="comic-character-description"
+          className="min-h-20 text-xs leading-5"
+          value={character.description}
+          onChange={(event) => onChange({ description: event.target.value })}
+          placeholder="白色鹅，橘色喙；男生穿青绿色衬衫和紫色领带…"
+        />
       </Field>
-    </section>
+
+      <Field label="画面画风" htmlFor="comic-character-style">
+        <Textarea
+          id="comic-character-style"
+          className="min-h-16 text-xs leading-5"
+          value={character.style}
+          onChange={(event) => onChange({ style: event.target.value })}
+          placeholder="手绘情感漫画，彩色铅笔和水彩质感，奶油色背景，粗黑描边…"
+        />
+      </Field>
+    </div>
   )
 }

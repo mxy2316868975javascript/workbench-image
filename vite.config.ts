@@ -13,7 +13,6 @@ const rootDir = fileURLToPath(new URL('.', import.meta.url))
 const RELAY_ROUTES: Array<{ prefix: string; targetKey: string; authKey: string }> = [
   // 更长、更具体的路径必须排在 /api/relay 之前
   { prefix: '/api/relay-text', targetKey: 'RELAY_TARGET_TEXT', authKey: 'VITE_TEXT_API_KEY' },
-  { prefix: '/api/relay-garment', targetKey: 'RELAY_TARGET_GARMENT', authKey: 'VITE_GARMENT_API_KEY' },
   { prefix: '/api/relay', targetKey: 'RELAY_TARGET', authKey: 'VITE_DEFAULT_API_KEY' },
 ]
 
@@ -47,7 +46,6 @@ function buildEndpoints(env: Record<string, string>) {
   return {
     image: { baseUrl: read('VITE_DEFAULT_BASE_URL'), model: read('VITE_DEFAULT_MODEL'), refMode },
     text: { baseUrl: read('VITE_TEXT_BASE_URL'), model: read('VITE_TEXT_MODEL') },
-    garment: { baseUrl: read('VITE_GARMENT_BASE_URL'), model: read('VITE_GARMENT_MODEL') },
   }
 }
 

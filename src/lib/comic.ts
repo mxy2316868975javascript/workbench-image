@@ -96,7 +96,14 @@ export interface StoryboardPage {
   panels: [StoryboardPanel, StoryboardPanel]
 }
 
+export const SCRIPT_STAGES = ['source', 'brief', 'beats', 'pagePlan', 'storyboard'] as const
+export type ScriptStage = (typeof SCRIPT_STAGES)[number]
+export type ReviewableStep = Exclude<ScriptStage, 'source'>
+export type ScriptReview = Partial<Record<ReviewableStep, ScriptStage>>
+
 export interface ComicScript {
+  /** 仅记录待复核的步骤及原因，兼容没有该字段的 v1 草稿。 */
+  stale?: ScriptReview
   source: string
   brief: ContentBrief | null
   beats: StoryBeat[]
@@ -219,8 +226,8 @@ export function pagesFromStoryboard(storyboard: StoryboardPage[], existingPages:
   const usedIds = new Set<string>()
 
   return storyboard.map((page, pageIndex) => {
-    const existing = existingById.get(page.pageId) ?? existingPages[pageIndex]
     const pageId = uniqueId(page.pageId, `page-${pageIndex + 1}`, usedIds)
+    const existing = pageId === page.pageId ? existingById.get(pageId) : undefined
 
     const panels = [0, 1].map((panelIndex) => {
       const storyboardPanel = page.panels[panelIndex]
@@ -392,7 +399,15 @@ function sanitizeStoryboard(raw: unknown, pagePlan: PagePlanItem[]): StoryboardP
 function sanitizeScript(raw: unknown): ComicScript {
   const record = asRecord(raw)
   const pagePlan = sanitizePagePlan(record?.pagePlan)
+  const rawStale = asRecord(record?.stale)
+  const stale: ScriptReview = {}
+  for (const [index, step] of SCRIPT_STAGES.entries()) {
+    if (step === 'source') continue
+    const reason = SCRIPT_STAGES.slice(0, index).find((stage) => stage === rawStale?.[step])
+    if (reason) stale[step] = reason
+  }
   return {
+    ...(Object.keys(stale).length ? { stale } : {}),
     source: readString(record?.source).slice(0, MAX_SCRIPT_SOURCE),
     brief: sanitizeBrief(record?.brief),
     beats: sanitizeBeats(record?.beats),

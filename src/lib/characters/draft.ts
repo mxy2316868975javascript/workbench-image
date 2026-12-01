@@ -1,28 +1,8 @@
-import type { CharacterCard, CharacterDraft } from './types'
+import { type CharacterCard, type CharacterDraft, type CharacterShot, DEFAULT_SHOT_SIZE } from './types'
 
 const DEFAULT_FLEXIBLE = '表情、姿势、手里道具'
 
-export function emptyCharacterDraft(): CharacterDraft {
-  return {
-    name: '',
-    species: '',
-    proportion: '',
-    face: '',
-    palette: [{ id: crypto.randomUUID(), name: '主体', hex: '#F5F2EA' }],
-    outfit: '',
-    markers: '',
-    lineStyle: '',
-    style: '',
-    locks: [],
-    flexible: DEFAULT_FLEXIBLE,
-    notes: '',
-    tags: [],
-  }
-}
-
-export function draftFromCard(card: CharacterCard | null): CharacterDraft {
-  if (!card) return emptyCharacterDraft()
-
+export function draftFromCard(card: CharacterCard): CharacterDraft {
   return {
     name: card.name,
     species: card.species,
@@ -37,6 +17,7 @@ export function draftFromCard(card: CharacterCard | null): CharacterDraft {
     flexible: card.flexible || DEFAULT_FLEXIBLE,
     notes: card.notes,
     tags: [...card.tags],
+    shots: card.shots.map((shot) => ({ ...shot })),
   }
 }
 
@@ -78,5 +59,43 @@ export function normalizeDraft(draft: CharacterDraft): CharacterDraft {
     flexible: draft.flexible.trim(),
     notes: draft.notes.trim(),
     tags: uniqueStrings(draft.tags.map((item) => item.trim()).filter(Boolean)),
+    shots: draft.shots.map((shot) => ({
+      id: shot.id || crypto.randomUUID(),
+      purpose: shot.purpose.trim(),
+      prompt: shot.prompt.trim(),
+      size: shot.size.trim(),
+      role: shot.role === 'cover' ? 'cover' : 'reference',
+    })),
   }
+}
+
+/** 老卡片没有镜头时，编辑页用这套默认镜头重新生成。 */
+export function createDefaultShots(): CharacterShot[] {
+  return [
+    {
+      id: crypto.randomUUID(),
+      purpose: '封面 / 多视图设定',
+      prompt: '同一角色的正面、侧面、背面全身，加三种半身表情，四宫格均匀排布',
+      size: DEFAULT_SHOT_SIZE,
+      role: 'cover',
+    },
+    {
+      id: crypto.randomUUID(),
+      purpose: '服装细节',
+      prompt: '上半身特写，展示服装结构、配色和标志物',
+      size: DEFAULT_SHOT_SIZE,
+      role: 'reference',
+    },
+    {
+      id: crypto.randomUUID(),
+      purpose: '表情参考',
+      prompt: '同一角色三种半身表情，横向均匀排布',
+      size: '1536x1024',
+      role: 'reference',
+    },
+  ]
+}
+
+export function withDefaultShots(draft: CharacterDraft): CharacterDraft {
+  return draft.shots.length > 0 ? draft : { ...draft, shots: createDefaultShots() }
 }

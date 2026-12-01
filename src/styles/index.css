@@ -1,30 +1,33 @@
 @import "tailwindcss";
 
 /*
- * 摄影纸配色：象牙纸底 + 银盐墨字 + 暗房安全灯琥珀。
- * 只有一套浅色值，不再跟随系统或 html.dark。
+ * Dark Studio 暗房工作室配色：深炭底 + 悬浮墨灰层 + 暗房安全灯琥珀。
+ * 漫画成片画布保留纸白（--canvas-paper），让作品成为视口唯一高光焦点。
  */
 :root {
-  --bg: #f3ede1;
-  --bg-panel: #fbf7ed;
-  --bg-subtle: #eae2d2;
-  --bg-hover: #e1d7c2;
-  --border: #d5c7b0;
-  --text-1: #26221c;
-  --text-2: #5c5449;
-  --text-3: #746b5d;
-  --accent: #a64f1c;
-  --accent-strong: #8a3f14;
-  --accent-soft: #f6e5d2;
-  --on-accent: #fcf7ec;
-  --scrim: #2b2018;
-  --success: #3e6b47;
-  --success-soft: #e8eddf;
-  --warn: #8a6516;
-  --warn-soft: #f7ebcf;
-  --danger: #a23327;
-  --danger-soft: #f6e2dc;
-  --shadow-paper: 0 1px 2px rgb(72 52 34 / 0.06), 0 12px 28px -12px rgb(72 52 34 / 0.22);
+  --bg: #0f1115;
+  --bg-panel: #161920;
+  --bg-subtle: #1d212a;
+  --bg-hover: #252b37;
+  --border: #2a3140;
+  --text-1: #f3f5f8;
+  --text-2: #b5bcc9;
+  --text-3: #7d8696;
+  --accent: #f0883e;
+  --accent-strong: #ff9c57;
+  --accent-soft: rgb(240 136 62 / 0.16);
+  --on-accent: #111318;
+  --scrim: #06070a;
+  --canvas-paper: #faf6ec;
+  --paper-ink-1: #26221c;
+  --paper-ink-2: #5c5449;
+  --success: #4cc38a;
+  --success-soft: rgb(76 195 138 / 0.15);
+  --warn: #f5b14c;
+  --warn-soft: rgb(245 177 76 / 0.15);
+  --danger: #f2645a;
+  --danger-soft: rgb(242 100 90 / 0.15);
+  --shadow-paper: 0 1px 2px rgb(0 0 0 / 0.45), 0 18px 40px -14px rgb(0 0 0 / 0.65);
 }
 
 @theme inline {
@@ -41,6 +44,7 @@
   --color-accent-soft: var(--accent-soft);
   --color-on-accent: var(--on-accent);
   --color-scrim: var(--scrim);
+  --color-canvas-paper: var(--canvas-paper);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-warn: var(--warn);
@@ -53,8 +57,16 @@
 }
 
 @layer base {
+  .proof-surface {
+    border: 1px solid #434842;
+    background-color: #222723;
+    background-image:
+      radial-gradient(ellipse at 50% 38%, #42494080, transparent 73%),
+      repeating-linear-gradient(135deg, #ffffff03 0 1px, transparent 1px 4px);
+  }
+
   html {
-    color-scheme: light;
+    color-scheme: dark;
   }
 
   html,
@@ -65,23 +77,31 @@
 
   body {
     margin: 0;
-    /* 纸纹只铺在页面底，卡片保持平滑 */
     background-color: var(--bg);
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='paper'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23paper)' opacity='0.35'/%3E%3C/svg%3E");
-    background-repeat: repeat;
-    background-size: 180px 180px;
+    background-image: radial-gradient(900px 420px at 50% -120px, rgb(240 136 62 / 0.07), transparent 70%);
+    background-repeat: no-repeat;
     color: var(--text-1);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
 
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--accent);
+  }
+
   ::selection {
-    background: var(--accent-soft);
+    background: rgb(240 136 62 / 0.3);
     color: var(--text-1);
   }
 
   :focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
   }
 }

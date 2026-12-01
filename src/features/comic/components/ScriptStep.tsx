@@ -1,14 +1,14 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useRef } from 'react'
 import { Badge, type BadgeTone, Button } from '@/components/ui'
 import { cn } from '@/lib/cn'
 
-export type ScriptStepStatus = 'idle' | 'running' | 'done' | 'error'
-
-const STATUS_LABELS: Record<ScriptStepStatus, { label: string; tone: BadgeTone }> = {
-  idle: { label: '未生成', tone: 'muted' },
+export type ScriptStepStatus = 'idle' | 'editing' | 'review' | 'running' | 'done'
+export const STEP_STATUS: Record<ScriptStepStatus, { label: string; tone: BadgeTone }> = {
+  idle: { label: '未填写', tone: 'muted' },
+  editing: { label: '未填完', tone: 'muted' },
+  review: { label: '待复核', tone: 'warn' },
   running: { label: '生成中', tone: 'accent' },
-  done: { label: '已生成', tone: 'success' },
-  error: { label: '失败', tone: 'danger' },
+  done: { label: '已完成', tone: 'success' },
 }
 
 interface ScriptStepProps {
@@ -16,11 +16,17 @@ interface ScriptStepProps {
   title: string
   description: string
   status: ScriptStepStatus
-  error: string | null
+  isNext: boolean
+  error?: string
+  reviewMessage?: string
   hasData: boolean
   canGenerate: boolean
-  disabled: boolean
+  canConfirm: boolean
+  configured: boolean
+  busy: boolean
+  onManual: () => void
   onGenerate: () => void
+  onConfirm: () => void
   children: ReactNode
 }
 
@@ -29,60 +35,90 @@ export function ScriptStep({
   title,
   description,
   status,
+  isNext,
   error,
+  reviewMessage,
   hasData,
   canGenerate,
-  disabled,
+  canConfirm,
+  configured,
+  busy,
+  onManual,
   onGenerate,
+  onConfirm,
   children,
 }: ScriptStepProps) {
-  const statusMeta = STATUS_LABELS[status]
-
+  const editor = useRef<HTMLFieldSetElement>(null)
+  const focusManual = useRef(false)
+  useEffect(() => {
+    if (!hasData || !focusManual.current) return
+    focusManual.current = false
+    editor.current?.querySelector<HTMLElement>('input, textarea, select')?.focus()
+  }, [hasData])
   return (
-    <section className="rounded-xl border border-line bg-panel p-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-3">
-          <span
-            className={cn(
-              'flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
-              hasData ? 'bg-accent-soft text-accent' : 'bg-subtle text-ink-3',
-            )}
-          >
-            {index}
-          </span>
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-ink">{title}</h2>
-              <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
-            </div>
-            <p className="text-[11px] leading-5 text-ink-3">{description}</p>
-          </div>
+    <section
+      aria-labelledby={`comic-step-${index}`}
+      className={cn('min-w-0 rounded-2xl border bg-panel p-5', isNext ? 'border-accent/55' : 'border-line')}
+    >
+      <header>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-xs text-ink-3">{index}</span>
+          <h2 id={`comic-step-${index}`} className="text-sm font-semibold text-ink">
+            {title}
+          </h2>
+          <Badge tone={STEP_STATUS[status].tone}>{STEP_STATUS[status].label}</Badge>
         </div>
-
-        <Button
-          size="sm"
-          variant={hasData ? 'secondary' : 'primary'}
-          onClick={onGenerate}
-          loading={status === 'running'}
-          disabled={!canGenerate || disabled}
-        >
-          {hasData ? '重新生成' : '生成'}
-        </Button>
+        <p className="mt-1 text-xs text-ink-3">{description}</p>
       </header>
-
+      {reviewMessage ? (
+        <p className="mt-3 rounded-lg border border-line bg-subtle p-3 text-xs text-ink-2">{reviewMessage}</p>
+      ) : null}
       {error ? (
-        <p className="mt-3 whitespace-pre-wrap rounded-lg border border-line bg-danger-soft px-3 py-2 text-[11px] leading-5 text-danger">
-          {error}
+        <p role="alert" className="mt-3 whitespace-pre-wrap text-xs text-danger">
+          生成失败：{error}
         </p>
       ) : null}
-
-      <div className="mt-4">{children}</div>
-
-      {!hasData && status === 'idle' ? (
-        <p className="mt-3 rounded-lg border border-dashed border-line bg-subtle/30 px-3 py-2 text-[11px] text-ink-3">
-          还没有内容。生成后可在这里逐项修改。
-        </p>
+      {hasData ? (
+        <fieldset ref={editor} disabled={busy} className="mt-4 min-w-0">
+          {children}
+        </fieldset>
       ) : null}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {!hasData ? (
+          <Button
+            className="min-h-11"
+            variant={isNext ? 'primary' : 'secondary'}
+            disabled={busy}
+            onClick={() => {
+              focusManual.current = true
+              onManual()
+            }}
+          >
+            手动填写
+          </Button>
+        ) : null}
+        {reviewMessage ? (
+          <Button
+            className="min-h-11"
+            variant={isNext ? 'primary' : 'secondary'}
+            disabled={busy || !canConfirm}
+            onClick={onConfirm}
+          >
+            保留现稿
+          </Button>
+        ) : null}
+        {configured || status === 'running' ? (
+          <Button
+            className="min-h-11"
+            variant="secondary"
+            disabled={busy || !canGenerate}
+            loading={status === 'running'}
+            onClick={onGenerate}
+          >
+            {hasData ? '重新生成此步' : '生成此步'}
+          </Button>
+        ) : null}
+      </div>
     </section>
   )
 }

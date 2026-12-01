@@ -36,14 +36,14 @@ export function ActivityPanel() {
 
   return (
     <section id="activity-panel" aria-label="调用记录" className="shrink-0 border-t border-line bg-panel">
-      <div className="flex h-8 items-center justify-between px-3 text-[11px] text-ink-3">
-        <span>调用记录 · {entries.length} 条</span>
+      <div className="flex h-8 items-center justify-between border-b border-line/60 bg-subtle/40 px-3 text-[11px] text-ink-2">
+        <span className="font-medium">调用记录 · {entries.length}</span>
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={clear}
             disabled={entries.length === 0}
-            className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Trash2 className="h-3 w-3" />
             清空
@@ -52,7 +52,7 @@ export function ActivityPanel() {
             type="button"
             onClick={close}
             aria-label="收起调用记录"
-            className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-hover hover:text-ink"
+            className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-ink-3 transition-colors hover:bg-hover hover:text-ink"
           >
             <ChevronDown className="h-3 w-3" />
             收起
@@ -60,10 +60,10 @@ export function ActivityPanel() {
         </div>
       </div>
 
-      <div className="h-48 overflow-y-auto px-3 pb-2">
+      <div className="h-44 overflow-y-auto px-3 py-1">
         {entries.length === 0 ? (
-          <p className="flex h-full items-center justify-center px-6 text-center text-[11px] leading-5 text-ink-3">
-            还没有调用记录。运行技能或生成配图时，这里会按时间列出发生了什么。
+          <p className="flex h-full items-center justify-center px-6 text-center text-xs text-ink-3">
+            运行生图或分析任务后，这里按时间记录进度。
           </p>
         ) : (
           <ul>
@@ -72,14 +72,14 @@ export function ActivityPanel() {
               return (
                 <li
                   key={entry.id}
-                  className="flex items-start gap-2 border-b border-line/60 py-1.5 text-[11px] leading-5"
+                  className="flex items-start gap-2.5 border-b border-line/40 py-1.5 text-[11px] leading-5 last:border-b-0"
                 >
                   <span className={cn('mt-2 h-1.5 w-1.5 shrink-0 rounded-full', TONE_DOT[tone])} />
-                  <span className="shrink-0 tabular-nums text-ink-3">{formatTime(entry.at)}</span>
+                  <span className="shrink-0 font-mono tabular-nums text-ink-3">{formatTime(entry.at)}</span>
                   <span className={cn('line-clamp-2 min-w-0 flex-1', tone === 'danger' ? 'text-danger' : 'text-ink-2')}>
                     {text}
                   </span>
-                  {meta ? <span className="shrink-0 whitespace-nowrap text-ink-3">{meta}</span> : null}
+                  {meta ? <span className="shrink-0 whitespace-nowrap font-mono text-ink-3">{meta}</span> : null}
                 </li>
               )
             })}

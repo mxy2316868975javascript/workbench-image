@@ -1,6 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react'
 import { Badge, Button, IconButton, Input, Select, Textarea } from '@/components/ui'
-import { BEAT_PURPOSES, createComicId, type StoryBeat } from '@/lib/comic'
+import { BEAT_PURPOSES, createComicId, MAX_PAGES, type StoryBeat } from '@/lib/comic'
 
 interface BeatsEditorProps {
   beats: StoryBeat[]
@@ -35,7 +35,7 @@ export function BeatsEditor({ beats, onChange }: BeatsEditorProps) {
           <div className="flex flex-wrap items-center gap-2">
             <Badge>{index + 1}</Badge>
             <Select
-              className="h-8 w-28"
+              className="min-h-11 w-28"
               aria-label={`第 ${index + 1} 个转折的作用`}
               value={beat.purpose}
               onChange={(event) => update(index, { purpose: event.target.value as StoryBeat['purpose'] })}
@@ -47,19 +47,21 @@ export function BeatsEditor({ beats, onChange }: BeatsEditorProps) {
               ))}
             </Select>
             <Input
-              className="h-8 min-w-32 flex-1"
+              className="min-h-11 min-w-32 flex-1"
               aria-label={`第 ${index + 1} 个转折的情绪`}
+              maxLength={80}
               value={beat.emotion}
               onChange={(event) => update(index, { emotion: event.target.value })}
               placeholder="情绪"
             />
-            <IconButton size="sm" label="删除这个转折" onClick={() => remove(index)}>
+            <IconButton className="min-h-11 min-w-11" size="sm" label="删除这个转折" onClick={() => remove(index)}>
               <Trash2 className="h-3.5 w-3.5" />
             </IconButton>
           </div>
           <Textarea
             className="mt-2 min-h-16 text-xs"
             aria-label={`第 ${index + 1} 个转折的内容`}
+            maxLength={300}
             value={beat.summary}
             onChange={(event) => update(index, { summary: event.target.value })}
             placeholder="这个转折讲什么"
@@ -67,7 +69,14 @@ export function BeatsEditor({ beats, onChange }: BeatsEditorProps) {
         </div>
       ))}
 
-      <Button size="sm" variant="ghost" onClick={add} leftIcon={<Plus className="h-3.5 w-3.5" />}>
+      <Button
+        className="min-h-11"
+        disabled={beats.length >= MAX_PAGES}
+        size="sm"
+        variant="ghost"
+        onClick={add}
+        leftIcon={<Plus className="h-3.5 w-3.5" />}
+      >
         添加转折
       </Button>
     </div>

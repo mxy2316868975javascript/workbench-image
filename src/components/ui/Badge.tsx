@@ -4,11 +4,11 @@ import { cn } from '@/lib/cn'
 export type BadgeTone = 'muted' | 'accent' | 'success' | 'warn' | 'danger'
 
 const TONES: Record<BadgeTone, string> = {
-  muted: 'bg-subtle text-ink-2',
-  accent: 'bg-accent-soft text-accent',
-  success: 'bg-success-soft text-success',
-  warn: 'bg-warn-soft text-warn',
-  danger: 'bg-danger-soft text-danger',
+  muted: 'border-line bg-subtle text-ink-2',
+  accent: 'border-accent/30 bg-accent-soft text-accent',
+  success: 'border-success/30 bg-success-soft text-success',
+  warn: 'border-warn/30 bg-warn-soft text-warn',
+  danger: 'border-danger/30 bg-danger-soft text-danger',
 }
 
 interface BadgeProps {
@@ -18,7 +18,12 @@ interface BadgeProps {
 
 export function Badge({ tone = 'muted', children }: BadgeProps) {
   return (
-    <span className={cn('inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium', TONES[tone])}>
+    <span
+      className={cn(
+        'inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium leading-none',
+        TONES[tone],
+      )}
+    >
       {children}
     </span>
   )

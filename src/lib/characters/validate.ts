@@ -1,15 +1,18 @@
-import type { CharacterCard, CharacterColor, CharacterDraft } from './types'
+import type { CharacterCard, CharacterColor, CharacterDraft, CharacterShot } from './types'
 import {
   CARD_SCHEMA_VERSION,
+  DEFAULT_SHOT_SIZE,
   MAX_LOCKS,
   MAX_PALETTE,
   MAX_REFERENCES,
+  MAX_SHOTS,
   MAX_TAGS,
   NAME_MAX_LENGTH,
   STYLE_MAX_LENGTH,
 } from './types'
 
 const HEX_PATTERN = /^#[0-9a-f]{6}$/i
+const SHOT_SIZE_PATTERN = /^\d{3,4}x\d{3,4}$/
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -87,6 +90,16 @@ export function validateDraft(draft: CharacterDraft, referenceCount: number): st
   if (draft.tags.length > MAX_TAGS) errors.push(`标签最多 ${MAX_TAGS} 个`)
   if (draft.style.length > STYLE_MAX_LENGTH) errors.push(`画风最多 ${STYLE_MAX_LENGTH} 字`)
   if (referenceCount > MAX_REFERENCES) errors.push(`参考图最多 ${MAX_REFERENCES} 张`)
+  if (draft.shots.length > MAX_SHOTS) errors.push(`镜头最多 ${MAX_SHOTS} 个`)
+
+  if (draft.shots.filter((shot) => shot.role === 'cover').length > 1) {
+    errors.push('只能有一个封面镜头')
+  }
+
+  for (const [index, shot] of draft.shots.entries()) {
+    if (!shot.prompt) errors.push(`第 ${index + 1} 个镜头缺少提示词`)
+    if (!SHOT_SIZE_PATTERN.test(shot.size)) errors.push(`第 ${index + 1} 个镜头尺寸需要 宽x高`)
+  }
 
   for (const color of draft.palette) {
     if (!HEX_PATTERN.test(color.hex)) {
@@ -95,6 +108,42 @@ export function validateDraft(draft: CharacterDraft, referenceCount: number): st
   }
 
   return errors
+}
+
+function readShots(value: unknown): CharacterShot[] {
+  if (!Array.isArray(value)) return []
+
+  const shots: CharacterShot[] = []
+  for (const [index, item] of value.entries()) {
+    if (!isRecord(item)) continue
+
+    const prompt = readString(item.prompt, 1200)
+    if (!prompt) continue
+
+    const rawSize = readString(item.size, 16)
+    shots.push({
+      id: readString(item.id, 64) || crypto.randomUUID(),
+      purpose: readString(item.purpose, 40) || `镜头 ${index + 1}`,
+      prompt,
+      size: SHOT_SIZE_PATTERN.test(rawSize) ? rawSize : DEFAULT_SHOT_SIZE,
+      role: item.role === 'cover' ? 'cover' : 'reference',
+    })
+    if (shots.length >= MAX_SHOTS) break
+  }
+
+  let sawCover = false
+  for (const shot of shots) {
+    if (shot.role !== 'cover') continue
+    if (!sawCover) {
+      sawCover = true
+    } else {
+      shot.role = 'reference'
+    }
+  }
+  const first = shots[0]
+  if (!sawCover && first) first.role = 'cover'
+
+  return shots
 }
 
 /**
@@ -127,6 +176,7 @@ export function sanitizeCard(value: unknown): CharacterCard | null {
     flexible: readString(value.flexible, 120),
     notes: readString(value.notes, 500),
     tags: readStringArray(value.tags, MAX_TAGS, 24),
+    shots: readShots(value.shots),
     coverImageId: typeof value.coverImageId === 'string' && value.coverImageId ? value.coverImageId : null,
     referenceImageIds: readStringArray(value.referenceImageIds, MAX_REFERENCES, 64),
     favorite: value.favorite === true,

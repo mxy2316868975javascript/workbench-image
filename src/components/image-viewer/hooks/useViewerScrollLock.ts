@@ -1,0 +1,25 @@
+import { useEffect } from 'react'
+
+/**
+ * 只锁 AppShell 的 main。body 的滚动锁由 Modal 自己管理，
+ * 查看器不去改写它，避免在编辑器弹层内打开预览后把外层锁恢复成空值。
+ */
+export function useViewerScrollLock(open: boolean): void {
+  useEffect(() => {
+    if (!open) return
+
+    const target = document.querySelector<HTMLElement>('main') ?? document.body
+    const overflow = target.style.overflow
+    const overscrollBehavior = target.style.overscrollBehavior
+    const scrollTop = target.scrollTop
+
+    target.style.overflow = 'hidden'
+    target.style.overscrollBehavior = 'none'
+
+    return () => {
+      target.style.overflow = overflow
+      target.style.overscrollBehavior = overscrollBehavior
+      target.scrollTop = scrollTop
+    }
+  }, [open])
+}

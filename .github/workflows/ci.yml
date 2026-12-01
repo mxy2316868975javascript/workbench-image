@@ -35,6 +35,9 @@ jobs:
       - name: 代码规范
         run: pnpm check
 
+      - name: 工作流回归（无模型调用）
+        run: pnpm test:workflows
+
       - name: 构建
         run: pnpm build
 

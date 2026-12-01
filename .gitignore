@@ -12,3 +12,4 @@ coverage
 *.log
 graphify-out
 .v2c
+gui-test-screenshots/

@@ -1,0 +1,114 @@
+.darkroom-home {
+  width: min(100% - 40px, 54svh, 540px);
+  margin-inline: auto;
+  padding-block: clamp(20px, 5svh, 64px) 24px;
+}
+
+.darkroom-print {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  background: var(--canvas-paper);
+  cursor: zoom-in;
+}
+
+.darkroom-artwork,
+.darkroom-draft-page,
+.darkroom-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.darkroom-draft-page {
+  display: grid;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  padding: 2.4%;
+  gap: 1.8%;
+}
+.darkroom-frame {
+  display: grid;
+  position: relative;
+  place-items: center;
+  overflow: hidden;
+  background: #e7e2d7;
+}
+.darkroom-panel-title {
+  position: absolute;
+  inset: 6% 4% auto;
+  width: fit-content;
+  max-width: 92%;
+  padding-inline: 0.3em;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  background: var(--canvas-paper);
+  color: #222;
+  text-align: left;
+  font-size: 13px;
+}
+.darkroom-blank {
+  color: #635f58;
+  font-size: 12px;
+}
+
+.darkroom-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 9px 13px;
+}
+.darkroom-caption h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 18px;
+  font-weight: 550;
+  line-height: 1.45;
+}
+.darkroom-caption small,
+.darkroom-tools span,
+.darkroom-notice {
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+.darkroom-caption small {
+  white-space: nowrap;
+}
+.darkroom-action,
+.darkroom-tools a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  font-size: 14px;
+}
+.darkroom-action {
+  flex: none;
+  color: var(--text-1);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--text-3);
+}
+.darkroom-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 16px;
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+}
+.darkroom-tools a:hover,
+.darkroom-action:hover {
+  color: var(--accent);
+}
+.darkroom-notice {
+  margin-top: 8px;
+}
+@media (max-width: 767px) {
+  .darkroom-home {
+    width: min(100% - 32px, 52svh);
+    padding-top: clamp(16px, 3.5svh, 28px);
+  }
+}

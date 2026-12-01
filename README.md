@@ -1,6 +1,6 @@
 # Workbench Image
 
-本地优先的 AI 生图工作台。当前是 `release` 分支上的骨架：应用壳、路由、视觉、env 端点、OpenAI 兼容流式客户端、技能运行页、角色卡资产库和生图工具；任务队列、历史记录和批量导出还没接。
+本地优先的 AI 生图工作台。当前是 `release` 分支上的骨架：应用壳、路由、视觉、env 端点、OpenAI 兼容流式客户端、角色卡资产库和生图工具；任务队列、历史记录和批量导出还没接。
 
 ## 当前状态
 
@@ -8,12 +8,11 @@
 
 - Vite 7 + React 19 + TypeScript 6 + Tailwind CSS 4
 - Zustand：主题、弹窗、toast
-- HashRouter：`/` 首页、`/skills` 技能页、`/characters` 角色卡、`/image` 生图工具、`*` 404
-- env 端点：图片、文本、服装的 baseUrl / model 来自 `.env`，页面只读
+- Hash 路由：`/` 首页、`/characters` 角色卡、`/image` 生图工具、`*` 404
+- env 端点：图片、文本的 baseUrl / model 来自 `.env`，页面只读
 - OpenAI 兼容客户端：`/chat/completions`、`/images/generations` 与 `/images/edits` 流式、非 SSE 兜底、取消与超时
-- React hooks：`useChatStream` / `useImageStream`
-- Skills：`skills/<id>/SKILL.md` + `references/`，`/skills` 页面选 skill、勾 reference、流式运行
-- 角色卡：`/characters` 支持增删改查、收藏/归档、封面与参考图；可从会话分析 JSON 导入，按镜头流式出图；IndexedDB v2 持久化
+- React hooks：`useImageStream`
+- 角色卡：`/characters` 通过小红书链接提取新增，支持编辑/复制、删除、收藏/归档、封面与参考图；静态环境可在导入弹窗手动粘贴 JSON；按镜头流式出图；IndexedDB v2 持久化
 - 生图工具：`/image` 长文→简报→情绪曲线→页面规划→分镜→两格画布，参考图走 `/images/edits`，导出 1080×1440 PNG
 - 开发代理：按 `RELAY_TARGET*` 转发 `/api/relay*`，并从 env 注入 Authorization
 - Biome 负责 lint、format 和 import 排序
@@ -23,7 +22,7 @@
 - 任务队列、生成历史、多页批量导出
 - 产品图层、反推、正文配图、服装拆解等业务工作区
 - 图像局部重绘与生产环境 relay
-- OpenAI tool calling、skill 脚本执行
+- OpenAI tool calling
 - 页面内端点配置
 - 测试框架
 
@@ -48,7 +47,6 @@ macOS 上如果 `node` 指向 ChatGPT.app 等自带 Node 的宿主应用，构�
 | --- | --- | --- | --- |
 | `/api/relay` | `RELAY_TARGET` | `/api/relay/v1/...` → `{RELAY_TARGET}/v1/...` | `VITE_DEFAULT_API_KEY` |
 | `/api/relay-text` | `RELAY_TARGET_TEXT` | `/api/relay-text/v1/...` → `{RELAY_TARGET_TEXT}/v1/...` | `VITE_TEXT_API_KEY` |
-| `/api/relay-garment` | `RELAY_TARGET_GARMENT` | `/api/relay-garment/v1/...` → `{RELAY_TARGET_GARMENT}/v1/...` | `VITE_GARMENT_API_KEY` |
 
 代理只在 `pnpm dev` 和 `pnpm preview` 生效；Key 只在 Node 侧的 `vite.config.ts` 读取并注入 `Authorization`，不进前端 bundle。上游返回的 SSE 会直接透传，不缓冲。
 
@@ -74,7 +72,6 @@ macOS 上如果 `node` 指向 ChatGPT.app 等自带 Node 的宿主应用，构�
 | --- | --- | --- | --- |
 | 图片 | `VITE_DEFAULT_BASE_URL` / `VITE_DEFAULT_MODEL` | `RELAY_TARGET` | `VITE_DEFAULT_API_KEY` |
 | 文本 | `VITE_TEXT_BASE_URL` / `VITE_TEXT_MODEL` | `RELAY_TARGET_TEXT` | `VITE_TEXT_API_KEY` |
-| 服装 | `VITE_GARMENT_BASE_URL` / `VITE_GARMENT_MODEL` | `RELAY_TARGET_GARMENT` | `VITE_GARMENT_API_KEY` |
 
 - `baseUrl` / `model` 由 `vite.config.ts` 的 `define` 注入前端；Key 只在 Node 侧代理里读取，不上前端 bundle。
 - 参考图默认按 OpenAI 标准走 multipart `/images/edits`；如果中转只接受 JSON 里的 `image` 数组，在 `.env` 设 `VITE_IMAGE_REF_MODE=generations`。
@@ -96,42 +93,23 @@ const result = await chatText(
 ```
 
 - chat：`streamChat` 逐段产出 `content` / `reasoning` / `usage` / `finish`，`chatText` 返回汇总结果
-- images：`streamImage` 产出 `partial` / `completed`，`generateImages` 返回最终图，`imageToDataUrl` 生成预览地址
+- images：`streamImage` 产出 `partial` / `completed`，`imageToDataUrl` 生成预览地址
 - 端点不支持 SSE 时自动按整段 JSON 解析；用户取消抛 `aborted`，连接超时与流空闲超时抛 `timeout`
-- 组件里用 `useChatStream` / `useImageStream` 管理内容、状态与中止
+- 组件里用 `useImageStream` 管理图片流状态与中止；文本流由调用方直接消费 `streamChat`
 - 库本身仍支持显式 `apiKey`，供直连或自己的后端使用
 
 开发/预览时 `/api/relay*` 由 Vite 按 `RELAY_TARGET*` 转发；纯静态部署没有同源代理，端点需自行允许 CORS。
 
-## Skills
-
-项目 skill 放在仓库根目录，每个 skill 一个目录：
-
-```
-skills/
-  README.md
-  <id>/
-    SKILL.md
-    references/**/*.md
-```
-
-- `/skills` 页面读取 `skills/*/SKILL.md`，正文作为 system prompt；`references/` 勾选后追加到 system
-- 端点来自 `VITE_TEXT_*`；Key 由代理注入，页面不可配置
-- 纯文本模式：不执行 `scripts/`，不提供搜索、子代理、文件写入
-- 已安装 `shendeng`（CC-BY-NC-4.0）和 `book-distiller`（MIT），来源与 commit 见 [skills/README.md](skills/README.md)
-- 新增 skill 需要重新构建才会进生产；开发时 Vite 会热更新
-
-格式细节（frontmatter、`inputs`、`user` 模板）见 [skills/README.md](skills/README.md)。
-
 ## 角色卡
 
-角色卡可以手填，也可以只贴一个小红书链接：本地 dev/preview 服务读取分享页和配图，`VITE_TEXT_*` 视觉模型提取字段、画风和镜头。
+角色卡通过小红书链接提取创建，不提供空白新建表单：本地 dev/preview 服务读取分享页和配图，`VITE_TEXT_*` 视觉模型提取字段、画风和镜头。
 
 - 链接分析需要 `pnpm dev` 或 `pnpm preview`；`/api/xhs/extract` 只存在于本地服务，静态部署没有，弹窗里保留“手动粘贴分析 JSON”兜底。
 - 服务端只放行小红书域名和 `xhscdn.com` 配图，限制重定向、响应体积和超时；Cookie 和 Key 都不进前端。
 - JSON 字段：`source`、`character`、`style`、`shots`。`character` 对齐表单字段，`style` 是画风锁定，`shots` 是出图镜头清单（最多 6 个，其中一个封面）。
 - 解析后先确认字段、画风和每张的完整提示词，再逐张流式生成；结果直接作为封面或参考图保存。
-- 画风随角色卡持久化（`schemaVersion 2`），旧卡片读取时补空字符串。
+- 画风和出图镜头随角色卡持久化（`schemaVersion 3`），旧卡片读取时补空画风和默认镜头。
+- 编辑已保存的角色卡时，出图面板会带出保存过的镜头，可改提示词后逐张重新生成。
 - 生图结果优先要求端点返回 `b64_json`；只给 URL 且浏览器无法下载时会明确报错。
 
 ## 生图工具
@@ -148,21 +126,21 @@ skills/
 - 参考图默认走 multipart `/images/edits`；中转只接受 JSON `image` 数组时设 `VITE_IMAGE_REF_MODE=generations`。
 - 标题默认站酷快乐体，可切马善政毛笔楷书，或上传 ttf/otf/woff/woff2（≤8MB，只存本机）；`[[ ]]` 标橙色强调。
 - 两类内置字体都是 OFL-1.1；字体只在 canvas 叠加，不发给图片模型；导出 1080×1440 PNG。
-- 草稿存 IndexedDB `settings` 的 `comic-draft-v1`，只保留已选图和自定义字体，不保留全部候选。
+- 草稿和上次编辑位置存在本机。返回首页再点「继续创作」会回到原页；写入失败可以重试。候选图先试排，点「选用这张」后才写入草稿，未选候选在刷新后清除。
+- 无文本端点也能手填脚本，或直接进入画布。上游更改后先复核旧分镜；查看画布不等于应用分镜。
 - 画布一次渲染一页两格，可以切换已应用的分镜页；多页批量导出、产品图层、局部重绘和长文自动拆页都还没接。
 
 ## 目录
 
 ```
-skills/       项目 skill：<id>/SKILL.md + references/
 src/
   app/          应用壳、路由、全局弹窗与 Provider
   components/   UI primitives
-  features/     业务模块，目前有 characters、comic 和 skills
-  hooks/        React 流式消费 hooks：聊天与图片
+  features/     业务模块，目前有 characters 和 comic
+  hooks/        React 图片流消费 hook
   pages/        首页与 404
   store/        跨模块的 Zustand store：主题、弹窗、toast
-  lib/          无 React 依赖的工具：DB、HTTP、错误、env 端点、OpenAI 客户端、skills 加载器、className
+  lib/          无 React 依赖的工具：DB、HTTP、错误、env 端点、OpenAI 客户端、className
   styles/       Tailwind 入口与设计 token
 ```
 
@@ -170,12 +148,13 @@ src/
 
 ## 部署
 
-`pnpm build` 输出 `dist/`，可以部署到任意静态托管。HashRouter 不需要服务器 rewrite；代价是 URL 带 `#`。
+`pnpm build` 输出 `dist/`，可以部署到任意静态托管。Hash 路由不需要服务器 rewrite；代价是 URL 带 `#`。
 
 静态产物没有 `/api/relay*` 代理：带鉴权的端点需要自己的 relay 转发并注入 Key，或改用免鉴权端点。
 
 ## 文档
 
+- [工作流实现方案与交互验收](docs/workflow-interactions.md)
 - [架构与扩展约定](docs/architecture.md)
 
 ## 许可

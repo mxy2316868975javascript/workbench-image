@@ -1,5 +1,3 @@
-export type { ChatStreamState, ChatStreamStatus, UseChatStreamOptions, UseChatStreamResult } from './useChatStream'
-export { useChatStream } from './useChatStream'
 export type {
   ImageStreamFrame,
   ImageStreamImage,
