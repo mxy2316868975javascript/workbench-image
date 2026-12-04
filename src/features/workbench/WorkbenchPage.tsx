@@ -316,6 +316,7 @@ export function WorkbenchPage({ postId }: WorkbenchPageProps) {
         onExported={(packageId) => {
           setExportOpen(false)
           pushToast('success', `导出包已生成：${packageId}`)
+          void loadPost(post.id).catch(() => {})
         }}
       />
 
