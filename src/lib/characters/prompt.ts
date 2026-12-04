@@ -1,4 +1,4 @@
-import type { CharacterDraft } from './types'
+import type { CharacterDraft, CharacterShot } from './types'
 
 /** 角色卡文本块；顺序固定，字段为空时跳过。 */
 export function buildCharacterPrompt(card: CharacterDraft): string {
@@ -32,10 +32,15 @@ export function buildCharacterPrompt(card: CharacterDraft): string {
   return lines.join('\n')
 }
 
-const IMAGE_REQUIREMENTS = '同一角色设定图；纯色浅背景；不要出现任何文字、水印、签名；避免多余肢体和重复人物。'
+export const SHEET_REQUIREMENTS = '同一角色设定图；纯色浅背景；不要出现任何文字、水印、签名；避免多余肢体和重复人物。'
+
+export interface ImagePromptOptions {
+  /** 本次请求会带参考图时，明确告诉模型参考图的优先级 */
+  referenceCount?: number
+}
 
 /** 出图提示词：画风 + 角色卡 + 本镜头画面 + 固定要求。 */
-export function buildImagePrompt(card: CharacterDraft, shotPrompt: string): string {
+export function buildImagePrompt(card: CharacterDraft, shotPrompt: string, options: ImagePromptOptions = {}): string {
   const sections: string[] = []
 
   const style = card.style.trim()
@@ -47,6 +52,21 @@ export function buildImagePrompt(card: CharacterDraft, shotPrompt: string): stri
   const shot = shotPrompt.trim()
   if (shot) sections.push(`[画面]\n${shot}`)
 
-  sections.push(`[要求]\n${IMAGE_REQUIREMENTS}`)
+  if ((options.referenceCount ?? 0) > 0) {
+    sections.push(
+      `[参考]\n第一张参考图是主参考。外貌、脸型、配色、服装和标志物必须与参考图一致；不要融合其他角色，不要改变禁改项。`,
+    )
+  }
+
+  sections.push(`[要求]\n${SHEET_REQUIREMENTS}`)
   return sections.join('\n\n')
+}
+
+/**
+ * 本次镜头真正发给模型的提示词。
+ * full：prompt 原样返回，不追加画风、角色卡、要求或参考段。
+ * legacy：保留旧卡行为，用 buildImagePrompt 拼接。
+ */
+export function buildShotPrompt(card: CharacterDraft, shot: CharacterShot, options: ImagePromptOptions = {}): string {
+  return shot.promptMode === 'legacy' ? buildImagePrompt(card, shot.prompt, options) : shot.prompt.trim()
 }

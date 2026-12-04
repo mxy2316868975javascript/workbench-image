@@ -42,7 +42,7 @@ function buildBody(request: ChatRequest): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: request.model,
     messages: request.messages.map(toWireMessage),
-    stream: true,
+    stream: request.stream ?? true,
   }
   if (request.temperature !== undefined) body.temperature = request.temperature
   if (request.topP !== undefined) body.top_p = request.topP
@@ -59,9 +59,20 @@ function toUsage(raw: unknown): Usage | null {
   const total = toNumber(raw.total_tokens)
   if (prompt === null && completion === null && total === null) return null
 
+  const details = isRecord(raw.completion_tokens_details)
+    ? raw.completion_tokens_details
+    : isRecord(raw.output_tokens_details)
+      ? raw.output_tokens_details
+      : null
+  const reasoning = details ? toNumber(details.reasoning_tokens) : null
   const promptTokens = prompt ?? 0
   const completionTokens = completion ?? 0
-  return { promptTokens, completionTokens, totalTokens: total ?? promptTokens + completionTokens }
+  return {
+    promptTokens,
+    completionTokens,
+    reasoningTokens: reasoning ?? 0,
+    totalTokens: total ?? promptTokens + completionTokens,
+  }
 }
 
 /** 返回 true 表示这是完整 message（非流式兜底），调用方可以结束。 */
@@ -122,6 +133,9 @@ export async function* streamChat(
   let failure: unknown = null
   let firstToken = false
   let chars = 0
+  let reasoningChars = 0
+  let usage: Usage | null = null
+  let finishReason: string | null = null
 
   try {
     for await (const event of streamChatCore(endpoint, request, options)) {
@@ -132,6 +146,9 @@ export async function* streamChat(
           recordActivity({ ...base, phase: 'first-token', elapsedMs: Date.now() - startedAt })
         }
       }
+      if (event.type === 'reasoning') reasoningChars += event.delta.length
+      if (event.type === 'usage') usage = event.usage
+      if (event.type === 'finish') finishReason = event.reason
       yield event
     }
   } catch (error) {
@@ -148,11 +165,28 @@ export async function* streamChat(
         elapsedMs,
         status: appError?.status,
         message: failure instanceof Error ? failure.message : String(failure),
+        reasoningChars,
+        finishReason,
       })
     } else if (outcome === 'aborted') {
-      recordActivity({ ...base, phase: 'aborted', elapsedMs })
+      recordActivity({ ...base, phase: 'aborted', elapsedMs, reasoningChars, finishReason })
     } else {
-      recordActivity({ ...base, phase: 'done', elapsedMs, chars })
+      recordActivity({
+        ...base,
+        phase: 'done',
+        elapsedMs,
+        chars,
+        reasoningChars,
+        finishReason,
+        usage: usage
+          ? {
+              promptTokens: usage.promptTokens,
+              completionTokens: usage.completionTokens,
+              reasoningTokens: usage.reasoningTokens,
+              totalTokens: usage.totalTokens,
+            }
+          : undefined,
+      })
     }
   }
 }
@@ -171,7 +205,12 @@ async function* streamChatCore(
     throw new AppError({ kind: 'validation', message: '请先填写模型名称' })
   }
 
-  const opened = await postEventStream(endpoint, '/chat/completions', buildBody(request), options)
+  const opened = await postEventStream(
+    endpoint,
+    '/chat/completions',
+    buildBody(request),
+    request.stream === false ? { ...options, headers: { Accept: 'application/json' } } : options,
+  )
   let source: AsyncIterable<Uint8Array>
 
   if (opened.contentType.includes('text/event-stream')) {

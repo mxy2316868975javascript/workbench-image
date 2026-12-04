@@ -28,6 +28,9 @@ function buildImageBody(request: ImageRequest): Record<string, unknown> {
   if (request.outputCompression !== undefined) body.output_compression = request.outputCompression
   if (request.moderation !== undefined) body.moderation = request.moderation
   if (request.partialImages !== undefined) body.partial_images = request.partialImages
+  if (request.seed !== undefined) body.seed = request.seed
+  if (request.negativePrompt?.trim()) body.negative_prompt = request.negativePrompt.trim()
+  if (request.mask) body.mask = request.mask.dataUrl
   if (request.referenceImages?.length) {
     // 部分中转只认 generations + image 数组，不实现 /images/edits
     body.image = request.referenceImages.map((image) => image.dataUrl)
@@ -58,9 +61,15 @@ function buildImageFormData(request: ImageRequest): FormData {
   appendField(form, 'moderation', request.moderation)
   appendField(form, 'partial_images', request.partialImages)
   appendField(form, 'input_fidelity', request.inputFidelity)
+  appendField(form, 'seed', request.seed)
+  appendField(form, 'negative_prompt', request.negativePrompt)
 
   for (const [index, image] of (request.referenceImages ?? []).entries()) {
     form.append('image[]', dataUrlToBlob(image.dataUrl), image.name ?? `reference-${index + 1}.png`)
+  }
+
+  if (request.mask) {
+    form.append('mask', dataUrlToBlob(request.mask.dataUrl), request.mask.name ?? 'mask.png')
   }
 
   for (const [key, value] of Object.entries(request.extra ?? {})) appendField(form, key, value)
@@ -76,6 +85,7 @@ function toImage(payload: Record<string, unknown>): GeneratedImage {
     size: readString(payload.size),
     background: readString(payload.background),
     quality: readString(payload.quality),
+    seed: toNumber(payload.seed),
   }
 }
 
@@ -131,6 +141,7 @@ export async function* streamImage(
   let failure: unknown = null
   let firstPreview = false
   let completed = 0
+  let lastUsage: ImageUsage | null = null
   const expected = request.n ?? 1
 
   try {
@@ -147,6 +158,7 @@ export async function* streamImage(
       }
       if (event.type === 'completed') {
         completed += 1
+        if (event.usage) lastUsage = event.usage
         // 最后一张由 done 汇总，避免多写一行
         if (completed < expected) {
           recordActivity({ ...base, phase: 'progress', elapsedMs: Date.now() - startedAt, count: completed })
@@ -172,7 +184,19 @@ export async function* streamImage(
     } else if (outcome === 'aborted') {
       recordActivity({ ...base, phase: 'aborted', elapsedMs })
     } else {
-      recordActivity({ ...base, phase: 'done', elapsedMs, count: completed })
+      recordActivity({
+        ...base,
+        phase: 'done',
+        elapsedMs,
+        count: completed,
+        usage: lastUsage
+          ? {
+              inputTokens: lastUsage.inputTokens,
+              outputTokens: lastUsage.outputTokens,
+              totalTokens: lastUsage.totalTokens,
+            }
+          : undefined,
+      })
     }
   }
 }
@@ -239,13 +263,14 @@ async function* consumeImageStream(opened: OpenedStream): AsyncGenerator<ImageSt
 
     const type = readString(payload.type) ?? readString(payload.object) ?? message.event
 
-    if (type === 'image_generation.partial_image') {
+    // 不同中转对同一协议用不同事件名：edits 可能是 image_edit.*，generations 是 image_generation.*
+    if (type === 'image_generation.partial_image' || type === 'image_edit.partial_image') {
       const index = toNumber(payload.partial_image_index) ?? 0
       yield { type: 'partial', index, image: toImage(payload) }
       continue
     }
 
-    if (type === 'image_generation.completed') {
+    if (type === 'image_generation.completed' || type === 'image_edit.completed') {
       const image = toImage(payload)
       if (!hasImageData(image)) continue
       sawCompleted = true

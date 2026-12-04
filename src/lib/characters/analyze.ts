@@ -102,6 +102,7 @@ export async function analyzeNote(note: XhsNote, options: AnalyzeNoteOptions): P
 
   return {
     ...parsed,
+    sourceImages: note.images.slice(0, 4),
     source: {
       url: note.url,
       title: note.title,

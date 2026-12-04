@@ -1,4 +1,4 @@
-import { type ComicPageDraft, parseTitle } from '@/lib/comic'
+import { type ComicPageDraft, parseTitle, type TitleLine, type TitleSegment } from '@/lib/comic'
 
 export const PAGE_WIDTH = 1080
 export const PAGE_HEIGHT = 1440
@@ -27,6 +27,37 @@ function titleFontStack(family: string): string {
 export interface ComicRenderImages {
   first: HTMLImageElement | null
   second: HTMLImageElement | null
+}
+
+/** 可选皮肤；不传时保持原来的黑框纸底样式。 */
+export interface ComicRenderTheme {
+  paper?: string
+  panelBackground?: string
+  panelBorder?: string
+  outerBorder?: string
+  titleColor?: string
+  accentColor?: string
+  titleStroke?: string
+  muted?: string
+  dash?: string
+}
+
+type ResolvedTheme = Required<ComicRenderTheme>
+
+const DEFAULT_THEME: ResolvedTheme = {
+  paper: CREAM,
+  panelBackground: PLACEHOLDER_BG,
+  panelBorder: INK,
+  outerBorder: INK,
+  titleColor: INK,
+  accentColor: ACCENT,
+  titleStroke: CREAM,
+  muted: MUTED,
+  dash: DASH,
+}
+
+function resolveTheme(theme?: ComicRenderTheme): ResolvedTheme {
+  return { ...DEFAULT_THEME, ...theme }
 }
 
 interface PanelBox {
@@ -82,20 +113,43 @@ function drawPlaceholder(
   width: number,
   height: number,
   index: number,
+  theme: ResolvedTheme,
 ): void {
   ctx.save()
-  ctx.strokeStyle = DASH
+  ctx.strokeStyle = theme.dash
   ctx.lineWidth = 3
   ctx.setLineDash([18, 14])
   roundRectPath(ctx, x + 32, y + 32, width - 64, height - 64, 20)
   ctx.stroke()
   ctx.setLineDash([])
-  ctx.fillStyle = MUTED
+  ctx.fillStyle = theme.muted
   ctx.font = `36px ${UI_FONT}`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillText(`第 ${index} 格待生成`, x + width / 2, y + height / 2)
   ctx.restore()
+}
+
+function wrapTitleLines(ctx: CanvasRenderingContext2D, lines: TitleLine[], maxWidth: number): TitleLine[] {
+  const wrapped: TitleLine[] = []
+  for (const line of lines) {
+    let current: TitleSegment[] = []
+    let width = 0
+    for (const segment of line) {
+      for (const char of Array.from(segment.text)) {
+        const charWidth = ctx.measureText(char).width
+        if (current.length > 0 && width + charWidth > maxWidth) {
+          wrapped.push(current)
+          current = []
+          width = 0
+        }
+        current.push({ text: char, accent: segment.accent })
+        width += charWidth
+      }
+    }
+    if (current.length > 0) wrapped.push(current)
+  }
+  return wrapped
 }
 
 function drawTitle(
@@ -106,6 +160,7 @@ function drawTitle(
   height: number,
   title: string,
   fontFamily: string,
+  theme: ResolvedTheme,
 ): void {
   const lines = parseTitle(title)
   if (lines.length === 0) return
@@ -122,15 +177,17 @@ function drawTitle(
     fontSize -= 2
   }
 
-  const lineHeight = Math.round(fontSize * 1.14)
-  const top = y + 54
   ctx.save()
   ctx.font = `${fontSize}px ${font}`
+  // 原文长句按实际宽度拆成多行，避免只缩到 40px 后被裁掉。
+  const wrapped = wrapTitleLines(ctx, lines, maxWidth)
+  const lineHeight = Math.round(fontSize * 1.14)
+  const top = y + 54
   ctx.textAlign = 'left'
   ctx.textBaseline = 'top'
   ctx.lineJoin = 'round'
 
-  lines.forEach((line, lineIndex) => {
+  wrapped.forEach((line, lineIndex) => {
     const totalWidth = line.reduce((sum, segment) => sum + ctx.measureText(segment.text).width, 0)
     let cursorX = x + (width - totalWidth) / 2
     const lineY = top + lineIndex * lineHeight
@@ -139,9 +196,9 @@ function drawTitle(
 
     for (const segment of line) {
       ctx.lineWidth = 10
-      ctx.strokeStyle = CREAM
+      ctx.strokeStyle = theme.titleStroke
       ctx.strokeText(segment.text, cursorX, lineY)
-      ctx.fillStyle = segment.accent ? ACCENT : INK
+      ctx.fillStyle = segment.accent ? theme.accentColor : theme.titleColor
       ctx.fillText(segment.text, cursorX, lineY)
       cursorX += ctx.measureText(segment.text).width
     }
@@ -150,30 +207,30 @@ function drawTitle(
   ctx.restore()
 }
 
-function drawPanel(ctx: CanvasRenderingContext2D, panel: PanelBox, fontFamily: string): void {
+function drawPanel(ctx: CanvasRenderingContext2D, panel: PanelBox, fontFamily: string, theme: ResolvedTheme): void {
   ctx.save()
   roundRectPath(ctx, panel.x, panel.y, panel.width, panel.height, RADIUS)
   ctx.clip()
-  ctx.fillStyle = PLACEHOLDER_BG
+  ctx.fillStyle = theme.panelBackground
   ctx.fillRect(panel.x, panel.y, panel.width, panel.height)
   if (panel.image) {
     drawCover(ctx, panel.image, panel.x, panel.y, panel.width, panel.height)
   } else {
-    drawPlaceholder(ctx, panel.x, panel.y, panel.width, panel.height, panel.index)
+    drawPlaceholder(ctx, panel.x, panel.y, panel.width, panel.height, panel.index, theme)
   }
   ctx.restore()
 
   ctx.save()
   roundRectPath(ctx, panel.x, panel.y, panel.width, panel.height, RADIUS)
   ctx.lineWidth = BORDER_WIDTH
-  ctx.strokeStyle = INK
+  ctx.strokeStyle = theme.panelBorder
   ctx.stroke()
   ctx.restore()
 
   ctx.save()
   roundRectPath(ctx, panel.x, panel.y, panel.width, panel.height, RADIUS)
   ctx.clip()
-  drawTitle(ctx, panel.x, panel.y, panel.width, panel.height, panel.title, fontFamily)
+  drawTitle(ctx, panel.x, panel.y, panel.width, panel.height, panel.title, fontFamily, theme)
   ctx.restore()
 }
 
@@ -183,13 +240,15 @@ export function renderComicPage(
   page: ComicPageDraft,
   images: ComicRenderImages,
   fontFamily: string,
+  theme?: ComicRenderTheme,
 ): void {
   canvas.width = PAGE_WIDTH
   canvas.height = PAGE_HEIGHT
   const ctx = canvas.getContext('2d')
   if (!ctx) return
+  const palette = resolveTheme(theme)
 
-  ctx.fillStyle = CREAM
+  ctx.fillStyle = palette.paper
   ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT)
 
   drawPanel(
@@ -204,6 +263,7 @@ export function renderComicPage(
       index: 1,
     },
     fontFamily,
+    palette,
   )
 
   drawPanel(
@@ -218,12 +278,13 @@ export function renderComicPage(
       index: 2,
     },
     fontFamily,
+    palette,
   )
 
   ctx.save()
   roundRectPath(ctx, 14, 14, PAGE_WIDTH - 28, PAGE_HEIGHT - 28, 26)
   ctx.lineWidth = OUTER_BORDER
-  ctx.strokeStyle = INK
+  ctx.strokeStyle = palette.outerBorder
   ctx.stroke()
   ctx.restore()
 }

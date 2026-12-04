@@ -1,6 +1,8 @@
 import { ChevronDown, Trash2 } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { cn } from '@/lib/cn'
+import type { UsageDailyRecord } from '@/lib/db/types'
+import { getUsage } from '@/lib/db/usage'
 import { type ActivityTone, describeActivity } from '@/lib/model-activity'
 import { useActivityStore } from '@/store/activityStore'
 
@@ -22,6 +24,25 @@ export function ActivityPanel() {
   const entries = useActivityStore((state) => state.entries)
   const clear = useActivityStore((state) => state.clear)
   const close = useActivityStore((state) => state.close)
+  const [usage, setUsage] = useState<UsageDailyRecord | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    let active = true
+    void getUsage()
+      .then((value) => {
+        if (active) setUsage(value)
+      })
+      .catch((error) => console.warn('[用量] 读取失败', error))
+    return () => {
+      active = false
+    }
+  }, [open])
+
+  const tokens = usage
+    ? usage.chatPromptTokens + usage.chatCompletionTokens + usage.imageInputTokens + usage.imageOutputTokens
+    : 0
+  const reasoningTokens = usage?.chatReasoningTokens ?? 0
 
   useEffect(() => {
     if (!open) return
@@ -38,6 +59,12 @@ export function ActivityPanel() {
     <section id="activity-panel" aria-label="调用记录" className="shrink-0 border-t border-line bg-panel">
       <div className="flex h-8 items-center justify-between border-b border-line/60 bg-subtle/40 px-3 text-[11px] text-ink-2">
         <span className="font-medium">调用记录 · {entries.length}</span>
+        {usage ? (
+          <span className="hidden font-mono text-[10px] text-ink-3 sm:inline">
+            今日 {usage.imageCount} 张 · {tokens} token
+            {reasoningTokens > 0 ? `（其中思考 ${reasoningTokens}）` : ''} · {(usage.elapsedMs / 1000).toFixed(0)}s
+          </span>
+        ) : null}
         <div className="flex items-center gap-1">
           <button
             type="button"

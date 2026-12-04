@@ -23,6 +23,22 @@ test('reports actual profile, shot, cover and reference edits separately', () =>
   ])
 })
 
+test('prompt mode, negative prompt, seed and candidate count are tracked as shot edits', () => {
+  const next = {
+    ...draft,
+    shots: [
+      {
+        ...shot,
+        promptMode: 'full',
+        negativePrompt: '',
+        seed: 7,
+        candidateCount: 2,
+      },
+    ],
+  }
+  assert.deepEqual(characterChanges(draft, next, images), ['镜头已修改'])
+})
+
 const current = { description: 'original', style: 'ink', referenceDataUrl: 'original image' }
 const incoming = { description: 'new', style: '', referenceDataUrl: null }
 

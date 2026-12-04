@@ -2,8 +2,16 @@ import type { PreparedImage } from './characters/types'
 import { AppError } from './errors'
 
 const MAX_EDGE = 1024
+export const REFERENCE_MAX_EDGE = 1536
 const MAX_INPUT_BYTES = 12 * 1024 * 1024
 const MAX_GENERATED_BYTES = 25 * 1024 * 1024
+
+export interface PrepareImageOptions {
+  /** 长边上限；参考图/封面用 1536 保留身份细节 */
+  maxEdge?: number
+  /** WebP 质量，0-1 */
+  quality?: number
+}
 
 function loadImage(blob: Blob): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -23,18 +31,22 @@ function loadImage(blob: Blob): Promise<HTMLImageElement> {
   })
 }
 
-function encodeCanvas(canvas: HTMLCanvasElement): Promise<Blob | null> {
+function encodeCanvas(canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> {
   return new Promise((resolve) => {
     // 浏览器不支持 WebP 时会回退成 PNG，blob.type 会跟着变
-    canvas.toBlob(resolve, 'image/webp', 0.85)
+    canvas.toBlob(resolve, 'image/webp', quality)
   })
 }
 
 /**
- * 压缩到长边 1024，转成 WebP。
+ * 压缩到指定长边，转成 WebP。
  * 必须在 IndexedDB 事务外调用，避免事务因等待非 IDB Promise 提前提交。
  */
-export async function prepareImageBlob(blob: Blob, maxBytes = MAX_GENERATED_BYTES): Promise<PreparedImage> {
+export async function prepareImageBlob(
+  blob: Blob,
+  maxBytes = MAX_GENERATED_BYTES,
+  options: PrepareImageOptions = {},
+): Promise<PreparedImage> {
   if (!blob.type.startsWith('image/')) {
     throw new AppError({ kind: 'validation', message: '只能选择图片文件' })
   }
@@ -49,7 +61,8 @@ export async function prepareImageBlob(blob: Blob, maxBytes = MAX_GENERATED_BYTE
     throw new AppError({ kind: 'validation', message: '图片尺寸无效' })
   }
 
-  const scale = Math.min(1, MAX_EDGE / Math.max(sourceWidth, sourceHeight))
+  const maxEdge = options.maxEdge ?? MAX_EDGE
+  const scale = Math.min(1, maxEdge / Math.max(sourceWidth, sourceHeight))
   const width = Math.max(1, Math.round(sourceWidth * scale))
   const height = Math.max(1, Math.round(sourceHeight * scale))
 
@@ -63,7 +76,7 @@ export async function prepareImageBlob(blob: Blob, maxBytes = MAX_GENERATED_BYTE
   }
 
   context.drawImage(image, 0, 0, width, height)
-  const encoded = await encodeCanvas(canvas)
+  const encoded = await encodeCanvas(canvas, options.quality ?? 0.85)
   if (!encoded) {
     throw new AppError({ kind: 'unknown', message: '图片压缩失败' })
   }
@@ -77,7 +90,7 @@ export async function prepareImageBlob(blob: Blob, maxBytes = MAX_GENERATED_BYTE
   }
 }
 
-export async function prepareImageFile(file: File): Promise<PreparedImage> {
+export async function prepareImageFile(file: File, options: PrepareImageOptions = {}): Promise<PreparedImage> {
   if (!file.type.startsWith('image/')) {
     throw new AppError({ kind: 'validation', message: '只能选择图片文件' })
   }
@@ -85,5 +98,5 @@ export async function prepareImageFile(file: File): Promise<PreparedImage> {
     throw new AppError({ kind: 'validation', message: '图片不能超过 12MB' })
   }
 
-  return prepareImageBlob(file, MAX_INPUT_BYTES)
+  return prepareImageBlob(file, MAX_INPUT_BYTES, options)
 }

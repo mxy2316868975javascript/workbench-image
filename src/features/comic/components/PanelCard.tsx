@@ -1,26 +1,38 @@
 import { Maximize2, Play, Square, UserPlus } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 import { useImageViewer, type ViewerImage } from '@/components/image-viewer'
 import { Badge, type BadgeTone, Button, Textarea } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import {
-  buildPanelPrompt,
+  buildCastPanelPrompt,
   type ComicCandidateCount,
-  type ComicCharacter,
+  type ComicCastMember,
   type ComicPanelDraft,
   type ComicQuality,
 } from '@/lib/comic'
+import { listGenerationsByTarget } from '@/lib/db/history'
+import type { GenerationRecord } from '@/lib/db/types'
 import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
-import { isDataUrl } from '@/lib/image-data'
+import type { GenerationOptions } from '@/lib/generation/types'
+import { blobToDataUrl, isDataUrl } from '@/lib/image-data'
 import { type ImageRequest, imageToDataUrl, streamImage } from '@/lib/openai'
+import { IMAGE_CONNECT_TIMEOUT_MS, IMAGE_IDLE_TIMEOUT_MS } from '@/lib/openai/timeouts'
 import { useAppStore } from '@/store/appStore'
 import { candidateSession, getSlot, type PanelSlot } from '../candidateSession'
+import { createPanelFeed } from '../generatePanel'
+import { persistComicImage } from '../persistCandidate'
+import { useComicImage } from '../useComicImage'
+import { InpaintDialog } from './InpaintDialog'
 
 interface PanelCardProps {
+  projectId: string
   pageId: string
   panel: ComicPanelDraft
   panelIndex: PanelSlot
-  character: ComicCharacter
+  cast: ComicCastMember[]
+  style: string
+  imageOptions: GenerationOptions
   quality: ComicQuality
   candidateCount: ComicCandidateCount
   onPanelChange: (patch: Partial<ComicPanelDraft>) => void
@@ -35,11 +47,29 @@ const STATUS_LABELS = {
   aborted: { label: '已停止', tone: 'warn' },
 } as const satisfies Record<string, { label: string; tone: BadgeTone }>
 
+function HistoryThumb({ imageId, onTrial }: { imageId: string; onTrial: (url: string) => void }) {
+  const url = useComicImage(imageId)
+  if (!url) return null
+  return (
+    <button
+      type="button"
+      onClick={() => onTrial(url)}
+      className="h-14 w-14 overflow-hidden rounded-lg border border-line hover:border-accent"
+      title="用这张试排"
+    >
+      <img src={url} alt="" className="h-full w-full object-cover" />
+    </button>
+  )
+}
+
 export function PanelCard({
+  projectId,
   pageId,
   panel,
   panelIndex,
-  character,
+  cast,
+  style,
+  imageOptions,
   quality,
   candidateCount,
   onPanelChange,
@@ -47,54 +77,114 @@ export function PanelCard({
 }: PanelCardProps) {
   const configured = isEndpointConfigured(ENDPOINTS.image)
   const viewer = useImageViewer()
-  const slot = useStore(candidateSession, (state) => getSlot(state, pageId, panelIndex))
+  const pageKey = `${projectId}:${pageId}`
+  const selectedUrl = useComicImage(panel.selectedImageId)
+  const selectedImage = selectedUrl ?? panel.selectedImage
+  const slot = useStore(candidateSession, (state) => getSlot(state, pageKey, panelIndex))
   const session = candidateSession.getState()
+  const [history, setHistory] = useState<GenerationRecord[]>([])
+  const [inpaint, setInpaint] = useState<{ url: string } | null>(null)
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 生成状态变化后重新读历史。
+  useEffect(() => {
+    let active = true
+    void listGenerationsByTarget(`${pageId}:${panelIndex}`, 6)
+      .then((rows) => {
+        if (active) setHistory(rows)
+      })
+      .catch((error) => console.warn('[漫画] 读取生成历史失败', error))
+    return () => {
+      active = false
+    }
+  }, [pageId, panelIndex, slot.status])
   const candidates =
-    panel.selectedImage && !slot.candidates.includes(panel.selectedImage)
-      ? [...slot.candidates, panel.selectedImage]
-      : slot.candidates
+    selectedImage && !slot.candidates.includes(selectedImage) ? [...slot.candidates, selectedImage] : slot.candidates
   const isStreaming = slot.status === 'streaming'
   const statusMeta =
-    slot.status === 'idle' && panel.selectedImage
-      ? { label: '已确认', tone: 'success' as const }
-      : STATUS_LABELS[slot.status]
-  const prompt = buildPanelPrompt(character, panel.scene)
+    slot.status === 'idle' && selectedImage ? { label: '已确认', tone: 'success' as const } : STATUS_LABELS[slot.status]
+  const castForPanel = panel.castIds.length > 0 ? cast.filter((member) => panel.castIds.includes(member.id)) : cast
+  const activeCastIds = panel.castIds.length > 0 ? panel.castIds : cast.map((member) => member.id)
+  const prompt =
+    panel.promptOverride?.trim() ||
+    buildCastPanelPrompt(castForPanel, style, panel.scene, { negativePrompt: imageOptions.negativePrompt })
 
-  const handleGenerate = () => {
+  const handleGenerate = async () => {
     const scene = panel.scene.trim()
     if (!scene || !configured) return
+    const feed = await createPanelFeed({
+      projectId,
+      pageId,
+      panel,
+      slot: panelIndex,
+      cast,
+      style,
+      imageOptions,
+      quality,
+      candidateCount,
+    })
+    void session.generate(pageKey, panelIndex, feed).then((started) => {
+      if (!started) useAppStore.getState().pushToast('error', '请先完成正在生成或试排的画格，再生成新候选。')
+    })
+  }
 
-    const reference = panel.useReference ? character.referenceDataUrl : null
+  const handleInpaintApply = async (maskDataUrl: string, prompt: string) => {
+    if (!inpaint) return
+    if (ENDPOINTS.image.refMode !== 'edits') {
+      throw new Error('当前中转不支持蒙版：把 VITE_IMAGE_REF_MODE 设为 edits 后再试')
+    }
+
+    let base = inpaint.url
+    if (!base.startsWith('data:')) {
+      const response = await fetch(base)
+      if (!response.ok) throw new Error('底图读取失败，可能是临时地址已过期')
+      base = await blobToDataUrl(await response.blob())
+    }
+
     const request: ImageRequest = {
       model: ENDPOINTS.image.model,
-      prompt: prompt,
-      n: candidateCount,
+      prompt,
+      n: 1,
       size: '1536x1024',
       quality,
       outputFormat: 'png',
       partialImages: 0,
-      referenceImages: reference ? [{ dataUrl: reference, name: 'character-reference.jpg' }] : undefined,
-      referenceMode: ENDPOINTS.image.refMode,
-      inputFidelity: reference && ENDPOINTS.image.refMode === 'edits' ? 'high' : undefined,
+      referenceImages: [{ dataUrl: base, name: 'inpaint-base.png' }],
+      mask: { dataUrl: maskDataUrl, name: 'mask.png' },
+      referenceMode: 'edits',
+      inputFidelity: 'high',
+      negativePrompt: imageOptions.negativePrompt.trim() || undefined,
     }
 
-    void session
-      .generate(pageId, panelIndex, async function* (signal) {
-        const events = streamImage({ baseUrl: ENDPOINTS.image.baseUrl, apiKey: '' }, request, {
-          signal,
-          connectTimeoutMs: 120_000,
-          idleTimeoutMs: 120_000,
-          logLabel: `第 ${panelIndex + 1} 格候选图`,
-        })
-        for await (const event of events) {
-          if (event.type === 'done') continue
-          const url = imageToDataUrl(event.image)
-          if (url) yield event.type === 'partial' ? { partial: url } : url
+    const feed = async function* (signal: AbortSignal) {
+      const events = streamImage({ baseUrl: ENDPOINTS.image.baseUrl, apiKey: '' }, request, {
+        signal,
+        connectTimeoutMs: IMAGE_CONNECT_TIMEOUT_MS,
+        idleTimeoutMs: IMAGE_IDLE_TIMEOUT_MS,
+        logLabel: `第 ${panelIndex + 1} 格局部重绘`,
+      })
+      for await (const event of events) {
+        if (event.type === 'done') continue
+        const url = imageToDataUrl(event.image)
+        if (!url) continue
+        if (event.type === 'partial') {
+          yield { partial: url }
+          continue
         }
-      })
-      .then((started) => {
-        if (!started) useAppStore.getState().pushToast('error', '请先完成正在生成或试排的画格，再生成新候选。')
-      })
+        const record = await persistComicImage({
+          projectId,
+          pageId,
+          slot: panelIndex,
+          kind: 'candidate',
+          dataUrl: url,
+          prompt,
+          negativePrompt: imageOptions.negativePrompt,
+        })
+        yield record ? { url, imageId: record.id } : url
+      }
+    }
+
+    const started = await session.generate(pageKey, panelIndex, feed)
+    if (!started) throw new Error('这一格正在生成，稍后再试')
   }
 
   const latestPartial = slot.partial
@@ -136,16 +226,33 @@ export function PanelCard({
           <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
         </div>
 
-        <label className="flex min-h-11 cursor-pointer items-center gap-1.5 text-xs text-ink-2">
-          <input
-            type="checkbox"
-            className="h-3.5 w-3.5"
-            checked={panel.useReference}
-            disabled={!character.referenceDataUrl || isStreaming}
-            onChange={(event) => onPanelChange({ useReference: event.target.checked })}
-          />
-          带参考图
-        </label>
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-3">
+          <span>出场角色</span>
+          {cast.length === 0 ? (
+            <span className="text-warn">未设置角色</span>
+          ) : (
+            cast.map((member) => {
+              const checked = activeCastIds.includes(member.id)
+              return (
+                <label key={member.id} className="flex cursor-pointer items-center gap-1 text-ink-2">
+                  <input
+                    type="checkbox"
+                    className="h-3.5 w-3.5"
+                    checked={checked}
+                    disabled={isStreaming}
+                    onChange={() => {
+                      const next = checked
+                        ? activeCastIds.filter((id) => id !== member.id)
+                        : [...activeCastIds, member.id]
+                      onPanelChange({ castIds: next })
+                    }}
+                  />
+                  {member.name}
+                </label>
+              )
+            })
+          )}
+        </div>
       </header>
 
       <div className="space-y-1.5">
@@ -190,7 +297,7 @@ export function PanelCard({
           <Button
             className="min-h-11"
             variant="secondary"
-            onClick={() => session.stop(pageId, panelIndex)}
+            onClick={() => session.stop(pageKey, panelIndex)}
             leftIcon={<Square className="h-3.5 w-3.5" />}
           >
             停止
@@ -235,7 +342,7 @@ export function PanelCard({
                 size="sm"
                 variant="ghost"
                 className="min-h-11 text-accent"
-                onClick={() => document.getElementById(`comic-proof-${pageId}`)?.focus()}
+                onClick={() => document.getElementById(`comic-proof-${pageKey}`)?.focus()}
               >
                 到画布确认
               </Button>
@@ -243,7 +350,7 @@ export function PanelCard({
           </div>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2.5">
             {candidates.map((url, index) => {
-              const selected = panel.selectedImage === url
+              const selected = selectedImage === url
               const trial = slot.trial === url
               const label = trial ? '试排中' : selected ? '已确认' : '在画布上试排'
               return (
@@ -251,7 +358,7 @@ export function PanelCard({
                   <button
                     type="button"
                     disabled={selected || trial}
-                    onClick={() => session.preview(pageId, panelIndex, url)}
+                    onClick={() => session.preview(pageKey, panelIndex, url)}
                     className={cn(
                       'block min-h-11 w-full overflow-hidden rounded-xl border text-xs transition-colors',
                       trial
@@ -277,6 +384,15 @@ export function PanelCard({
                     >
                       放大
                     </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="min-h-11 min-w-11"
+                      onClick={() => setInpaint({ url })}
+                      aria-label={`局部重绘候选 ${index + 1}`}
+                    >
+                      局部重绘
+                    </Button>
                     {isDataUrl(url) ? (
                       <Button
                         size="sm"
@@ -296,14 +412,68 @@ export function PanelCard({
         </div>
       ) : null}
 
+      {history.length > 0 ? (
+        <details className="rounded-xl border border-line bg-bg/40 px-3 py-2">
+          <summary className="min-h-11 cursor-pointer content-center text-xs text-ink-3 hover:text-ink-2">
+            生成历史 · {history.length}
+          </summary>
+          <div className="mt-2 space-y-2">
+            {history.map((entry) => (
+              <div key={entry.id} className="space-y-1 rounded-lg border border-line bg-panel p-2">
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-ink-3">
+                  <span>
+                    {new Date(entry.createdAt).toLocaleString()} · {entry.status}
+                  </span>
+                  {entry.score !== null ? <span>一致性 {entry.score}</span> : null}
+                </div>
+                <p className="line-clamp-2 text-[10px] leading-4 text-ink-2">{entry.prompt}</p>
+                {entry.imageIds.length > 0 ? (
+                  <div className="flex flex-wrap gap-1">
+                    {entry.imageIds.map((imageId) => (
+                      <HistoryThumb
+                        key={imageId}
+                        imageId={imageId}
+                        onTrial={(url) => session.previewImage(pageKey, panelIndex, url, imageId)}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </details>
+      ) : null}
+
       <details className="rounded-xl border border-line bg-bg/40 px-3 py-2">
         <summary className="min-h-11 cursor-pointer content-center text-xs text-ink-3 hover:text-ink-2">
-          查看合成画面 Prompt
+          完整提示词（可选覆盖）
+          {panel.promptOverride ? <span className="ml-2 text-warn">已覆盖</span> : null}
         </summary>
-        <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-5 text-ink-3">
-          {prompt || '填写画面描述后自动拼接'}
-        </pre>
+        <Textarea
+          className="mt-2 min-h-32 font-mono text-[11px] leading-5"
+          value={panel.promptOverride ?? ''}
+          onChange={(event) => onPanelChange({ promptOverride: event.target.value || null })}
+          placeholder={prompt || '填写画面描述后自动拼接'}
+          disabled={isStreaming}
+          aria-label={`第 ${panelIndex + 1} 格完整提示词`}
+        />
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[10px] text-ink-3">留空使用模板；模板包含项目画风、出场角色和固定要求。</span>
+          {panel.promptOverride ? (
+            <Button size="sm" variant="ghost" onClick={() => onPanelChange({ promptOverride: null })}>
+              恢复模板
+            </Button>
+          ) : null}
+        </div>
       </details>
+
+      <InpaintDialog
+        open={Boolean(inpaint)}
+        src={inpaint?.url ?? null}
+        title={`第 ${panelIndex + 1} 格`}
+        onClose={() => setInpaint(null)}
+        onApply={handleInpaintApply}
+      />
     </section>
   )
 }

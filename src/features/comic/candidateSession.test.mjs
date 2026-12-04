@@ -129,3 +129,19 @@ test('export requires two decoded committed sources, no trial, and ready fonts',
     assert.equal(check(invalid), false)
   }
 })
+
+test('completed candidates can carry a persisted image id for selection', async () => {
+  const store = createCandidateSession()
+  const api = store.getState()
+  await api.generate('p', 0, () =>
+    (async function* () {
+      yield { url: 'data:image/png;base64,a', imageId: 'img-a' }
+      yield 'data:image/png;base64,b'
+    })(),
+  )
+  assert.equal(api.getImageId('p', 0, 'data:image/png;base64,a'), 'img-a')
+  assert.equal(api.getImageId('p', 0, 'data:image/png;base64,b'), null)
+  api.previewImage('p', 0, 'data:image/png;base64,b', 'img-b')
+  assert.equal(getSlot(store.getState(), 'p', 0).trial, 'data:image/png;base64,b')
+  assert.equal(api.getImageId('p', 0, 'data:image/png;base64,b'), 'img-b')
+})

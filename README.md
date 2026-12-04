@@ -1,30 +1,36 @@
 # Workbench Image
 
-本地优先的 AI 生图工作台。当前是 `release` 分支上的骨架：应用壳、路由、视觉、env 端点、OpenAI 兼容流式客户端、角色卡资产库和生图工具；任务队列、历史记录和批量导出还没接。
+本地优先的 AI 生图工作台。当前支持项目化角色资产、参考图驱动的角色生图、多角色漫画分镜、候选历史、批量导出和项目备份；仍然不做云端、账号和生产环境 relay。
 
 ## 当前状态
 
 已包含：
 
 - Vite 7 + React 19 + TypeScript 6 + Tailwind CSS 4
-- Zustand：主题、弹窗、toast
-- Hash 路由：`/` 首页、`/characters` 角色卡、`/image` 生图工具、`*` 404
+- Zustand：主题、弹窗、toast、模型调用活动
+- Hash 路由：`/` 首页、`/characters` 角色卡、`/image` 生图工具、`/lab` 创作工作流、`*` 404
+- React Flow：`/lab` 用固定节点图展示解析、整理、角色、分镜和保存进度
 - env 端点：图片、文本的 baseUrl / model 来自 `.env`，页面只读
-- OpenAI 兼容客户端：`/chat/completions`、`/images/generations` 与 `/images/edits` 流式、非 SSE 兜底、取消与超时
-- React hooks：`useImageStream`
-- 角色卡：`/characters` 通过小红书链接提取新增，支持编辑/复制、删除、收藏/归档、封面与参考图；静态环境可在导入弹窗手动粘贴 JSON；按镜头流式出图；IndexedDB v2 持久化
-- 生图工具：`/image` 长文→简报→情绪曲线→页面规划→分镜→两格画布，参考图走 `/images/edits`，导出 1080×1440 PNG
+- OpenAI 兼容客户端：`/chat/completions`、`/images/generations` 与 `/images/edits` 流式、非 SSE 兜底、取消与超时；支持参考图、seed、负向词和局部重绘 mask
+- IndexedDB v4：项目、项目草稿、项目图片 Blob、生成历史、队列任务、每日用量、创作台会话快照；旧单草稿启动时自动迁移
+- 项目化：多项目新建/切换/重命名/复制/删除，草稿只存图片 id，首页显示最近项目
+- 角色卡：小红书链接提取、编辑/复制/删除/收藏/归档、封面与参考图、按镜头生图；源图自动作为初始参考图，封面可自动锁定后续镜头
+- 角色一致性：参考图最多 3 张、seed/负向词、视觉模型评分，低于阈值自动重试并保留高分结果
+- 漫画生图：长文→简报→情绪曲线→页面规划→分镜→两格画布；项目角色组、每格出场角色、多角色参考图、完整提示词覆盖
+- 创作工作流：`/lab` 把小红书链接→图文解析→内容整理→角色确认→分镜生成→保存项目画成 7 个节点，节点显示状态、当前子步骤和 N/M 进度
+- 生产工具：按页批量生成队列、暂停/停止、生成历史、笔刷蒙版局部重绘、整册 ZIP 导出
+- 备份：项目 ZIP 导入/导出（草稿、已选图、角色卡）、角色库 ZIP 导入/导出
+- 用量：调用次数、图片张数、token 和耗时按天聚合；日志不记提示词正文
 - 开发代理：按 `RELAY_TARGET*` 转发 `/api/relay*`，并从 env 注入 Authorization
 - Biome 负责 lint、format 和 import 排序
 
 未包含：
 
-- 任务队列、生成历史、多页批量导出
-- 产品图层、反推、正文配图、服装拆解等业务工作区
-- 图像局部重绘与生产环境 relay
-- OpenAI tool calling
-- 页面内端点配置
-- 测试框架
+- 云端同步、账号、多人协作、生产环境 relay
+- 发布到小红书、审核、计费
+- 可增删节点或改连线的工作流编排（`/lab` 是固定 7 节点流程）
+- OpenAI tool calling、页面内端点配置
+- 自动化 E2E 测试框架（当前用 Node 纯逻辑测试 + 手工验收）
 
 ## 快速开始
 
@@ -50,6 +56,8 @@ macOS 上如果 `node` 指向 ChatGPT.app 等自带 Node 的宿主应用，构�
 
 代理只在 `pnpm dev` 和 `pnpm preview` 生效；Key 只在 Node 侧的 `vite.config.ts` 读取并注入 `Authorization`，不进前端 bundle。上游返回的 SSE 会直接透传，不缓冲。
 
+`RELAY_TARGET*` 末尾带不带 `/v1` 都可以：relay 会去掉重复的 `/v1`，不会拼成 `/v1/v1/...`。OpenCode Zen 这类需要会话头的端点，在 `.env` 设置 `RELAY_TEXT_SESSION`，relay 会把它注入为 `x-opencode-session`。
+
 ## 脚本
 
 | 命令 | 作用 |
@@ -60,6 +68,7 @@ macOS 上如果 `node` 指向 ChatGPT.app 等自带 Node 的宿主应用，构�
 | `pnpm typecheck` | 只跑 `tsc -b` |
 | `pnpm check` | Biome 检查 |
 | `pnpm check:fix` | Biome 检查并自动修复 |
+| `pnpm check:text-endpoint` | 打印文本 upstream、模型列表，并发一次最小 chat 请求 |
 | `pnpm check:secrets` | 扫描源码、脚本和构建产物中的密钥特征 |
 
 `dev`、`build`、`preview` 先运行 `scripts/vite-runner.mjs`：它会跳过无法加载 Rollup 的 Node（例如 ChatGPT.app 自带的 Node），优先使用 fnm / nvm / Homebrew 的版本。
@@ -74,6 +83,18 @@ macOS 上如果 `node` 指向 ChatGPT.app 等自带 Node 的宿主应用，构�
 | 文本 | `VITE_TEXT_BASE_URL` / `VITE_TEXT_MODEL` | `RELAY_TARGET_TEXT` | `VITE_TEXT_API_KEY` |
 
 - `baseUrl` / `model` 由 `vite.config.ts` 的 `define` 注入前端；Key 只在 Node 侧代理里读取，不上前端 bundle。
+- OpenCode Zen 示例：
+
+```env
+RELAY_TARGET_TEXT=https://opencode.ai/zen/go
+VITE_TEXT_BASE_URL=/api/relay-text/v1
+VITE_TEXT_MODEL=deepseek-v4.1-flash
+VITE_TEXT_API_KEY=你的-key
+RELAY_TEXT_SESSION=workbench-image
+```
+
+`RELAY_TARGET_TEXT` 写成 `https://opencode.ai/zen/go/v1` 也可以，relay 会自动去掉重复的 `/v1`。`RELAY_TEXT_SESSION` 是客户端生成的稳定会话 ID，用于 OpenCode Zen 的路由和提示缓存；换一个会话就换一个值。
+
 - 参考图默认按 OpenAI 标准走 multipart `/images/edits`；如果中转只接受 JSON 里的 `image` 数组，在 `.env` 设 `VITE_IMAGE_REF_MODE=generations`。
 - 代理在 `pnpm dev` / `pnpm preview` 生效；生产静态部署没有转发，需要自己的 relay 注入 Key，或使用免鉴权端点。
 - `.env` 被 gitignore；不要把真实 Key 提交。
@@ -102,15 +123,39 @@ const result = await chatText(
 
 ## 角色卡
 
-角色卡通过小红书链接提取创建，不提供空白新建表单：本地 dev/preview 服务读取分享页和配图，`VITE_TEXT_*` 视觉模型提取字段、画风和镜头。
+角色卡通过小红书链接提取或「提示词生图」创建，不提供空白新建表单：链接分析读取分享页和配图，`VITE_TEXT_*` 视觉模型提取字段、画风和镜头；提示词生图则直接选预设或写完整提示词，可挂 1-3 张参考图，生成后一键存成角色卡。
 
 - 链接分析需要 `pnpm dev` 或 `pnpm preview`；`/api/xhs/extract` 只存在于本地服务，静态部署没有，弹窗里保留“手动粘贴分析 JSON”兜底。
+- 「提示词生图」入口在角色资产库顶部，和「从链接提取」并列；弹窗里的提示词原样发送，结果可下载或存为角色卡（镜头为 full 模式）。
+- `PROMPT_PRESETS` 内置 20 个「专业头像」预设（顾问、主理人、分析师、创意总监、技术/产品负责人、律师、医生、主播等），只做提示词模板，不建角色卡；后续直接在数据数组里增删改。
+- 首次打开角色资产库会注入四张内置示例：双马尾、知性顾问、干练主理人、温柔专家，每张只注入一次；封面在 `public/seed/`，提示词在 `PROMPT_PRESETS` 的对应预设里。
 - 服务端只放行小红书域名和 `xhscdn.com` 配图，限制重定向、响应体积和超时；Cookie 和 Key 都不进前端。
-- JSON 字段：`source`、`character`、`style`、`shots`。`character` 对齐表单字段，`style` 是画风锁定，`shots` 是出图镜头清单（最多 6 个，其中一个封面）。
+- JSON 字段：`source`、`character`、`style`、`shots`。`character` 对齐表单字段，`style` 是画风锁定，`shots` 是出图镜头清单（导入最多 9 个，其中一个封面；编辑器另补 3 个三视图槽位，总上限 12）。
 - 解析后先确认字段、画风和每张的完整提示词，再逐张流式生成；结果直接作为封面或参考图保存。
-- 画风和出图镜头随角色卡持久化（`schemaVersion 3`），旧卡片读取时补空画风和默认镜头。
+- 画风和出图镜头随角色卡持久化（`schemaVersion 6`）；镜头支持完整提示词和旧模板两种模式，旧卡片按 legacy 兼容。
+- 每张角色卡打开编辑器时会补正面/侧面/背面三个三视图槽位（`1024x1536`，reference），默认用封面当参考；点「生成三视图」才按需生成，不自动烧额度。
+- 参考图上限 8 张，三视图中已生成的图会作为参考资产保存，并在镜头槽位里回显。
 - 编辑已保存的角色卡时，出图面板会带出保存过的镜头，可改提示词后逐张重新生成。
 - 生图结果优先要求端点返回 `b64_json`；只给 URL 且浏览器无法下载时会明确报错。
+
+## 创作工作流
+
+`/lab` 是从小红书图文到分镜项目的入口，用 React Flow 固定流程展示：
+
+1. **来源**：贴链接读取分享页和配图，或直接粘贴文案
+2. **图文解析**：视觉模型逐图识别文字、角色和画面
+3. **内容整理**：结构整理、断句分类、质量评估
+4. **角色确认**：选角色卡或使用解析出的 AI 候选，可跳过
+5. **分镜生成**：规划页数与格子，再让文本模型补画面描述
+6. **保存项目**：创建项目、写入参考图和草稿、设为当前项目
+7. **完成**：停在本页，点「打开生图工作台」进入 `/image`
+
+- 7 个节点按 4 行阶梯排布，节点固定、连线固定，节点可拖动调整布局；坐标存在 `localStorage`，刷新保留。
+- 每个节点有 `未开始/待确认/进行中/已完成/有警告/失败/已跳过` 状态；点节点在右侧看完整子步骤时间线、耗时和 N/M 进度。
+- 运行中可停止；停止只中断当前请求，不伪造完成。
+- 来源读取是单次本地服务请求，只显示耗时；视觉模型按图逐张上报真实进度。
+- 生成成功不会自动跳转，避免错过保存节点和最终状态。
+- 当前创作会自动存到本机：链接、文案、角色选择、分镜和节点时间线在刷新或重新打开 `/lab` 后恢复；点「重新开始」才清空。运行中的模型请求不会续跑，刷新时中断的节点会标成失败并提示重新运行。
 
 ## 生图工具
 
@@ -124,11 +169,15 @@ const result = await chatText(
 
 - 文本模型走 `VITE_TEXT_*`；图片模型走 `VITE_DEFAULT_*`。
 - 参考图默认走 multipart `/images/edits`；中转只接受 JSON `image` 数组时设 `VITE_IMAGE_REF_MODE=generations`。
+- 图片生成默认连接超时 180 秒、空闲超时 300 秒；如果中转只返回最终 JSON 或候选图较多，可在 `.env` 设 `VITE_IMAGE_CONNECT_TIMEOUT_MS` / `VITE_IMAGE_IDLE_TIMEOUT_MS`（毫秒，最小 30000）。超时只中断当前请求，已完成的候选仍保留；减少候选数或画质可以缩短等待。
 - 标题默认站酷快乐体，可切马善政毛笔楷书，或上传 ttf/otf/woff/woff2（≤8MB，只存本机）；`[[ ]]` 标橙色强调。
 - 两类内置字体都是 OFL-1.1；字体只在 canvas 叠加，不发给图片模型；导出 1080×1440 PNG。
-- 草稿和上次编辑位置存在本机。返回首页再点「继续创作」会回到原页；写入失败可以重试。候选图先试排，点「选用这张」后才写入草稿，未选候选在刷新后清除。
+- 草稿、已选图和上次编辑位置按项目存在本机；返回首页再点「继续创作」会回到上次项目。写入失败可以重试。
+- 候选图生成后立即存 Blob 并写生成历史；试排只在本机内存，点「选用这张」才写入草稿。刷新后候选历史仍在。
+- 项目角色组支持多个角色，每格勾选出场角色；每个角色最多 2 张参考图，并可为整格额外加 1 张。
 - 无文本端点也能手填脚本，或直接进入画布。上游更改后先复核旧分镜；查看画布不等于应用分镜。
-- 画布一次渲染一页两格，可以切换已应用的分镜页；多页批量导出、产品图层、局部重绘和长文自动拆页都还没接。
+- 画布一次渲染一页两格。支持按页批量生成队列、整册 ZIP 导出、笔刷蒙版局部重绘；长文自动拆页还没接。
+- 首页可导出当前项目为 ZIP、导入项目备份；角色库页可导出/导入全部角色卡和图片。
 
 ## 目录
 
@@ -136,7 +185,7 @@ const result = await chatText(
 src/
   app/          应用壳、路由、全局弹窗与 Provider
   components/   UI primitives
-  features/     业务模块，目前有 characters 和 comic
+  features/     业务模块：characters、comic 和 lab
   hooks/        React 图片流消费 hook
   pages/        首页与 404
   store/        跨模块的 Zustand store：主题、弹窗、toast

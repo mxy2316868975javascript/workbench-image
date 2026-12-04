@@ -13,15 +13,17 @@ const TONES: Record<BadgeTone, string> = {
 
 interface BadgeProps {
   tone?: BadgeTone
+  className?: string
   children: ReactNode
 }
 
-export function Badge({ tone = 'muted', children }: BadgeProps) {
+export function Badge({ tone = 'muted', className, children }: BadgeProps) {
   return (
     <span
       className={cn(
         'inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium leading-none',
         TONES[tone],
+        className,
       )}
     >
       {children}

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { recordUsage } from '@/lib/db/usage'
 import { type ModelActivity, subscribeActivity } from '@/lib/model-activity'
 
 /** 只留最近 50 条：日志是过程信息，不落库、刷新即清空。 */
@@ -34,4 +35,18 @@ subscribeActivity((entry) => {
     const open = state.open || entry.phase === 'error'
     return { entries, open, unread: open ? 0 : state.unread + 1 }
   })
+
+  if (entry.phase === 'done') {
+    void recordUsage({
+      model: entry.model || 'unknown',
+      kind: entry.kind,
+      imageCount: entry.count,
+      promptTokens: entry.usage?.promptTokens,
+      completionTokens: entry.usage?.completionTokens,
+      reasoningTokens: entry.usage?.reasoningTokens,
+      inputTokens: entry.usage?.inputTokens,
+      outputTokens: entry.usage?.outputTokens,
+      elapsedMs: entry.elapsedMs,
+    }).catch((error) => console.warn('[用量] 写入失败', error))
+  }
 })

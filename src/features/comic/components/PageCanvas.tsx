@@ -8,13 +8,15 @@ import { loadImage } from '@/lib/image-data'
 import { useAppStore } from '@/store/appStore'
 import { candidateSession, canExportPage, getSlot, type PanelSlot } from '../candidateSession'
 import { formatComicFilename, PAGE_HEIGHT, PAGE_WIDTH, renderComicPage } from '../render'
+import { useComicImage } from '../useComicImage'
 
 interface PageCanvasProps {
+  projectId: string
   page: ComicPageDraft
   pageIndex: number
   pageTitle: string
   titleFont: TitleFontConfig
-  onConfirmTrial: (slot: PanelSlot, url: string) => void
+  onConfirmTrial: (slot: PanelSlot, url: string, imageId: string | null) => void
 }
 
 function usePanelImage(source: string | null) {
@@ -41,16 +43,19 @@ function usePanelImage(source: string | null) {
   return result?.source === source ? result : null
 }
 
-export function PageCanvas({ page, pageIndex, pageTitle, titleFont, onConfirmTrial }: PageCanvasProps) {
+export function PageCanvas({ projectId, page, pageIndex, pageTitle, titleFont, onConfirmTrial }: PageCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const pushToast = useAppStore((state) => state.pushToast)
   const viewer = useImageViewer()
-  const firstSlot = useStore(candidateSession, (state) => getSlot(state, page.id, 0))
-  const secondSlot = useStore(candidateSession, (state) => getSlot(state, page.id, 1))
+  const pageKey = `${projectId}:${page.id}`
+  const firstSlot = useStore(candidateSession, (state) => getSlot(state, pageKey, 0))
+  const secondSlot = useStore(candidateSession, (state) => getSlot(state, pageKey, 1))
   const firstTrial = firstSlot.trial
   const secondTrial = secondSlot.trial
-  const firstSelected = page.panels[0].selectedImage
-  const secondSelected = page.panels[1].selectedImage
+  const firstStored = useComicImage(page.panels[0].selectedImageId)
+  const secondStored = useComicImage(page.panels[1].selectedImageId)
+  const firstSelected = firstStored ?? page.panels[0].selectedImage
+  const secondSelected = secondStored ?? page.panels[1].selectedImage
   const firstSource = firstTrial ?? firstSelected
   const secondSource = secondTrial ?? secondSelected
   const first = usePanelImage(firstSource)
@@ -148,7 +153,7 @@ export function PageCanvas({ page, pageIndex, pageTitle, titleFont, onConfirmTri
       viewer.open(
         [
           {
-            id: `comic-page-${page.id}`,
+            id: `comic-page-${pageKey}`,
             src: canvas.toDataURL('image/png'),
             title: `第 ${pageIndex + 1} 页${pageTitle ? ` · ${pageTitle}` : ''}${hasTrial ? ' · 试排' : ''}`,
             alt: '漫画页预览',
@@ -210,7 +215,7 @@ export function PageCanvas({ page, pageIndex, pageTitle, titleFont, onConfirmTri
           />
         </div>
       </div>
-      <div id={`comic-proof-${page.id}`} tabIndex={-1} className="space-y-2" aria-live="polite">
+      <div id={`comic-proof-${pageKey}`} tabIndex={-1} className="space-y-2" aria-live="polite">
         {([firstTrial, secondTrial] as const).map((trial, index) => {
           if (!trial) return null
           const slot = index as PanelSlot
@@ -227,7 +232,7 @@ export function PageCanvas({ page, pageIndex, pageTitle, titleFont, onConfirmTri
                 <Button
                   size="sm"
                   className="min-h-11"
-                  onClick={() => candidateSession.getState().cancel(page.id, slot)}
+                  onClick={() => candidateSession.getState().cancel(pageKey, slot)}
                 >
                   取消
                 </Button>
@@ -236,7 +241,16 @@ export function PageCanvas({ page, pageIndex, pageTitle, titleFont, onConfirmTri
                   variant="primary"
                   className="min-h-11"
                   disabled={!(slot === 0 ? firstImage : secondImage)}
-                  onClick={() => candidateSession.getState().confirm(page.id, slot, (url) => onConfirmTrial(slot, url))}
+                  onClick={() =>
+                    candidateSession.getState().confirm(pageKey, slot, (url) => {
+                      const storedId = page.panels[slot].selectedImageId
+                      const selectedSource = slot === 0 ? firstSelected : secondSelected
+                      const imageId =
+                        candidateSession.getState().getImageId(pageKey, slot, url) ??
+                        (url === selectedSource ? storedId : null)
+                      onConfirmTrial(slot, url, imageId)
+                    })
+                  }
                 >
                   选用这张
                 </Button>

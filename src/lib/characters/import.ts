@@ -4,7 +4,17 @@
  */
 import { AppError } from '../errors'
 import { draftFromCard } from './draft'
-import { type CharacterDraft, type CharacterShot, DEFAULT_SHOT_SIZE, MAX_SHOTS, STYLE_MAX_LENGTH } from './types'
+import {
+  type CharacterDraft,
+  type CharacterShot,
+  type CharacterShotPromptMode,
+  type CharacterShotView,
+  DEFAULT_SHOT_SIZE,
+  MAX_SHOTS,
+  SHOT_NEGATIVE_MAX_LENGTH,
+  SHOT_PROMPT_MAX_LENGTH,
+  STYLE_MAX_LENGTH,
+} from './types'
 import { sanitizeCard, validateDraft } from './validate'
 
 export type CharacterShotRole = CharacterShot['role']
@@ -20,13 +30,14 @@ export interface CharacterImport {
   source: CharacterImportSource
   character: CharacterDraft
   shots: CharacterShot[]
+  /** 笔记原图，编辑器可直接作为初始参考图 */
+  sourceImages: string[]
 }
 
 export { DEFAULT_SHOT_SIZE }
-export const MAX_IMPORT_SHOTS = MAX_SHOTS
+export const MAX_IMPORT_SHOTS = MAX_SHOTS - 3
 
 const SIZE_PATTERN = /^\d{3,4}x\d{3,4}$/
-const MAX_SHOT_PROMPT = 1200
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -80,22 +91,45 @@ function uniqueShotId(raw: string, used: Set<string>): string {
   return id
 }
 
+function readPromptMode(value: unknown): CharacterShotPromptMode {
+  return value === 'full' ? 'full' : 'legacy'
+}
+
+function readView(value: unknown): CharacterShotView | null {
+  return value === 'front' || value === 'side' || value === 'back' ? value : null
+}
+
+function readSeed(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return Math.max(0, Math.min(2 ** 32 - 1, Math.trunc(value)))
+}
+
 function readShot(value: unknown, index: number, used: Set<string>): CharacterShot {
   const record = asRecord(value, `shots[${index}]`)
-  const prompt = readString(record.prompt, MAX_SHOT_PROMPT)
+  const prompt = readString(record.prompt, SHOT_PROMPT_MAX_LENGTH)
   if (!prompt) {
     throw new AppError({ kind: 'validation', message: `第 ${index + 1} 个镜头缺少 prompt` })
   }
 
   const rawSize = readString(record.size, 16)
-  const role = record.role === 'cover' ? 'cover' : 'reference'
+  const view = readView(record.view)
+  const role = view ? 'reference' : record.role === 'cover' ? 'cover' : 'reference'
 
   return {
     id: uniqueShotId(readString(record.id, 64) || `shot-${index + 1}`, used),
     purpose: readString(record.purpose, 40) || `镜头 ${index + 1}`,
     prompt,
+    promptMode: readPromptMode(record.promptMode),
+    negativePrompt:
+      typeof record.negativePrompt === 'string'
+        ? record.negativePrompt.trim().slice(0, SHOT_NEGATIVE_MAX_LENGTH)
+        : null,
     size: SIZE_PATTERN.test(rawSize) ? rawSize : DEFAULT_SHOT_SIZE,
+    seed: readSeed(record.seed),
     role,
+    referenceIds: [],
+    candidateCount: record.candidateCount === 2 || record.candidateCount === 4 ? record.candidateCount : 1,
+    view,
   }
 }
 
@@ -146,6 +180,11 @@ export function parseCharacterImport(raw: string): CharacterImport {
   }
 
   const sourceRecord = isRecord(json.source) ? json.source : {}
+  const sourceImages = Array.isArray(json.sourceImages)
+    ? json.sourceImages
+        .filter((item): item is string => typeof item === 'string' && item.startsWith('data:image/'))
+        .slice(0, 4)
+    : []
   return {
     source: {
       url: readString(sourceRecord.url, 500),
@@ -154,6 +193,7 @@ export function parseCharacterImport(raw: string): CharacterImport {
     },
     character: { ...character, shots },
     shots,
+    sourceImages,
   }
 }
 

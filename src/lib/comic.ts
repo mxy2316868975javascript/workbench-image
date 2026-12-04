@@ -1,19 +1,42 @@
 /** 漫画草稿的纯数据层：类型、默认值、清洗、标题解析、prompt 拼装。不依赖 React。 */
 
+import { DEFAULT_GENERATION_OPTIONS, type GenerationOptions, sanitizeGenerationOptions } from './generation/types.ts'
+
 export type ComicQuality = 'low' | 'medium' | 'high' | 'auto'
 export type ComicCandidateCount = 2 | 4
 
+/** 旧版单角色结构，只用于读取 v1 草稿和兼容旧 UI；新代码使用 ComicCastMember。 */
 export interface ComicCharacter {
   description: string
   style: string
   referenceDataUrl: string | null
 }
 
+/** 项目角色组成员：描述是快照，referenceIds 指向 characterImages。 */
+export interface ComicCastMember {
+  id: string
+  /** 关联角色卡；卡被删除后仍保留描述快照 */
+  cardId: string | null
+  name: string
+  description: string
+  referenceIds: string[]
+}
+
 export interface ComicPanelDraft {
   scene: string
   title: string
+  /** 旧版参考图开关，新代码按 castIds + referenceIds 组装 */
   useReference: boolean
+  /** 旧版内联图片；迁移完成后为空 */
   selectedImage: string | null
+  /** 指向 comicImages 的已选图 */
+  selectedImageId: string | null
+  /** 完整提示词覆盖；为空时用模板 */
+  promptOverride: string | null
+  /** 本格出场角色；为空表示全部角色 */
+  castIds: string[]
+  /** 本格额外参考图，指向 comicImages */
+  referenceIds: string[]
 }
 
 export interface ComicPageDraft {
@@ -112,10 +135,16 @@ export interface ComicScript {
 }
 
 export interface ComicDraft {
-  version: 1
+  version: 2
+  /** 旧版单角色字段，迁移后保留快照，新 UI 不再直接修改 */
   character: ComicCharacter
+  /** 项目统一画风 */
+  style: string
+  /** 项目角色组 */
+  cast: ComicCastMember[]
   quality: ComicQuality
   candidateCount: ComicCandidateCount
+  imageOptions: GenerationOptions
   titleFont: TitleFontConfig
   script: ComicScript
   pages: ComicPageDraft[]
@@ -137,12 +166,31 @@ export const DEFAULT_CHARACTER_STYLE =
 export const MAX_CANDIDATES = 8
 export const MAX_PAGES = 12
 export const MAX_SCRIPT_SOURCE = 20_000
+export const MAX_CAST = 8
+export const MAX_PANEL_REFERENCES = 3
 
 const EMPTY_PANEL: ComicPanelDraft = {
   scene: '',
   title: '',
   useReference: true,
   selectedImage: null,
+  selectedImageId: null,
+  promptOverride: null,
+  castIds: [],
+  referenceIds: [],
+}
+
+/** 由旧版单角色描述生成一个默认角色组成员。 */
+export function castFromCharacter(character: ComicCharacter): ComicCastMember[] {
+  return [
+    {
+      id: 'cast-1',
+      cardId: null,
+      name: '主角',
+      description: character.description,
+      referenceIds: [],
+    },
+  ]
 }
 
 export function createComicId(prefix: string): string {
@@ -159,15 +207,22 @@ export function createPageDraft(id = createComicId('page')): ComicPageDraft {
 }
 
 export function createDefaultComicDraft(): ComicDraft {
+  const character: ComicCharacter = {
+    description: DEFAULT_CHARACTER_DESCRIPTION,
+    style: DEFAULT_CHARACTER_STYLE,
+    referenceDataUrl: null,
+  }
   return {
-    version: 1,
-    character: {
-      description: DEFAULT_CHARACTER_DESCRIPTION,
-      style: DEFAULT_CHARACTER_STYLE,
-      referenceDataUrl: null,
-    },
+    version: 2,
+    character,
+    style: DEFAULT_CHARACTER_STYLE,
+    cast: castFromCharacter(character),
     quality: 'high',
     candidateCount: 4,
+    imageOptions: {
+      ...DEFAULT_GENERATION_OPTIONS,
+      consistency: { ...DEFAULT_GENERATION_OPTIONS.consistency },
+    },
     titleFont: { ...DEFAULT_TITLE_FONT },
     script: {
       source: '',
@@ -182,12 +237,41 @@ export function createDefaultComicDraft(): ComicDraft {
 
 /** 画面 prompt 由固定模板拼装，不让文本模型改写，避免角色和画风漂移。 */
 export function buildPanelPrompt(character: ComicCharacter, scene: string): string {
+  return buildCastPanelPrompt(
+    [{ id: 'legacy', cardId: null, name: '主角', description: character.description, referenceIds: [] }],
+    character.style,
+    scene,
+  )
+}
+
+/** 多角色版本：每个角色一段，画风由项目统一锁定。 */
+export function buildCastPanelPrompt(
+  cast: ComicCastMember[],
+  style: string,
+  scene: string,
+  options?: { negativePrompt?: string },
+): string {
+  const characters = cast
+    .map((member, index) => {
+      const description = member.description.trim()
+      if (!description) return ''
+      return `${member.name.trim() || `角色${index + 1}`}：${description}`
+    })
+    .filter(Boolean)
+
+  const consistency =
+    characters.length > 1
+      ? '每个角色的外貌、配色和标志物分别与各自参考图一致；不要把角色特征融合或互换；画面只出现本格出场角色。'
+      : '角色外貌与参考图一致；不要改变脸型、配色和标志物；不要增加其他角色。'
+
   return [
-    character.style.trim(),
-    character.description.trim(),
+    style.trim(),
+    characters.length > 0 ? `[角色]\n${characters.join('\n')}` : '',
     scene.trim(),
     '画面中不要出现任何文字、字母、数字、对话气泡、水印。',
     '横构图，主体居中，顶部预留约 30% 的空白区域，用于后期标题排版。',
+    consistency,
+    options?.negativePrompt?.trim() ? `不要出现：${options.negativePrompt.trim()}` : '',
   ]
     .filter(Boolean)
     .join('\n')
@@ -237,6 +321,10 @@ export function pagesFromStoryboard(storyboard: StoryboardPage[], existingPages:
         title: storyboardPanel?.headline ?? '',
         useReference: previous?.useReference ?? true,
         selectedImage: previous?.selectedImage ?? null,
+        selectedImageId: previous?.selectedImageId ?? null,
+        promptOverride: previous?.promptOverride ?? null,
+        castIds: previous?.castIds ?? [],
+        referenceIds: previous?.referenceIds ?? [],
       }
     })
 
@@ -305,6 +393,31 @@ function sanitizeCharacter(raw: unknown): ComicCharacter {
   }
 }
 
+function sanitizeCast(raw: unknown, character: ComicCharacter): ComicCastMember[] {
+  if (!Array.isArray(raw)) return castFromCharacter(character)
+  const used = new Set<string>()
+  const cast = raw
+    .map((item, index) => {
+      const record = asRecord(item)
+      if (!record) return null
+      const id = uniqueId(readString(record.id), `cast-${index + 1}`, used)
+      const name = readString(record.name, `角色${index + 1}`).slice(0, 40)
+      const description = readString(record.description).slice(0, 2000)
+      if (!description) return null
+      return {
+        id,
+        cardId: readNullableString(record.cardId),
+        name: name || `角色${index + 1}`,
+        description,
+        referenceIds: readStringArray(record.referenceIds, 2),
+      }
+    })
+    .filter((member): member is ComicCastMember => member !== null)
+    .slice(0, MAX_CAST)
+
+  return cast.length > 0 ? cast : castFromCharacter(character)
+}
+
 function sanitizePanel(raw: unknown): ComicPanelDraft {
   const record = asRecord(raw)
   return {
@@ -312,6 +425,10 @@ function sanitizePanel(raw: unknown): ComicPanelDraft {
     title: readString(record?.title).slice(0, 400),
     useReference: readBoolean(record?.useReference, true),
     selectedImage: readNullableString(record?.selectedImage),
+    selectedImageId: readNullableString(record?.selectedImageId),
+    promptOverride: readNullableString(record?.promptOverride),
+    castIds: readStringArray(record?.castIds, MAX_CAST),
+    referenceIds: readStringArray(record?.referenceIds, MAX_PANEL_REFERENCES),
   }
 }
 
@@ -431,21 +548,35 @@ function sanitizeTitleFont(raw: unknown): TitleFontConfig {
   }
 }
 
-/** 读取草稿时做一次宽松收窄；版本不符或结构坏掉则回退默认值。 */
+/** 项目封面：优先第一张已选图，迁移中的旧内联图不算。 */
+export function firstSelectedImageId(draft: ComicDraft): string | null {
+  for (const page of draft.pages) {
+    for (const panel of page.panels) {
+      if (panel.selectedImageId) return panel.selectedImageId
+    }
+  }
+  return null
+}
+
+/** 读取草稿时做一次宽松收窄；v1 旧稿补齐角色组和图片字段，结构坏掉返回 null。 */
 export function sanitizeComicDraft(raw: unknown): ComicDraft | null {
   const record = asRecord(raw)
   if (!record) return null
-  if (record.version !== 1) return null
+  if (record.version !== 1 && record.version !== 2) return null
 
   const pagesRaw = Array.isArray(record.pages) ? record.pages : []
   const pages = pagesRaw.map((page, index) => sanitizePage(page, index)).slice(0, MAX_PAGES)
   if (pages.length === 0) pages.push(createPageDraft('page-1'))
 
+  const character = sanitizeCharacter(record.character)
   return {
-    version: 1,
-    character: sanitizeCharacter(record.character),
+    version: 2,
+    character,
+    style: readString(record.style, character.style).slice(0, 2000) || character.style,
+    cast: sanitizeCast(record.cast, character),
     quality: readQuality(record.quality),
     candidateCount: readCandidateCount(record.candidateCount),
+    imageOptions: sanitizeGenerationOptions(record.imageOptions),
     titleFont: sanitizeTitleFont(record.titleFont),
     script: sanitizeScript(record.script),
     pages,

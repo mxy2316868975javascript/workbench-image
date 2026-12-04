@@ -1,22 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useBlocker } from 'react-router-dom'
 import { type ComicDraft, createDefaultComicDraft } from '@/lib/comic'
-import { type ComicPosition, loadComicWorkspace, saveComicDraft } from '@/lib/db/comicDraft'
+import { type ComicPosition, loadProjectWorkspace, saveProjectDraft } from '@/lib/db/projectDraft'
 import { messageOf } from '@/lib/errors'
 
 interface Snapshot {
+  projectId: string
   draft: ComicDraft
   position: ComicPosition
 }
 type SaveState = 'clean' | 'saving' | 'saved' | 'failed'
 
-export function useComicWorkspace(running: boolean, stop: () => void) {
-  const [snapshot, setSnapshot] = useState<Snapshot>(() => ({
+function emptySnapshot(projectId: string): Snapshot {
+  return {
+    projectId,
     draft: createDefaultComicDraft(),
     position: { tab: 'script', pageId: 'page-1' },
-  }))
+  }
+}
+
+export function useComicWorkspace(projectId: string | null, running: boolean, stop: () => void) {
+  const [snapshot, setSnapshot] = useState<Snapshot>(() => emptySnapshot(projectId ?? ''))
   const latest = useRef(snapshot)
   const persisted = useRef(snapshot)
+  const activeProject = useRef<string | null>(projectId)
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -29,14 +36,26 @@ export function useComicWorkspace(running: boolean, stop: () => void) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: 手动重试读取需要重新打开工作区。
   useEffect(() => {
     mounted.current = true
+    activeProject.current = projectId
+    if (!projectId) {
+      setLoaded(false)
+      return
+    }
+
     let active = true
-    void loadComicWorkspace()
+    setLoaded(false)
+    setLoadError('')
+    void loadProjectWorkspace(projectId)
       .then(({ draft, position }) => {
         if (!active) return
         const initial = draft ?? createDefaultComicDraft()
         const pageId =
           initial.pages.find((page) => page.id === position?.pageId)?.id ?? initial.pages[0]?.id ?? 'page-1'
-        const value = { draft: initial, position: { tab: position?.tab ?? 'script', pageId } }
+        const value: Snapshot = {
+          projectId,
+          draft: initial,
+          position: { tab: position?.tab ?? 'script', pageId },
+        }
         latest.current = persisted.current = value
         setSnapshot(value)
         setSaveState(draft ? 'saved' : 'clean')
@@ -49,19 +68,21 @@ export function useComicWorkspace(running: boolean, stop: () => void) {
       active = mounted.current = false
       window.clearTimeout(timer.current)
     }
-  }, [attempt])
+  }, [projectId, attempt])
 
   // 一次只写一份；写入过程中继续编辑，就在提交后再写最新快照。
   const flush = useCallback((): Promise<boolean> => {
     window.clearTimeout(timer.current)
     if (writing.current) return writing.current
     if (latest.current === persisted.current) return Promise.resolve(true)
+    if (!latest.current.projectId) return Promise.resolve(false)
     setSaveState('saving')
     const drain = async () => {
       try {
         while (latest.current !== persisted.current) {
           const value = latest.current
-          await saveComicDraft(value.draft, value.position)
+          if (!value.projectId) return false
+          await saveProjectDraft(value.projectId, value.draft, value.position)
           persisted.current = value
         }
         if (mounted.current) {
@@ -84,7 +105,7 @@ export function useComicWorkspace(running: boolean, stop: () => void) {
   }, [])
 
   const edit = (next: Snapshot) => {
-    if (!loaded) return
+    if (!loaded || next.projectId !== activeProject.current) return
     latest.current = next
     setSnapshot(next)
     setSaveState('saving')
@@ -92,20 +113,24 @@ export function useComicWorkspace(running: boolean, stop: () => void) {
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(flush, 800)
   }
+
   const setDraft = (recipe: (current: ComicDraft) => ComicDraft) => {
     const current = latest.current
+    if (!current.projectId) return
     const draft = recipe(current.draft)
     if (draft === current.draft) return
     const pageId = draft.pages.some((page) => page.id === current.position.pageId)
       ? current.position.pageId
       : (draft.pages[0]?.id ?? 'page-1')
-    edit({ draft, position: { ...current.position, pageId } })
+    edit({ ...current, draft, position: { ...current.position, pageId } })
   }
+
   const setPosition = (patch: Partial<ComicPosition>) => {
     const current = latest.current
     const position = { ...current.position, ...patch }
-    if (position.pageId !== current.position.pageId || position.tab !== current.position.tab)
+    if (position.pageId !== current.position.pageId || position.tab !== current.position.tab) {
       edit({ ...current, position })
+    }
   }
 
   const blocker = useBlocker(() => running || latest.current !== persisted.current)

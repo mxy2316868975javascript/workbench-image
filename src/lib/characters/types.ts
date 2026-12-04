@@ -3,6 +3,8 @@
  * 卡片描述角色固有设定与出图画风；场景和镜头由生成流程负责。
  */
 
+import type { GenerationOptions } from '../generation/types.ts'
+
 export interface CharacterColor {
   /** 稳定的行 id，只用于 UI 列表 */
   id: string
@@ -14,16 +16,34 @@ export interface CharacterColor {
 
 export type CharacterShotRole = 'cover' | 'reference'
 
+/** full：prompt 原样发送；legacy：旧卡沿用画风 + 角色卡 + 固定要求的拼接。 */
+export type CharacterShotPromptMode = 'full' | 'legacy'
+
+/** 三视图槽位；普通镜头为 null。 */
+export type CharacterShotView = 'front' | 'side' | 'back'
+
 /** 出图镜头：编辑角色卡时可以按它重新生成图片 */
 export interface CharacterShot {
   id: string
   /** 用途，例如 封面 / 多视图设定、服装细节 */
   purpose: string
-  /** 镜头指令，不含画风和角色卡 */
+  /** 完整提示词；legacy 模式下是旧镜头指令 */
   prompt: string
-  /** 生图尺寸，例如 1024x1536 */
+  /** 提示词模式；新镜头默认 full，旧卡缺字段时按 legacy 兼容 */
+  promptMode: CharacterShotPromptMode
+  /** 本镜头负向词；null 表示继承卡片级，空字符串表示明确不使用负向词 */
+  negativePrompt: string | null
+  /** 生图尺寸，例如 1024x1536；头像可直接写 1024x1024 */
   size: string
+  /** 本镜头 seed；null 表示继承卡片级 */
+  seed: number | null
   role: CharacterShotRole
+  /** 本镜头使用的参考图 id；空表示纯文本生成 */
+  referenceIds: string[]
+  /** 单次候选数量；Phase 3 使用，当前默认 1 */
+  candidateCount: 1 | 2 | 4
+  /** 三视图槽位；普通镜头为 null */
+  view: CharacterShotView | null
 }
 
 export interface CharacterDraft {
@@ -45,6 +65,10 @@ export interface CharacterDraft {
   tags: string[]
   /** 出图镜头，跟角色卡一起保存，编辑时可重新生成 */
   shots: CharacterShot[]
+  /** 出图参数：负向词、固定 seed、一致性评分与自动重试 */
+  generation: GenerationOptions
+  /** 是否已经补过三视图槽位；用户删掉后不再自动复活 */
+  threeViewsInitialized: boolean
 }
 
 export interface CharacterCard extends CharacterDraft {
@@ -71,12 +95,21 @@ export interface PreparedImage {
   mime: string
   width: number
   height: number
+  /** 参考图来源镜头；只有保存为参考图时使用 */
+  shotId?: string | null
+  /** 参考图展示标签；只有保存为参考图时使用 */
+  label?: string | null
 }
 
 export interface CharacterImageRecord {
   id: string
   characterId: string
-  kind: 'cover' | 'reference'
+  kind: 'cover' | 'reference' | 'generated'
+  /** 来源镜头；重新生成同一镜头时用于替换旧图 */
+  shotId?: string | null
+  label?: string | null
+  /** 本次编辑会话；放弃编辑时只清理这一批生成图 */
+  sessionId?: string | null
   blob: Blob
   mime: string
   width: number
@@ -95,12 +128,14 @@ export interface SaveCharacterInput {
   removeReferenceIds: string[]
 }
 
-export const CARD_SCHEMA_VERSION = 3
+export const CARD_SCHEMA_VERSION = 6
 export const NAME_MAX_LENGTH = 40
 export const STYLE_MAX_LENGTH = 400
 export const DEFAULT_SHOT_SIZE = '1024x1536'
+export const SHOT_PROMPT_MAX_LENGTH = 4000
+export const SHOT_NEGATIVE_MAX_LENGTH = 600
 export const MAX_PALETTE = 6
 export const MAX_LOCKS = 8
 export const MAX_TAGS = 12
-export const MAX_REFERENCES = 5
-export const MAX_SHOTS = MAX_REFERENCES + 1
+export const MAX_REFERENCES = 8
+export const MAX_SHOTS = 12

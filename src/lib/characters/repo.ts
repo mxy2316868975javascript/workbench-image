@@ -1,7 +1,13 @@
 import { getDB } from '../db/core'
 import { AppError } from '../errors'
 import { normalizeDraft } from './draft'
-import { CARD_SCHEMA_VERSION, type CharacterCard, type CharacterImageRecord, type SaveCharacterInput } from './types'
+import {
+  CARD_SCHEMA_VERSION,
+  type CharacterCard,
+  type CharacterImageRecord,
+  type PreparedImage,
+  type SaveCharacterInput,
+} from './types'
 import { sanitizeCard, validateDraft } from './validate'
 
 function notFound(): AppError {
@@ -72,6 +78,8 @@ export async function saveCharacter(input: SaveCharacterInput): Promise<Characte
       id: image.id,
       characterId: cardId,
       kind: 'reference',
+      shotId: image.shotId ?? null,
+      label: image.label ?? null,
       blob: image.blob,
       mime: image.mime,
       width: image.width,
@@ -207,4 +215,55 @@ export async function getCharacterImage(id: string): Promise<CharacterImageRecor
   const record = await db.get('characterImages', id)
   if (!record || !(record.blob instanceof Blob)) return null
   return record
+}
+
+/** 生成结果先以 generated 入库，未保存离开时可以只清理这一类。 */
+export async function saveGeneratedImage(
+  characterId: string,
+  image: PreparedImage,
+  shotId: string,
+  label: string,
+  sessionId?: string,
+): Promise<void> {
+  const db = await getDB()
+  await db.put('characterImages', {
+    id: image.id,
+    characterId,
+    kind: 'generated',
+    shotId,
+    label,
+    sessionId: sessionId ?? null,
+    blob: image.blob,
+    mime: image.mime,
+    width: image.width,
+    height: image.height,
+    createdAt: Date.now(),
+  })
+}
+
+/** 只删生成结果，保留封面和参考图；传 sessionId 时只清理本次会话。 */
+export async function deleteGeneratedImages(characterId: string, sessionId?: string): Promise<void> {
+  const db = await getDB()
+  const tx = db.transaction('characterImages', 'readwrite')
+  const index = tx.store.index('by-character')
+  let cursor = await index.openCursor(IDBKeyRange.only(characterId))
+  while (cursor) {
+    const row = cursor.value
+    if (row.kind === 'generated' && (!sessionId || row.sessionId === sessionId)) await cursor.delete()
+    cursor = await cursor.continue()
+  }
+  await tx.done
+}
+
+/** 新卡保存后，把草稿会话里的生成图挂到正式角色 id。 */
+export async function reassignCharacterImages(fromId: string, toId: string): Promise<void> {
+  if (fromId === toId) return
+  const db = await getDB()
+  const tx = db.transaction('characterImages', 'readwrite')
+  const index = tx.store.index('by-character')
+  const rows = await index.getAll(IDBKeyRange.only(fromId))
+  for (const row of rows) {
+    await tx.store.put({ ...row, characterId: toId })
+  }
+  await tx.done
 }

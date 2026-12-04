@@ -87,6 +87,34 @@ export function fileToFontDataUrl(file: File, maxBytes = 8 * 1024 * 1024): Promi
   return blobToDataUrl(file)
 }
 
+/** 一致性评分前把图缩小，控制视觉模型 token；失败时退回原图。 */
+export async function resizeDataUrl(src: string, maxEdge = 640, quality = 0.8): Promise<string> {
+  try {
+    const response = await fetch(src)
+    const blob = await response.blob()
+    if (!blob.type.startsWith('image/')) return src
+    const bitmap = await createImageBitmap(blob)
+    try {
+      const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height))
+      const width = Math.max(1, Math.round(bitmap.width * scale))
+      const height = Math.max(1, Math.round(bitmap.height * scale))
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const context = canvas.getContext('2d')
+      if (!context) return src
+      context.fillStyle = '#ffffff'
+      context.fillRect(0, 0, width, height)
+      context.drawImage(bitmap, 0, 0, width, height)
+      return canvas.toDataURL('image/jpeg', quality)
+    } finally {
+      bitmap.close()
+    }
+  } catch {
+    return src
+  }
+}
+
 /** canvas 渲染前把图片加载成 HTMLImageElement；远端图片尝试 CORS。 */
 export function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {

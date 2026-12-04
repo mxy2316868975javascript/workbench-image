@@ -1,4 +1,12 @@
-import type { CharacterCard, CharacterColor, CharacterDraft, CharacterShot } from './types'
+import { sanitizeGenerationOptions } from '../generation/types.ts'
+import type {
+  CharacterCard,
+  CharacterColor,
+  CharacterDraft,
+  CharacterShot,
+  CharacterShotPromptMode,
+  CharacterShotView,
+} from './types'
 import {
   CARD_SCHEMA_VERSION,
   DEFAULT_SHOT_SIZE,
@@ -8,11 +16,17 @@ import {
   MAX_SHOTS,
   MAX_TAGS,
   NAME_MAX_LENGTH,
+  SHOT_NEGATIVE_MAX_LENGTH,
+  SHOT_PROMPT_MAX_LENGTH,
   STYLE_MAX_LENGTH,
-} from './types'
+} from './types.ts'
 
 const HEX_PATTERN = /^#[0-9a-f]{6}$/i
 const SHOT_SIZE_PATTERN = /^\d{3,4}x\d{3,4}$/
+
+export function isValidShotSize(value: string): boolean {
+  return SHOT_SIZE_PATTERN.test(value.trim())
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -20,6 +34,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function readString(value: unknown, maxLength: number): string {
   return typeof value === 'string' ? value.trim().slice(0, maxLength) : ''
+}
+
+function readNullableString(value: unknown, maxLength: number): string | null {
+  return typeof value === 'string' ? value.trim().slice(0, maxLength) : null
+}
+
+function readSeed(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return Math.max(0, Math.min(2 ** 32 - 1, Math.trunc(value)))
+}
+
+function readCandidateCount(value: unknown): 1 | 2 | 4 {
+  return value === 2 || value === 4 ? value : 1
+}
+
+function readPromptMode(value: unknown): CharacterShotPromptMode {
+  return value === 'full' ? 'full' : 'legacy'
+}
+
+function readView(value: unknown): CharacterShotView | null {
+  return value === 'front' || value === 'side' || value === 'back' ? value : null
 }
 
 function readNumber(value: unknown, fallback: number): number {
@@ -96,8 +131,26 @@ export function validateDraft(draft: CharacterDraft, referenceCount: number): st
     errors.push('只能有一个封面镜头')
   }
 
+  const seenViews = new Set<string>()
   for (const [index, shot] of draft.shots.entries()) {
+    if (shot.view) {
+      if (seenViews.has(shot.view)) errors.push(`三视图「${shot.view}」重复`)
+      seenViews.add(shot.view)
+      if (shot.role === 'cover') errors.push(`第 ${index + 1} 个镜头是三视图，不能设为封面`)
+    }
     if (!shot.prompt) errors.push(`第 ${index + 1} 个镜头缺少提示词`)
+    if (shot.prompt.length > SHOT_PROMPT_MAX_LENGTH) {
+      errors.push(`第 ${index + 1} 个镜头提示词最多 ${SHOT_PROMPT_MAX_LENGTH} 字`)
+    }
+    if (shot.negativePrompt !== null && shot.negativePrompt.length > SHOT_NEGATIVE_MAX_LENGTH) {
+      errors.push(`第 ${index + 1} 个镜头负向词最多 ${SHOT_NEGATIVE_MAX_LENGTH} 字`)
+    }
+    if (shot.seed !== null && (!Number.isInteger(shot.seed) || shot.seed < 0)) {
+      errors.push(`第 ${index + 1} 个镜头 seed 需要非负整数`)
+    }
+    if (shot.candidateCount !== 1 && shot.candidateCount !== 2 && shot.candidateCount !== 4) {
+      errors.push(`第 ${index + 1} 个镜头候选数需要是 1、2 或 4`)
+    }
     if (!SHOT_SIZE_PATTERN.test(shot.size)) errors.push(`第 ${index + 1} 个镜头尺寸需要 宽x高`)
   }
 
@@ -117,16 +170,23 @@ function readShots(value: unknown): CharacterShot[] {
   for (const [index, item] of value.entries()) {
     if (!isRecord(item)) continue
 
-    const prompt = readString(item.prompt, 1200)
+    const prompt = readString(item.prompt, SHOT_PROMPT_MAX_LENGTH)
     if (!prompt) continue
 
     const rawSize = readString(item.size, 16)
+    const view = readView(item.view)
     shots.push({
       id: readString(item.id, 64) || crypto.randomUUID(),
       purpose: readString(item.purpose, 40) || `镜头 ${index + 1}`,
       prompt,
+      promptMode: readPromptMode(item.promptMode),
+      negativePrompt: readNullableString(item.negativePrompt, SHOT_NEGATIVE_MAX_LENGTH),
       size: SHOT_SIZE_PATTERN.test(rawSize) ? rawSize : DEFAULT_SHOT_SIZE,
-      role: item.role === 'cover' ? 'cover' : 'reference',
+      seed: readSeed(item.seed),
+      role: view ? 'reference' : item.role === 'cover' ? 'cover' : 'reference',
+      referenceIds: readStringArray(item.referenceIds, 3, 64),
+      candidateCount: readCandidateCount(item.candidateCount),
+      view,
     })
     if (shots.length >= MAX_SHOTS) break
   }
@@ -140,7 +200,7 @@ function readShots(value: unknown): CharacterShot[] {
       shot.role = 'reference'
     }
   }
-  const first = shots[0]
+  const first = shots.find((shot) => !shot.view)
   if (!sawCover && first) first.role = 'cover'
 
   return shots
@@ -177,6 +237,8 @@ export function sanitizeCard(value: unknown): CharacterCard | null {
     notes: readString(value.notes, 500),
     tags: readStringArray(value.tags, MAX_TAGS, 24),
     shots: readShots(value.shots),
+    generation: sanitizeGenerationOptions(value.generation),
+    threeViewsInitialized: value.threeViewsInitialized === true,
     coverImageId: typeof value.coverImageId === 'string' && value.coverImageId ? value.coverImageId : null,
     referenceImageIds: readStringArray(value.referenceImageIds, MAX_REFERENCES, 64),
     favorite: value.favorite === true,

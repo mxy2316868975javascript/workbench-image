@@ -10,7 +10,8 @@ import {
   type StoryboardPanel,
 } from '@/lib/comic'
 import { AppError } from '@/lib/errors'
-import { chatText, type OpenAIEndpoint } from '@/lib/openai'
+import type { OpenAIEndpoint } from '@/lib/openai'
+import { chatJson } from '@/lib/openai/json.ts'
 
 export type ScriptStepKey = 'brief' | 'beats' | 'pagePlan' | 'storyboard'
 
@@ -134,7 +135,7 @@ async function requestJson(
     throw new AppError({ kind: 'validation', message: '请先在 .env 配置 VITE_TEXT_MODEL' })
   }
 
-  const result = await chatText(
+  const result = await chatJson(
     ctx.endpoint,
     {
       model: ctx.model,
@@ -143,28 +144,17 @@ async function requestJson(
         { role: 'user', content: userPrompt },
       ],
       temperature: 0.4,
-      maxTokens,
+      stream: false,
     },
-    { signal: ctx.signal, logLabel: label },
+    {
+      baseMaxTokens: Math.max(1200, maxTokens),
+      maxMaxTokens: 8000,
+      signal: ctx.signal,
+      logLabel: label,
+      parse: (raw) => asRecord(extractJson(raw), label),
+    },
   )
-
-  const content = result.content.trim()
-  if (!content) {
-    throw new AppError({ kind: 'http', message: '文本模型没有返回内容' })
-  }
-
-  try {
-    return asRecord(extractJson(content), label)
-  } catch (error) {
-    if (result.finishReason === 'length') {
-      throw new AppError({
-        kind: 'validation',
-        message: '文本模型输出被截断，请减少页数或调大 maxTokens',
-        detail: content.slice(0, 800),
-      })
-    }
-    throw error
-  }
+  return result.data
 }
 
 /** L1：内容简报。 */
@@ -291,11 +281,14 @@ export async function generateStoryboard(
   source: string,
   beats: StoryBeat[],
   pagePlan: PagePlanItem[],
+  castNames: string[] = [],
 ): Promise<StoryboardPage[]> {
   if (pagePlan.length === 0) {
     throw new AppError({ kind: 'validation', message: '先生成页面规划' })
   }
 
+  const castLine =
+    castNames.length > 0 ? `- 本项目的角色：${castNames.join('、')}。scene 里用角色名指代，不要只写“主角”。` : ''
   const prompt = `为每页写 2 格分镜。标题会后期叠加在图上，所以画面里不要出现任何文字。
 输出 JSON：
 {
@@ -319,7 +312,8 @@ export async function generateStoryboard(
 - 每页固定 2 格；
 - pageId 必须来自页面规划；
 - headline 是短句，不要解释；
-- scene 只写视觉，不写对白。
+- scene 只写视觉，不写对白；
+${castLine}
 
 页面规划：
 ${JSON.stringify(pagePlan, null, 2)}

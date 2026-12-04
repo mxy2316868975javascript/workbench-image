@@ -2,11 +2,10 @@ import '@fontsource/zcool-kuaile/400.css'
 import '@fontsource/ma-shan-zheng/400.css'
 import { ChevronDown, ChevronUp, FileText, Image as ImageIcon, Settings2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { Badge, Button, Field, Modal, Select } from '@/components/ui'
+import { Badge, Button, Field, Input, Modal, Select, Textarea } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import {
   type ComicCandidateCount,
-  type ComicCharacter,
   type ComicDraft,
   type ComicPanelDraft,
   type ComicQuality,
@@ -20,27 +19,38 @@ import {
   patchComicScript,
   upstreamChanges,
 } from '@/lib/comicScriptState'
+import { updateComicImageKind } from '@/lib/db/comicImages'
 import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
 import { AppError, messageOf } from '@/lib/errors'
 import { useAppStore } from '@/store/appStore'
-import { ComicCharacterCard } from './components/ComicCharacterCard'
+import type { PanelSlot } from './candidateSession'
+import { CastEditor } from './components/CastEditor'
 import { PageCanvas } from './components/PageCanvas'
+import { PageStoryboard } from './components/PageStoryboard'
 import { PanelCard } from './components/PanelCard'
+import { ProjectSwitcher } from './components/ProjectSwitcher'
 import { ScriptWorkspace } from './components/ScriptWorkspace'
 import { TitleFontPicker } from './components/TitleFontPicker'
+import { downloadComicPages } from './exportPages'
+import { persistComicImage } from './persistCandidate'
 import { generateBeats, generateBrief, generatePagePlan, generateStoryboard, type ScriptStepKey } from './script'
 import { useComicWorkspace } from './useComicWorkspace'
+import { usePanelQueue } from './usePanelQueue'
+import { useProjects } from './useProjects'
 
 export function ComicStudioPage() {
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [busyStep, setBusyStep] = useState<ScriptStepKey | null>(null)
   const [scriptErrors, setScriptErrors] = useState<Partial<Record<ScriptStepKey, string>>>({})
   const abortRef = useRef<AbortController | null>(null)
   const pushToast = useAppStore((state) => state.pushToast)
 
   const textConfigured = isEndpointConfigured(ENDPOINTS.text)
+  const projects = useProjects()
 
-  const workspace = useComicWorkspace(busyStep !== null, () => abortRef.current?.abort())
+  const workspace = useComicWorkspace(projects.activeId, busyStep !== null, () => abortRef.current?.abort())
+  const queue = usePanelQueue(projects.activeId)
   const { draft, loaded, setDraft, position, setPosition } = workspace
   const tab = position.tab
   const setTab = (tab: typeof position.tab) => setPosition({ tab })
@@ -54,13 +64,22 @@ export function ComicStudioPage() {
   const pagePlan = page ? draft.script.pagePlan.find((item) => item.id === page.id) : undefined
   const pageTitle = pagePlan?.title ?? ''
   const fontLabel = TITLE_FONT_OPTIONS.find((item) => item.value === draft.titleFont.family)?.label ?? '快乐体'
+  const referenceCount = draft.cast.reduce((sum, member) => sum + member.referenceIds.length, 0)
 
   const updateScript = (patch: Partial<ComicDraft['script']>) => {
     setDraft((current) => ({ ...current, script: patchComicScript(current.script, patch) }))
   }
 
-  const updateCharacter = (patch: Partial<ComicCharacter>) => {
-    setDraft((current) => ({ ...current, character: { ...current.character, ...patch } }))
+  const updateStyle = (style: string) => {
+    setDraft((current) => ({ ...current, style }))
+  }
+
+  const updateCast = (cast: ComicDraft['cast']) => {
+    setDraft((current) => ({ ...current, cast }))
+  }
+
+  const updateImageOptions = (patch: Partial<ComicDraft['imageOptions']>) => {
+    setDraft((current) => ({ ...current, imageOptions: { ...current.imageOptions, ...patch } }))
   }
 
   const updatePanel = (panelIndex: number, patch: Partial<ComicPanelDraft>) => {
@@ -79,9 +98,88 @@ export function ComicStudioPage() {
     }))
   }
 
+  const switchProject = async (id: string) => {
+    if (id === projects.activeId) return
+    const ok = await workspace.flush()
+    if (!ok) {
+      pushToast('error', '当前项目还没保存成功，先重试保存')
+      return
+    }
+    projects.select(id)
+  }
+
+  const createProject = async () => {
+    const ok = await workspace.flush()
+    if (!ok) {
+      pushToast('error', '当前项目还没保存成功，先重试保存')
+      return
+    }
+    try {
+      await projects.create('未命名项目')
+      pushToast('success', '已新建项目')
+    } catch (cause) {
+      pushToast('error', messageOf(cause))
+    }
+  }
+
+  const renameProject = async (id: string, name: string) => {
+    try {
+      await projects.rename(id, name)
+      pushToast('success', '项目已重命名')
+    } catch (cause) {
+      pushToast('error', messageOf(cause))
+      throw cause
+    }
+  }
+
+  const duplicateProject = async (id: string) => {
+    const ok = await workspace.flush()
+    if (!ok) {
+      pushToast('error', '当前项目还没保存成功，先重试保存')
+      return
+    }
+    try {
+      await projects.duplicate(id)
+      pushToast('success', '已复制项目')
+    } catch (cause) {
+      pushToast('error', messageOf(cause))
+    }
+  }
+
+  const removeProject = async (id: string) => {
+    try {
+      await projects.remove(id)
+      pushToast('success', '项目已删除')
+    } catch (cause) {
+      pushToast('error', messageOf(cause))
+    }
+  }
+
   const handleSetReference = (dataUrl: string) => {
-    updateCharacter({ referenceDataUrl: dataUrl })
-    pushToast('success', '已设为角色参考图')
+    if (!projects.activeId) return
+    void (async () => {
+      const record = await persistComicImage({
+        projectId: projects.activeId as string,
+        kind: 'reference',
+        dataUrl,
+      })
+      if (!record) {
+        pushToast('error', '参考图保存失败，换一张候选再试')
+        return
+      }
+      setDraft((current) => {
+        const primary = current.cast[0]
+        if (!primary) return current
+        return {
+          ...current,
+          cast: [
+            { ...primary, referenceIds: [record.id, ...primary.referenceIds].slice(0, 2) },
+            ...current.cast.slice(1),
+          ],
+        }
+      })
+      pushToast('success', '已设为第一个角色的参考图')
+    })()
   }
 
   const handleApply = () => {
@@ -126,7 +224,15 @@ export function ComicStudioPage() {
       } else if (step === 'pagePlan') {
         accept({ pagePlan: await generatePagePlan(context, script.beats) })
       } else {
-        accept({ storyboard: await generateStoryboard(context, script.source, script.beats, script.pagePlan) })
+        accept({
+          storyboard: await generateStoryboard(
+            context,
+            script.source,
+            script.beats,
+            script.pagePlan,
+            draft.cast.map((member) => member.name),
+          ),
+        })
       }
     } catch (error) {
       if (error instanceof AppError && error.kind === 'aborted') return
@@ -144,11 +250,41 @@ export function ComicStudioPage() {
     abortRef.current?.abort()
   }
 
+  const handleExportAll = async () => {
+    if (exporting) return
+    setExporting(true)
+    try {
+      const result = await downloadComicPages(draft, draft.titleFont)
+      if (result.exported === 0) {
+        pushToast('error', '没有可导出的页面：先给两格都选用图片')
+      } else if (result.missing.length > 0) {
+        pushToast('success', `已导出 ${result.exported} 页；${result.missing.join('、')} 缺图跳过`)
+      } else {
+        pushToast('success', `已导出 ${result.exported} 页 ZIP`)
+      }
+    } catch (cause) {
+      pushToast('error', `导出失败：${messageOf(cause)}`)
+    } finally {
+      setExporting(false)
+    }
+  }
+
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-6 py-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-lg font-semibold text-ink">分镜生图台</h1>
+
+          <ProjectSwitcher
+            items={projects.items}
+            activeId={projects.activeId}
+            disabled={!loaded || workspace.saveState === 'saving'}
+            onSelect={(id) => void switchProject(id)}
+            onCreate={() => void createProject()}
+            onRename={renameProject}
+            onDuplicate={(id) => void duplicateProject(id)}
+            onDelete={(id) => void removeProject(id)}
+          />
 
           <div className="inline-flex rounded-xl border border-line bg-panel p-1">
             <button
@@ -179,6 +315,37 @@ export function ComicStudioPage() {
               <Badge tone={tab === 'canvas' ? 'accent' : 'muted'}>{draft.pages.length} 页</Badge>
             </button>
           </div>
+
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!loaded || queue.state.running}
+            onClick={() => void queue.enqueueAll(draft)}
+          >
+            生成全部页面
+          </Button>
+          {queue.state.running ? (
+            <Button size="sm" variant="secondary" onClick={queue.stop}>
+              停止队列
+            </Button>
+          ) : null}
+          {queue.state.total > 0 ? (
+            <Badge tone={queue.state.running ? 'accent' : queue.state.error ? 'danger' : 'success'}>
+              {queue.state.done}/{queue.state.total}
+            </Badge>
+          ) : null}
+          {queue.state.interrupted > 0 && !queue.state.running ? (
+            <span className="text-[11px] text-warn">有 {queue.state.interrupted} 个中断任务</span>
+          ) : null}
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={exporting}
+            disabled={!loaded || exporting}
+            onClick={() => void handleExportAll()}
+          >
+            导出整册 ZIP
+          </Button>
         </div>
 
         <div data-testid="comic-save-status" aria-live="polite" className="flex items-center gap-2 text-xs text-ink-3">
@@ -196,6 +363,34 @@ export function ComicStudioPage() {
           ) : null}
         </div>
       </header>
+
+      {queue.state.error ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-danger/35 bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
+        >
+          队列：{queue.state.error}
+        </div>
+      ) : null}
+
+      {projects.migrationError ? (
+        <div role="alert" className="rounded-xl border border-warn/35 bg-warn-soft px-3.5 py-2.5 text-xs text-warn">
+          旧草稿迁移失败：{projects.migrationError}。旧数据仍保留在 IndexedDB，没有被覆盖；可以先导出旧草稿 JSON
+          再重试。
+        </div>
+      ) : null}
+
+      {projects.status === 'error' ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/35 bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
+        >
+          <span>读取项目失败：{projects.error}</span>
+          <Button size="sm" variant="ghost" onClick={() => void projects.refresh()}>
+            重试
+          </Button>
+        </div>
+      ) : null}
 
       {workspace.departure && (
         <Modal
@@ -261,22 +456,14 @@ export function ComicStudioPage() {
                 className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-subtle/50"
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  {draft.character.referenceDataUrl ? (
-                    <img
-                      src={draft.character.referenceDataUrl}
-                      alt="角色参考缩略图"
-                      className="h-9 w-9 shrink-0 rounded-lg border border-line object-cover"
-                    />
-                  ) : (
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle text-ink-3">
-                      <Settings2 className="h-4 w-4" />
-                    </span>
-                  )}
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle text-ink-3">
+                    <Settings2 className="h-4 w-4" />
+                  </span>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-xs font-semibold text-ink">角色、画风与全局参数</span>
-                      <Badge tone={draft.character.referenceDataUrl ? 'success' : 'muted'}>
-                        {draft.character.referenceDataUrl ? '已锁参考图' : '无参考图'}
+                      <Badge tone={referenceCount > 0 ? 'success' : 'muted'}>
+                        {draft.cast.length} 个角色 · {referenceCount} 张参考
                       </Badge>
                     </div>
                     <p className="mt-0.5 truncate text-[11px] text-ink-3">
@@ -293,11 +480,124 @@ export function ComicStudioPage() {
 
               {settingsOpen ? (
                 <div className="space-y-4 border-t border-line p-4">
-                  <ComicCharacterCard
-                    character={draft.character}
-                    refMode={ENDPOINTS.image.refMode}
-                    onChange={updateCharacter}
+                  <CastEditor
+                    cast={draft.cast}
+                    style={draft.style}
+                    onCastChange={updateCast}
+                    onStyleChange={updateStyle}
                   />
+
+                  <details className="rounded-xl border border-line bg-bg/50 px-3.5 py-2.5">
+                    <summary className="cursor-pointer text-xs text-ink-2">出图参数：负向词 / seed / 一致性</summary>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <Field label="负向词" htmlFor="comic-negative">
+                        <Textarea
+                          id="comic-negative"
+                          className="min-h-20 text-xs"
+                          value={draft.imageOptions.negativePrompt}
+                          onChange={(event) => updateImageOptions({ negativePrompt: event.target.value })}
+                        />
+                      </Field>
+                      <div className="space-y-2">
+                        <Field label="seed" htmlFor="comic-seed-mode">
+                          <Select
+                            id="comic-seed-mode"
+                            value={draft.imageOptions.seedMode}
+                            onChange={(event) =>
+                              updateImageOptions({
+                                seedMode: event.target.value === 'fixed' ? 'fixed' : 'random',
+                              })
+                            }
+                            className="h-8 text-xs"
+                          >
+                            <option value="random">随机</option>
+                            <option value="fixed">固定</option>
+                          </Select>
+                        </Field>
+                        {draft.imageOptions.seedMode === 'fixed' ? (
+                          <Field label="seed 值" htmlFor="comic-seed">
+                            <Input
+                              id="comic-seed"
+                              type="number"
+                              min={0}
+                              className="h-8 font-mono text-xs"
+                              value={draft.imageOptions.seed ?? ''}
+                              onChange={(event) => {
+                                const value = Number(event.target.value)
+                                updateImageOptions({
+                                  seed: Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : null,
+                                })
+                              }}
+                            />
+                          </Field>
+                        ) : null}
+                        <Field label="一致性" htmlFor="comic-consistency">
+                          <Select
+                            id="comic-consistency"
+                            value={draft.imageOptions.consistency.mode}
+                            onChange={(event) =>
+                              updateImageOptions({
+                                consistency: {
+                                  ...draft.imageOptions.consistency,
+                                  mode:
+                                    event.target.value === 'off'
+                                      ? 'off'
+                                      : event.target.value === 'score'
+                                        ? 'score'
+                                        : 'auto-retry',
+                                },
+                              })
+                            }
+                            className="h-8 text-xs"
+                          >
+                            <option value="auto-retry">评分，低于阈值重试</option>
+                            <option value="score">只评分</option>
+                            <option value="off">关闭</option>
+                          </Select>
+                        </Field>
+                        {draft.imageOptions.consistency.mode !== 'off' ? (
+                          <div className="grid grid-cols-2 gap-2">
+                            <Field label="阈值" htmlFor="comic-threshold">
+                              <Input
+                                id="comic-threshold"
+                                type="number"
+                                min={0}
+                                max={100}
+                                className="h-8 text-xs"
+                                value={draft.imageOptions.consistency.threshold}
+                                onChange={(event) =>
+                                  updateImageOptions({
+                                    consistency: {
+                                      ...draft.imageOptions.consistency,
+                                      threshold: Math.max(0, Math.min(100, Number(event.target.value) || 0)),
+                                    },
+                                  })
+                                }
+                              />
+                            </Field>
+                            <Field label="重试" htmlFor="comic-retries">
+                              <Input
+                                id="comic-retries"
+                                type="number"
+                                min={0}
+                                max={3}
+                                className="h-8 text-xs"
+                                value={draft.imageOptions.consistency.maxRetries}
+                                onChange={(event) =>
+                                  updateImageOptions({
+                                    consistency: {
+                                      ...draft.imageOptions.consistency,
+                                      maxRetries: Math.max(0, Math.min(3, Number(event.target.value) || 0)),
+                                    },
+                                  })
+                                }
+                              />
+                            </Field>
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  </details>
 
                   <div className="grid gap-3 rounded-xl border border-line bg-bg/50 p-3.5 sm:grid-cols-2">
                     <Field label="出图质量" htmlFor="comic-quality">
@@ -345,28 +645,38 @@ export function ComicStudioPage() {
 
             {page ? (
               <>
-                <PanelCard
-                  key={`${page.id}-0`}
-                  pageId={page.id}
-                  panel={page.panels[0]}
-                  panelIndex={0}
-                  character={draft.character}
-                  quality={draft.quality}
-                  candidateCount={draft.candidateCount}
-                  onPanelChange={(patch) => updatePanel(0, patch)}
-                  onSetReference={handleSetReference}
-                />
-                <PanelCard
-                  key={`${page.id}-1`}
-                  pageId={page.id}
-                  panel={page.panels[1]}
-                  panelIndex={1}
-                  character={draft.character}
-                  quality={draft.quality}
-                  candidateCount={draft.candidateCount}
-                  onPanelChange={(patch) => updatePanel(1, patch)}
-                  onSetReference={handleSetReference}
-                />
+                <div id={`comic-panel-${page.id}-0`}>
+                  <PanelCard
+                    key={`${projects.activeId}:${page.id}-0`}
+                    projectId={projects.activeId ?? ''}
+                    pageId={page.id}
+                    panel={page.panels[0]}
+                    panelIndex={0}
+                    cast={draft.cast}
+                    style={draft.style}
+                    imageOptions={draft.imageOptions}
+                    quality={draft.quality}
+                    candidateCount={draft.candidateCount}
+                    onPanelChange={(patch) => updatePanel(0, patch)}
+                    onSetReference={handleSetReference}
+                  />
+                </div>
+                <div id={`comic-panel-${page.id}-1`}>
+                  <PanelCard
+                    key={`${projects.activeId}:${page.id}-1`}
+                    projectId={projects.activeId ?? ''}
+                    pageId={page.id}
+                    panel={page.panels[1]}
+                    panelIndex={1}
+                    cast={draft.cast}
+                    style={draft.style}
+                    imageOptions={draft.imageOptions}
+                    quality={draft.quality}
+                    candidateCount={draft.candidateCount}
+                    onPanelChange={(patch) => updatePanel(1, patch)}
+                    onSetReference={handleSetReference}
+                  />
+                </div>
               </>
             ) : null}
           </div>
@@ -375,7 +685,10 @@ export function ComicStudioPage() {
             <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line bg-panel p-1.5">
               {draft.pages.map((item, index) => {
                 const plan = draft.script.pagePlan.find((entry) => entry.id === item.id)
-                const complete = Boolean(item.panels[0].selectedImage && item.panels[1].selectedImage)
+                const complete = Boolean(
+                  (item.panels[0].selectedImageId || item.panels[0].selectedImage) &&
+                    (item.panels[1].selectedImageId || item.panels[1].selectedImage),
+                )
                 return (
                   <button
                     key={item.id}
@@ -404,12 +717,36 @@ export function ComicStudioPage() {
             </div>
 
             {page ? (
+              <PageStoryboard
+                projectId={projects.activeId ?? ''}
+                page={page}
+                pageIndex={activePageIndex}
+                pageCount={draft.pages.length}
+                cast={draft.cast}
+                onFocusPanel={(slot: PanelSlot) => {
+                  document
+                    .getElementById(`comic-panel-${page.id}-${slot}`)
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                }}
+              />
+            ) : null}
+
+            {page ? (
               <PageCanvas
+                projectId={projects.activeId ?? ''}
                 page={page}
                 pageIndex={activePageIndex}
                 pageTitle={pageTitle}
                 titleFont={draft.titleFont}
-                onConfirmTrial={(slot, url) => updatePanel(slot, { selectedImage: url })}
+                onConfirmTrial={(slot, url, imageId) => {
+                  updatePanel(
+                    slot,
+                    imageId
+                      ? { selectedImageId: imageId, selectedImage: null }
+                      : { selectedImage: url, selectedImageId: null },
+                  )
+                  if (imageId) void updateComicImageKind(imageId, 'selected')
+                }}
               />
             ) : null}
           </div>

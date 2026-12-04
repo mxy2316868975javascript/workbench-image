@@ -6,7 +6,7 @@ export interface XhsNote {
   desc: string
   author: string
   tags: string[]
-  /** data:image/... 形式的配图，最多 4 张 */
+  /** data:image/... 形式的配图，按笔记顺序，最多 18 张 */
   images: string[]
 }
 
@@ -37,7 +37,7 @@ function parseNote(payload: unknown): XhsNote {
     tags: Array.isArray(payload.tags)
       ? payload.tags.filter((item): item is string => typeof item === 'string').slice(0, 12)
       : [],
-    images: images.slice(0, 4),
+    images: images.slice(0, 18),
   }
 
   if (!note.title && note.images.length === 0) {

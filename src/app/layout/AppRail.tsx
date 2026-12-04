@@ -1,4 +1,4 @@
-import { Activity, BookUser, Home, Info, Wand2 } from 'lucide-react'
+import { Activity, BookUser, FlaskConical, Home, Info, Wand2 } from 'lucide-react'
 import { Link, NavLink } from 'react-router-dom'
 import { cn } from '@/lib/cn'
 import { APP_NAME } from '@/lib/env'
@@ -9,6 +9,7 @@ import { LogoMark } from './LogoMark'
 const NAV_ITEMS = [
   { to: '/', label: '工作台', icon: Home, end: true },
   { to: '/image', label: '生图', icon: Wand2, end: false },
+  { to: '/lab', label: '创作', icon: FlaskConical, end: true },
   { to: '/characters', label: '角色卡', icon: BookUser, end: false },
 ] as const
 

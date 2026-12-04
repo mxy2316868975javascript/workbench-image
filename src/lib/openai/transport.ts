@@ -3,7 +3,8 @@ import { readErrorDetail } from '../http'
 import type { OpenAIEndpoint, StreamOptions } from './types'
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 30_000
-const DEFAULT_IDLE_TIMEOUT_MS = 60_000
+// 推理模型可能在输出前长时间思考，文本流给足 3 分钟；图片调用会显式传 120 秒。
+const DEFAULT_IDLE_TIMEOUT_MS = 180_000
 
 type AbortKind = 'user' | 'connect' | 'idle' | null
 
@@ -133,10 +134,16 @@ async function postStream(
   if (!response.ok) {
     const detail = await readErrorDetail(response)
     signal?.removeEventListener('abort', forwardAbort)
+    const hint =
+      response.status === 404
+        ? '；检查 relay 是否重复拼接 /v1、模型名是否有效'
+        : response.status === 401 || response.status === 403
+          ? '；检查 API Key 是否有权限'
+          : ''
     throw new AppError({
       kind: 'http',
       status: response.status,
-      message: `HTTP ${response.status}：${detail}`,
+      message: `HTTP ${response.status}：${detail}${hint}`,
     })
   }
 

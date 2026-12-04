@@ -9,7 +9,7 @@ const MOBILE_UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
 const MAX_HTML_BYTES = 3_000_000
 const MAX_IMAGE_BYTES = 8_000_000
-const MAX_IMAGES = 4
+const MAX_IMAGES = 18
 const CACHE_TTL = 10 * 60 * 1000
 const CACHE_LIMIT = 8
 const ALLOWED_HOSTS = ['xhslink.cn', 'xhslink.com', 'xiaohongshu.com']
@@ -84,10 +84,25 @@ export function parseXhsHtml(html) {
     : decodeHtmlEntities(htmlTitle?.[1] ?? '')
         .trim()
         .replace(/\s*-\s*小红书$/, '')
+  const descCandidates = descMatches
+    .map((match) => ({
+      value: decodeJsonString(match[1]).trim(),
+      index: match.index ?? 0,
+    }))
+    .filter((item) => item.value && !item.value.startsWith('作者声明'))
+  const titleIndex = titleMatch?.index ?? -1
+  const nearestDesc =
+    titleIndex >= 0
+      ? [...descCandidates].sort(
+          (a, b) => Math.abs(a.index - titleIndex) - Math.abs(b.index - titleIndex),
+        )[0]
+      : [...descCandidates].sort((a, b) => b.value.length - a.value.length)[0]
   const desc =
+    nearestDesc?.value ??
     descMatches
       .map((match) => decodeJsonString(match[1]).trim())
-      .find(Boolean) ?? decodeHtmlEntities(metaDesc?.[1] ?? '').trim()
+      .find(Boolean) ??
+    decodeHtmlEntities(metaDesc?.[1] ?? '').trim()
   const author = authorMatch ? decodeJsonString(authorMatch[1]).trim() : ''
 
   const tags = []

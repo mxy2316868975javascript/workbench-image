@@ -2,6 +2,7 @@ import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin, type ProxyOptions } from 'vite'
+import { normalizeRelayTarget, resolveRelayPath } from './scripts/relay-path.mjs'
 import { xhsMiddleware } from './scripts/xhs-extract.mjs'
 
 const rootDir = fileURLToPath(new URL('.', import.meta.url))
@@ -10,29 +11,41 @@ const rootDir = fileURLToPath(new URL('.', import.meta.url))
  * 浏览器只请求 /api/relay*；转发时由 Node 侧代理注入 Authorization。
  * Key 只从 .env 读取，不进入前端 bundle。
  */
-const RELAY_ROUTES: Array<{ prefix: string; targetKey: string; authKey: string }> = [
+const RELAY_ROUTES: Array<{
+  prefix: string
+  targetKey: string
+  authKey: string
+  sessionKey?: string
+}> = [
   // 更长、更具体的路径必须排在 /api/relay 之前
-  { prefix: '/api/relay-text', targetKey: 'RELAY_TARGET_TEXT', authKey: 'VITE_TEXT_API_KEY' },
+  {
+    prefix: '/api/relay-text',
+    targetKey: 'RELAY_TARGET_TEXT',
+    authKey: 'VITE_TEXT_API_KEY',
+    sessionKey: 'RELAY_TEXT_SESSION',
+  },
   { prefix: '/api/relay', targetKey: 'RELAY_TARGET', authKey: 'VITE_DEFAULT_API_KEY' },
 ]
 
 function buildRelayProxy(env: Record<string, string>): Record<string, ProxyOptions> {
   const proxy: Record<string, ProxyOptions> = {}
 
-  for (const { prefix, targetKey, authKey } of RELAY_ROUTES) {
-    const target = env[targetKey]?.trim()
+  for (const { prefix, targetKey, authKey, sessionKey } of RELAY_ROUTES) {
+    const target = normalizeRelayTarget(env[targetKey] ?? '')
     if (!target) continue
 
     const headers: Record<string, string> = {}
     const apiKey = env[authKey]?.trim()
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`
+    const session = sessionKey ? env[sessionKey]?.trim() : ''
+    if (session) headers['x-opencode-session'] = session
 
     proxy[prefix] = {
       target,
       changeOrigin: true,
       headers,
-      // /api/relay-text/v1/chat/completions → /v1/chat/completions
-      rewrite: (path) => path.slice(prefix.length) || '/',
+      // target 带 /v1 时去掉重复前缀，不带时保留 /v1/chat/completions
+      rewrite: (path) => resolveRelayPath(target, path, prefix),
     }
   }
 

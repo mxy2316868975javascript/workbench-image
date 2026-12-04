@@ -9,6 +9,7 @@ const CharactersPage = lazy(() =>
   import('@/features/characters').then((module) => ({ default: module.CharactersPage })),
 )
 const ComicStudioPage = lazy(() => import('@/features/comic').then((module) => ({ default: module.ComicStudioPage })))
+const LabPage = lazy(() => import('@/features/lab').then((module) => ({ default: module.LabPage })))
 
 function loading(label: string, page: ReactNode) {
   return <Suspense fallback={<p className="px-6 py-10 text-xs text-ink-3">加载{label}…</p>}>{page}</Suspense>
@@ -26,6 +27,7 @@ export const router = createHashRouter([
       { index: true, element: <HomePage /> },
       { path: 'characters', element: loading('角色卡', <CharactersPage />) },
       { path: 'image', element: loading('生图', <ComicStudioPage />) },
+      { path: 'lab', element: loading('链路验证', <LabPage />) },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

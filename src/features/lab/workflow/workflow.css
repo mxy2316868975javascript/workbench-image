@@ -1,0 +1,69 @@
+/* React Flow 暗色主题：只覆盖变量和少量控件，节点本身用 Tailwind token。 */
+.lab-flow {
+  --xy-background-color: var(--bg);
+  --xy-edge-stroke: var(--border);
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-connectionline-stroke: var(--accent);
+  --xy-handle-background-color: var(--text-3);
+  --xy-handle-border-color: var(--bg-panel);
+  --xy-controls-button-background-color: var(--bg-panel);
+  --xy-controls-button-background-color-hover: var(--bg-hover);
+  --xy-controls-button-color: var(--text-2);
+  --xy-controls-button-color-hover: var(--text-1);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-box-shadow: none;
+  --xy-minimap-background-color: var(--bg-panel);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--scrim) 65%, transparent);
+  --xy-minimap-mask-stroke-color: var(--border);
+  --xy-minimap-node-background-color: var(--bg-subtle);
+  --xy-minimap-node-stroke-color: var(--border);
+  --xy-attribution-background-color: transparent;
+}
+
+.lab-flow .react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.lab-flow .react-flow__controls-button {
+  border-bottom-color: var(--border);
+}
+
+.lab-flow .react-flow__minimap {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.lab-flow .react-flow__attribution {
+  color: var(--text-3);
+  font-size: 9px;
+  opacity: 0.5;
+}
+
+/* 小屏画布只有 440px 高，缩略图会盖住节点。 */
+@media (max-width: 1023px) {
+  .lab-flow .react-flow__minimap {
+    display: none;
+  }
+}
+
+.lab-flow .react-flow__node {
+  font-family: inherit;
+}
+
+.lab-flow .react-flow__node:focus-visible {
+  outline: none;
+}
+
+.lab-flow .lab-handle {
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--bg-panel);
+  background: var(--text-3);
+}
+
+.lab-flow .react-flow__node.selected .lab-handle {
+  background: var(--accent);
+}

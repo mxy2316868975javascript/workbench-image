@@ -8,22 +8,35 @@ type Sources = readonly [Source, Source]
 type Status = 'idle' | 'streaming' | 'done' | 'aborted' | 'error'
 interface CandidateSlot {
   candidates: string[]
+  /** 候选 URL 到 comicImages 记录的映射；滚动出候选列表后会被清理 */
+  imageIds: Record<string, string>
   trial: Source
   partial: Source
   status: Status
   error: string | null
 }
-const EMPTY: CandidateSlot = { candidates: [], trial: null, partial: null, status: 'idle', error: null }
+const EMPTY: CandidateSlot = {
+  candidates: [],
+  imageIds: {},
+  trial: null,
+  partial: null,
+  status: 'idle',
+  error: null,
+}
 const keyOf = (pageId: string, slot: PanelSlot) => `${pageId}:${slot}`
-type ImageFeed = (signal: AbortSignal) => AsyncIterable<string | { partial: string }>
+type ImageFeed = (
+  signal: AbortSignal,
+) => AsyncIterable<string | { partial: string } | { url: string; imageId?: string }>
 
 interface Session {
   slots: ReadonlyMap<string, CandidateSlot>
   generate: (pageId: string, slot: PanelSlot, feed: ImageFeed) => Promise<boolean>
   stop: (pageId: string, slot: PanelSlot) => void
   preview: (pageId: string, slot: PanelSlot, url: string) => void
+  previewImage: (pageId: string, slot: PanelSlot, url: string, imageId: string) => void
   cancel: (pageId: string, slot: PanelSlot) => void
   confirm: (pageId: string, slot: PanelSlot, apply: (url: string) => void) => void
+  getImageId: (pageId: string, slot: PanelSlot, url: string) => string | null
 }
 
 export const getSlot = (state: Session, pageId: string, slot: PanelSlot) =>
@@ -59,13 +72,15 @@ export function createCandidateSession({ maxSlots = 8, maxCharsPerSlot = 16 * 10
         }
         let skipped = false
         try {
-          for await (const image of feed(controller.signal)) {
+          for await (const item of feed(controller.signal)) {
             if (controller.signal.aborted) break
-            if (typeof image !== 'string') {
-              if (image.partial.length <= maxCharsPerSlot) update(key, { partial: image.partial })
+            if (typeof item !== 'string' && 'partial' in item) {
+              if (item.partial.length <= maxCharsPerSlot) update(key, { partial: item.partial })
               continue
             }
-            const { candidates, trial } = getSlot(get(), pageId, slot)
+            const image = typeof item === 'string' ? item : item.url
+            const imageId = typeof item === 'string' ? undefined : item.imageId
+            const { candidates, trial, imageIds } = getSlot(get(), pageId, slot)
             if (!image || candidates.includes(image)) continue
             let chars = image.length + (trial?.length ?? 0)
             if (chars > maxCharsPerSlot) {
@@ -80,7 +95,9 @@ export function createCandidateSession({ maxSlots = 8, maxCharsPerSlot = 16 * 10
               chars += previous.length
             }
             if (trial) next.push(trial)
-            update(key, { candidates: next, partial: null })
+            const nextImageIds = Object.fromEntries(Object.entries(imageIds).filter(([url]) => next.includes(url)))
+            if (imageId) nextImageIds[image] = imageId
+            update(key, { candidates: next, imageIds: nextImageIds, partial: null })
           }
           update(key, {
             status: controller.signal.aborted ? 'aborted' : skipped ? 'error' : 'done',
@@ -98,6 +115,13 @@ export function createCandidateSession({ maxSlots = 8, maxCharsPerSlot = 16 * 10
       preview(pageId, slot, url) {
         if (getSlot(get(), pageId, slot).candidates.includes(url)) update(keyOf(pageId, slot), { trial: url })
       },
+      previewImage(pageId, slot, url, imageId) {
+        const current = getSlot(get(), pageId, slot)
+        update(keyOf(pageId, slot), {
+          trial: url,
+          imageIds: { ...current.imageIds, [url]: imageId },
+        })
+      },
       cancel(pageId, slot) {
         if (getSlot(get(), pageId, slot).trial) update(keyOf(pageId, slot), { trial: null })
       },
@@ -106,6 +130,9 @@ export function createCandidateSession({ maxSlots = 8, maxCharsPerSlot = 16 * 10
         if (!trial) return
         apply(trial)
         get().cancel(pageId, slot)
+      },
+      getImageId(pageId, slot, url) {
+        return getSlot(get(), pageId, slot).imageIds[url] ?? null
       },
     }
   })

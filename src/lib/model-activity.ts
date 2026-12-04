@@ -9,6 +9,15 @@ export type ActivityPhase = 'start' | 'first-token' | 'progress' | 'done' | 'err
 
 export type ActivityTone = 'muted' | 'accent' | 'success' | 'danger' | 'warn'
 
+export interface ModelUsageSummary {
+  promptTokens?: number
+  completionTokens?: number
+  reasoningTokens?: number
+  totalTokens?: number
+  inputTokens?: number
+  outputTokens?: number
+}
+
 export interface ModelActivity {
   id: string
   /** 事件发生时间，毫秒时间戳 */
@@ -23,6 +32,12 @@ export interface ModelActivity {
   count?: number
   /** 文本结果的字数 */
   chars?: number
+  /** 思考内容的字数；用于判断是不是 reasoning 吃满预算 */
+  reasoningChars?: number
+  /** 上游 finish_reason；length 表示被截断 */
+  finishReason?: string | null
+  /** 文本或图片 token 用量；端点不返回时为空 */
+  usage?: ModelUsageSummary
   /** HTTP 状态码，仅失败时有 */
   status?: number
   message?: string
@@ -96,10 +111,26 @@ export function describeActivity(entry: ModelActivity): ActivityText {
         tone: 'muted',
       }
 
-    case 'done':
-      return entry.kind === 'chat'
-        ? { text: `回复完成，${entry.chars ?? 0} 字`, meta: metaOf(entry, model), tone: 'success' }
-        : { text: `${entry.count ?? 0} 张图已生成`, meta: metaOf(entry, model), tone: 'success' }
+    case 'done': {
+      if (entry.kind === 'chat') {
+        const chars = entry.chars ?? 0
+        const reasoningChars = entry.reasoningChars ?? 0
+        const text =
+          chars > 0 ? `回复完成，${chars} 字` : reasoningChars > 0 ? '只返回了思考内容，正文为空' : '回复完成，0 字'
+        const details = [
+          model,
+          reasoningChars > 0 ? `思考 ${reasoningChars} 字` : '',
+          entry.usage
+            ? `推理 ${entry.usage.reasoningTokens ?? 0} tok / 输出 ${entry.usage.completionTokens ?? 0} tok`
+            : '',
+          entry.finishReason ? `finish=${entry.finishReason}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+        return { text, meta: metaOf(entry, details), tone: chars > 0 ? 'success' : 'warn' }
+      }
+      return { text: `${entry.count ?? 0} 张图已生成`, meta: metaOf(entry, model), tone: 'success' }
+    }
 
     case 'error':
       return {

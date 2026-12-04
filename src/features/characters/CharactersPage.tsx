@@ -1,14 +1,17 @@
-import { BookUser, Search, Sparkles } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { BookUser, Search, Sparkles, Wand2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useImageViewer, type ViewerImage } from '@/components/image-viewer'
 import { Badge, Button, EmptyState, Input, Modal, Spinner } from '@/components/ui'
-import { buildImagePrompt, type CharacterCard, type CharacterImport } from '@/lib/characters'
+import { exportCharacterLibrary, importCharacterLibrary } from '@/lib/backup/characters'
+import { buildImagePrompt, buildShotPrompt, type CharacterCard, type CharacterImport } from '@/lib/characters'
 import { cn } from '@/lib/cn'
 import { messageOf } from '@/lib/errors'
 import { useAppStore } from '@/store/appStore'
 import { CharacterEditor } from './components/CharacterEditor'
 import { CharacterTile } from './components/CharacterTile'
 import { ImportDialog } from './components/ImportDialog'
+import { PromptStudioDialog } from './components/PromptStudioDialog'
+import { seedBuiltinCharacters } from './seed'
 import { useCharacters } from './useCharacters'
 
 type CharacterFilter = 'all' | 'favorite' | 'archived'
@@ -30,8 +33,23 @@ export function CharactersPage() {
   const [filter, setFilter] = useState<CharacterFilter>('all')
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [importOpen, setImportOpen] = useState(false)
+  const [promptStudioOpen, setPromptStudioOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<CharacterCard | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [libraryBusy, setLibraryBusy] = useState(false)
+  const libraryInput = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    void seedBuiltinCharacters()
+      .then((added) => {
+        if (alive && added > 0) void characters.reload()
+      })
+      .catch((cause) => console.warn('[角色卡] 内置角色注入失败', cause))
+    return () => {
+      alive = false
+    }
+  }, [characters.reload])
 
   const counts = useMemo(
     () => ({
@@ -80,8 +98,10 @@ export function CharactersPage() {
   }
 
   const copyPrompt = async (card: CharacterCard) => {
+    const shot = card.shots.find((item) => item.role === 'cover') ?? card.shots[0]
+    const text = shot ? buildShotPrompt(card, shot) : buildImagePrompt(card, '')
     try {
-      await navigator.clipboard.writeText(buildImagePrompt(card, ''))
+      await navigator.clipboard.writeText(text)
       pushToast('success', `已复制「${card.name}」的提示词`)
     } catch {
       pushToast('error', '剪贴板不可用，请打开编辑页手动复制')
@@ -115,10 +135,42 @@ export function CharactersPage() {
     }
   }
 
+  const handleExportLibrary = async () => {
+    if (libraryBusy) return
+    setLibraryBusy(true)
+    try {
+      await exportCharacterLibrary()
+      pushToast('success', '角色库已导出')
+    } catch (cause) {
+      pushToast('error', `导出失败：${messageOf(cause)}`)
+    } finally {
+      setLibraryBusy(false)
+    }
+  }
+
+  const handleImportLibrary = async (file: File | null) => {
+    if (!file || libraryBusy) return
+    setLibraryBusy(true)
+    try {
+      const count = await importCharacterLibrary(file)
+      await characters.reload()
+      pushToast('success', `已导入 ${count} 张角色卡`)
+    } catch (cause) {
+      pushToast('error', `导入失败：${messageOf(cause)}`)
+    } finally {
+      setLibraryBusy(false)
+    }
+  }
+
   const handleEditorSaved = () => {
     if (!editor) return
     pushToast('success', editor.card ? '角色卡已更新' : '角色卡已创建')
     setEditor(null)
+  }
+
+  const handlePromptStudioSaved = () => {
+    pushToast('success', '角色卡已创建')
+    setPromptStudioOpen(false)
   }
 
   return (
@@ -130,6 +182,30 @@ export function CharactersPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" onClick={() => void handleExportLibrary()} loading={libraryBusy}>
+            导出角色库
+          </Button>
+          <Button variant="secondary" onClick={() => libraryInput.current?.click()} disabled={libraryBusy}>
+            导入角色库
+          </Button>
+          <input
+            ref={libraryInput}
+            type="file"
+            accept=".zip,application/zip"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0] ?? null
+              event.target.value = ''
+              void handleImportLibrary(file)
+            }}
+          />
+          <Button
+            variant="secondary"
+            onClick={() => setPromptStudioOpen(true)}
+            leftIcon={<Wand2 className="h-4 w-4" />}
+          >
+            提示词生图
+          </Button>
           <Button variant="primary" onClick={() => setImportOpen(true)} leftIcon={<Sparkles className="h-4 w-4" />}>
             从链接提取
           </Button>
@@ -188,9 +264,18 @@ export function CharactersPage() {
           title="还没有角色卡"
           description="从链接提取一张角色卡，自动读取配图并生成比例、色板和画风。静态环境可在弹窗底部手动粘贴 JSON。"
           action={
-            <Button variant="primary" onClick={() => setImportOpen(true)} leftIcon={<Sparkles className="h-4 w-4" />}>
-              从链接提取
-            </Button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => setPromptStudioOpen(true)}
+                leftIcon={<Wand2 className="h-4 w-4" />}
+              >
+                提示词生图
+              </Button>
+              <Button variant="primary" onClick={() => setImportOpen(true)} leftIcon={<Sparkles className="h-4 w-4" />}>
+                从链接提取
+              </Button>
+            </div>
           }
         />
       ) : null}
@@ -253,6 +338,14 @@ export function CharactersPage() {
             setImportOpen(false)
             setEditor({ card: null, importData: data })
           }}
+        />
+      ) : null}
+
+      {promptStudioOpen ? (
+        <PromptStudioDialog
+          onClose={() => setPromptStudioOpen(false)}
+          onSave={characters.save}
+          onSaved={handlePromptStudioSaved}
         />
       ) : null}
 

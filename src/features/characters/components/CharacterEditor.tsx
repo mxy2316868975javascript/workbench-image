@@ -5,29 +5,35 @@ import { useImageViewer, type ViewerImage } from '@/components/image-viewer'
 import { Badge, Button, Field, IconButton, Input, Modal, Spinner, Textarea } from '@/components/ui'
 import {
   appendSourceNote,
-  buildImagePrompt,
+  buildShotPrompt,
   type CharacterCard,
   type CharacterColor,
   type CharacterDraft,
   type CharacterImport,
   type CharacterShot,
+  deleteGeneratedImages,
   draftFromCard,
+  ensureThreeViewShots,
   getCharacterImage,
   MAX_PALETTE,
   MAX_REFERENCES,
   normalizeDraft,
   type PreparedImage,
+  reassignCharacterImages,
   type SaveCharacterInput,
+  saveGeneratedImage,
   validateDraft,
   withDefaultShots,
 } from '@/lib/characters'
 import { cn } from '@/lib/cn'
+import { addGeneration } from '@/lib/db/history'
 import { messageOf } from '@/lib/errors'
-import { prepareImageFile } from '@/lib/image-file'
+import { blobToDataUrl, dataUrlToBlob } from '@/lib/image-data'
+import { prepareImageBlob, prepareImageFile, REFERENCE_MAX_EDGE } from '@/lib/image-file'
 import { useAppStore } from '@/store/appStore'
 import { characterChanges } from '../characterEditing'
 import type { ShotResult } from '../useShotGeneration'
-import { GenerationPanel } from './GenerationPanel'
+import { type AvailableReference, GenerationPanel } from './GenerationPanel'
 
 const HEX_PATTERN = /^#[0-9a-f]{6}$/i
 
@@ -36,8 +42,10 @@ type EditorTab = 'profile' | 'shots'
 interface ReferenceItem {
   id: string
   url: string
+  dataUrl: string | null
   prepared: PreparedImage | null
   shotId?: string
+  label?: string | null
 }
 
 interface CharacterEditorBaseProps {
@@ -61,10 +69,23 @@ export function CharacterEditor(props: CharacterEditorProps) {
   const viewer = useImageViewer()
 
   const [activeTab, setActiveTab] = useState<EditorTab>('profile')
-  const [draft, setDraft] = useState<CharacterDraft>(() =>
-    props.card ? withDefaultShots(draftFromCard(props.card)) : withDefaultShots(props.importData.character),
-  )
+  const [sessionId] = useState(() => crypto.randomUUID())
+  const [draft, setDraft] = useState<CharacterDraft>(() => {
+    const base = props.card ? withDefaultShots(draftFromCard(props.card)) : withDefaultShots(props.importData.character)
+    const withViews = ensureThreeViewShots(base)
+    const coverId = props.card?.coverImageId
+    if (!coverId) return withViews
+    return {
+      ...withViews,
+      shots: withViews.shots.map((shot) =>
+        shot.promptMode === 'legacy' && shot.role !== 'cover' && shot.referenceIds.length === 0
+          ? { ...shot, referenceIds: [coverId] }
+          : shot,
+      ),
+    }
+  })
   const [coverPreview, setCoverPreview] = useState<string | null>(null)
+  const [coverDataUrl, setCoverDataUrl] = useState<string | null>(null)
   const [coverMode, setCoverMode] = useState<'keep' | 'remove' | 'replace'>('keep')
   const [pendingCover, setPendingCover] = useState<PreparedImage | null>(null)
   const [references, setReferences] = useState<ReferenceItem[]>([])
@@ -95,7 +116,29 @@ export function CharacterEditor(props: CharacterEditorProps) {
 
   const normalized = useMemo(() => normalizeDraft(draft), [draft])
   const errors = useMemo(() => validateDraft(normalized, references.length), [normalized, references.length])
-  const prompt = useMemo(() => buildImagePrompt(normalized, ''), [normalized])
+  const prompt = useMemo(() => {
+    const shot = normalized.shots.find((item) => item.role === 'cover') ?? normalized.shots[0]
+    return shot ? buildShotPrompt(normalized, shot) : ''
+  }, [normalized])
+  const availableReferences = useMemo<AvailableReference[]>(() => {
+    const items: AvailableReference[] = []
+    const coverId = pendingCover?.id ?? card?.coverImageId ?? null
+    if (coverDataUrl && coverId) {
+      items.push({ id: coverId, label: '封面', dataUrl: coverDataUrl, kind: 'cover' })
+    }
+    for (const item of references) {
+      if (!item.dataUrl) continue
+      const shot = draft.shots.find((entry) => entry.id === item.shotId)
+      items.push({
+        id: item.id,
+        label: shot?.purpose || item.label || '参考图',
+        dataUrl: item.dataUrl,
+        kind: 'reference',
+        shotId: item.shotId,
+      })
+    }
+    return items
+  }, [card?.coverImageId, coverDataUrl, draft.shots, pendingCover, references])
   const saveDraft = useMemo(
     () =>
       importData?.source.url
@@ -167,6 +210,9 @@ export function CharacterEditor(props: CharacterEditorProps) {
     if (savingRef.current) return
     alive.current = false
     stopGeneration.current?.()
+    void deleteGeneratedImages(card?.id ?? sessionId, sessionId).catch((cause) =>
+      console.warn('[角色卡] 清理未保存生成图失败', cause),
+    )
     if (blocker.state === 'blocked') blocker.proceed()
     onClose()
   }
@@ -214,7 +260,10 @@ export function CharacterEditor(props: CharacterEditorProps) {
         if (image) {
           const url = URL.createObjectURL(image.blob)
           ownedUrlsRef.current.push(url)
-          if (!cancelled) setCoverPreview(url)
+          const dataUrl = await blobToDataUrl(image.blob)
+          if (cancelled) return
+          setCoverPreview(url)
+          setCoverDataUrl(dataUrl)
         }
       }
 
@@ -225,7 +274,16 @@ export function CharacterEditor(props: CharacterEditorProps) {
 
         const url = URL.createObjectURL(image.blob)
         ownedUrlsRef.current.push(url)
-        items.push({ id, url, prepared: null })
+        const dataUrl = await blobToDataUrl(image.blob)
+        if (cancelled) return
+        items.push({
+          id,
+          url,
+          dataUrl,
+          prepared: null,
+          shotId: image.shotId ?? undefined,
+          label: image.label ?? null,
+        })
       }
 
       if (!cancelled) {
@@ -244,6 +302,50 @@ export function CharacterEditor(props: CharacterEditorProps) {
       cancelled = true
     }
   }, [card])
+
+  // 从笔记提取时，把原图压成初始参考图，第一次生成就有视觉锚点。
+  useEffect(() => {
+    if (card || !importData || importData.sourceImages.length === 0) return
+    let cancelled = false
+    void (async () => {
+      setPreparing(true)
+      const items: ReferenceItem[] = []
+      try {
+        for (const dataUrl of importData.sourceImages.slice(0, 3)) {
+          try {
+            const prepared = await prepareImageBlob(dataUrlToBlob(dataUrl), undefined, {
+              maxEdge: REFERENCE_MAX_EDGE,
+            })
+            const url = URL.createObjectURL(prepared.blob)
+            ownedUrlsRef.current.push(url)
+            items.push({
+              id: prepared.id,
+              url,
+              dataUrl: await blobToDataUrl(prepared.blob),
+              prepared,
+            })
+          } catch (cause) {
+            console.warn('[角色卡] 源图无法转为参考图', cause)
+          }
+        }
+      } finally {
+        if (!cancelled) setPreparing(false)
+      }
+      if (cancelled || items.length === 0) return
+      setReferences((previous) => [...previous, ...items])
+      setDraft((previous) => ({
+        ...previous,
+        shots: previous.shots.map((shot) =>
+          shot.promptMode === 'legacy' && shot.referenceIds.length === 0
+            ? { ...shot, referenceIds: items.map((item) => item.id) }
+            : shot,
+        ),
+      }))
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [card, importData])
 
   useEffect(() => {
     alive.current = true
@@ -283,12 +385,15 @@ export function CharacterEditor(props: CharacterEditorProps) {
     setImageError(null)
     setPreparing(true)
     try {
-      const prepared = await prepareImageFile(file)
+      const prepared = await prepareImageFile(file, { maxEdge: REFERENCE_MAX_EDGE })
       if (!alive.current) return
       const url = URL.createObjectURL(prepared.blob)
       ownedUrlsRef.current.push(url)
+      const dataUrl = await blobToDataUrl(prepared.blob)
+      if (!alive.current) return
       setPendingCover(prepared)
       setCoverPreview(url)
+      setCoverDataUrl(dataUrl)
       setCoverMode('replace')
     } catch (cause) {
       if (alive.current) setImageError(messageOf(cause))
@@ -309,15 +414,20 @@ export function CharacterEditor(props: CharacterEditorProps) {
 
     setPreparing(true)
     try {
-      const preparedList = await Promise.all(files.slice(0, room).map((file) => prepareImageFile(file)))
+      const preparedList = await Promise.all(
+        files.slice(0, room).map((file) => prepareImageFile(file, { maxEdge: REFERENCE_MAX_EDGE })),
+      )
 
       if (!alive.current) return
-      const next = preparedList.map((prepared) => {
-        const url = URL.createObjectURL(prepared.blob)
-        ownedUrlsRef.current.push(url)
-        return { id: prepared.id, url, prepared }
-      })
+      const next = await Promise.all(
+        preparedList.map(async (prepared) => {
+          const url = URL.createObjectURL(prepared.blob)
+          ownedUrlsRef.current.push(url)
+          return { id: prepared.id, url, dataUrl: await blobToDataUrl(prepared.blob), prepared }
+        }),
+      )
 
+      if (!alive.current) return
       setReferences((previous) => [...previous, ...next])
     } catch (cause) {
       if (alive.current) setImageError(messageOf(cause))
@@ -329,6 +439,7 @@ export function CharacterEditor(props: CharacterEditorProps) {
   const handleRemoveCover = () => {
     setPendingCover(null)
     setCoverPreview(null)
+    setCoverDataUrl(null)
     setCoverMode('remove')
   }
 
@@ -343,26 +454,92 @@ export function CharacterEditor(props: CharacterEditorProps) {
     if (!alive.current) return
     setImageError(null)
 
+    const ownerId = card?.id ?? sessionId
+    void saveGeneratedImage(ownerId, result.prepared, shot.id, shot.purpose, sessionId).catch((cause) =>
+      console.warn('[角色卡] 生成图落库失败', cause),
+    )
+    void addGeneration({
+      id: crypto.randomUUID(),
+      projectId: null,
+      characterId: ownerId,
+      surface: 'character',
+      targetId: shot.id,
+      prompt: result.prompt,
+      negativePrompt: result.negativePrompt,
+      seed: result.seed,
+      params: {
+        size: shot.size,
+        role: shot.role,
+        attempts: result.attempts,
+        promptMode: shot.promptMode,
+        shotSeed: shot.seed,
+      },
+      status: 'done',
+      imageIds: [result.prepared.id],
+      score: result.score,
+      error: null,
+      createdAt: Date.now(),
+      elapsedMs: null,
+    }).catch((cause) => console.warn('[角色卡] 生成历史写入失败', cause))
+
     if (shot.role === 'cover') {
       setReferences((previous) => previous.filter((item) => item.shotId !== shot.id))
       setPendingCover(result.prepared)
       setCoverPreview(result.preview)
       setCoverMode('replace')
+      // 封面生成后，未选参考图的镜头默认引用它，保证同一张卡里的角色一致。
+      setDraft((previous) => ({
+        ...previous,
+        shots: previous.shots.map((item) =>
+          item.promptMode === 'legacy' && item.role !== 'cover' && item.referenceIds.length === 0
+            ? { ...item, referenceIds: [result.prepared.id] }
+            : item,
+        ),
+      }))
+      void blobToDataUrl(result.prepared.blob).then((dataUrl) => {
+        if (alive.current) setCoverDataUrl(dataUrl)
+      })
       return
     }
 
+    const replaced = referencesRef.current.filter((item) => item.shotId === shot.id)
+    const replacedIds = replaced.map((item) => item.id)
     const withoutShot = referencesRef.current.filter((item) => item.shotId !== shot.id)
     if (withoutShot.length >= MAX_REFERENCES) {
       setImageError(`参考图最多 ${MAX_REFERENCES} 张，先删掉一张再重新生成`)
       return
     }
 
+    if (replacedIds.length > 0) {
+      setRemovedReferenceIds((previous) => [...new Set([...previous, ...replacedIds])])
+      setDraft((previous) => ({
+        ...previous,
+        shots: previous.shots.map((item) => ({
+          ...item,
+          referenceIds: item.referenceIds.map((id) => (replacedIds.includes(id) ? result.prepared.id : id)),
+        })),
+      }))
+    }
+
     const next = [
       ...withoutShot,
-      { id: result.prepared.id, url: result.preview, prepared: result.prepared, shotId: shot.id },
+      {
+        id: result.prepared.id,
+        url: result.preview,
+        dataUrl: null,
+        prepared: result.prepared,
+        shotId: shot.id,
+        label: shot.purpose,
+      },
     ]
     referencesRef.current = next
     setReferences(next)
+    void blobToDataUrl(result.prepared.blob).then((dataUrl) => {
+      if (!alive.current) return
+      setReferences((previous) =>
+        previous.map((item) => (item.id === result.prepared.id ? { ...item, dataUrl } : item)),
+      )
+    })
   }
 
   const copyPrompt = async () => {
@@ -394,9 +571,12 @@ export function CharacterEditor(props: CharacterEditorProps) {
         draft: saveDraft,
         cover: coverMode === 'replace' ? pendingCover : null,
         removeCover: coverMode === 'remove',
-        addReferences: references.flatMap((item) => (item.prepared ? [item.prepared] : [])),
+        addReferences: references.flatMap((item) =>
+          item.prepared ? [{ ...item.prepared, shotId: item.shotId ?? null, label: item.label ?? null }] : [],
+        ),
         removeReferenceIds: removedReferenceIds,
       })
+      if (!card) await reassignCharacterImages(sessionId, saved.id)
       if (alive.current) onSaved(saved)
     } catch (cause) {
       if (alive.current) setSaveError(messageOf(cause))
@@ -831,7 +1011,12 @@ export function CharacterEditor(props: CharacterEditorProps) {
             <GenerationPanel
               draft={normalized}
               shots={draft.shots}
+              generationOptions={draft.generation}
+              availableReferences={availableReferences}
               onShotsChange={(shots) => patchDraft('shots', shots)}
+              onGenerationChange={(patch) =>
+                setDraft((previous) => ({ ...previous, generation: { ...previous.generation, ...patch } }))
+              }
               onResult={handleShotResult}
               onRunningChange={setGenerating}
               stopRef={stopGeneration}

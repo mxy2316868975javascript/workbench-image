@@ -6,7 +6,7 @@
 
 先建立一个能长期扩展的壳：工具链、样式系统、布局、状态层、路由和 env 端点。业务模块按 feature 逐个接入，不一次性搬运旧实现。
 
-当前明确不做：多页批量导出、产品图层、任务队列、历史记录、多工作区、生产环境 relay、OpenAI tool calling、页面内端点配置。
+当前不做：云端同步、账号、生产环境 relay、发布到小红书、产品图层、OpenAI tool calling、页面内端点配置。多项目、队列、历史、批量导出和备份已经接入。
 
 ## 运行时分层
 
@@ -19,6 +19,7 @@ main.tsx
          ├─ HomePage
          ├─ CharactersPage    /characters
          ├─ ComicStudioPage   /image
+         ├─ LabPage           /lab
          └─ NotFoundPage
 ```
 
@@ -55,6 +56,7 @@ src/
 | --- | --- | --- |
 | `useAppStore` | `store/appStore.ts` | 当前弹窗、toast 队列 |
 | `useActivityStore` | `store/activityStore.ts` | 模型调用日志（内存 50 条）、面板展开态、未读数 |
+| `useLabFlowStore` | `features/lab/useLabFlowStore.ts` | `/lab` 的解析/生成领域状态、7 个节点状态、子步骤和选中节点 |
 
 约定：
 
@@ -84,17 +86,29 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 
 ## 数据层
 
-`lib/db/core.ts` 打开 IndexedDB，当前版本 2：
+`lib/db/core.ts` 打开 IndexedDB，当前版本 4：
 
-- `settings`：v1 的通用 KV store（无 keyPath，显式 key）；当前存生图草稿 `comic-draft-v1`。
+- `settings`：通用 KV store（无 keyPath，显式 key），保留主题等零散设置。
 - `characters`：角色卡主记录，keyPath `id`，按 `updatedAt` / `nameLower` / `archived` 建索引。
-- `characterImages`：封面与参考图，存 Blob，按 `characterId` 建索引。
+- `characterImages`：封面、参考图和生成历史图，存 Blob，按 `characterId` 建索引。
+- `projects`：项目元数据，按 `updatedAt` / `archived` 建索引。
+- `projectDrafts`：每个项目一份草稿 JSON + 上次位置，keyPath `projectId`。
+- `comicImages`：项目图片 Blob（selected / candidate / reference / mask），按 `projectId` / `pageId` / `createdAt` 建索引。
+- `generationHistory`：每次生成的 prompt、seed、负向词、参数、得分、imageIds 和状态。
+- `jobs`：批量生成任务，支持 queued / running / failed / canceled，刷新后 running 转回 queued。
+- `usageDaily`：按天聚合调用次数、图片张数、token 和耗时。
+- `labSessions`：创作台当前会话的小 JSON 快照（`id='current'`，无索引），只存链接、文案、分镜和节点状态，不存图片本体。
+- `labSessionImages`：当前会话的原帖图片 Blob（`sessionId='current'`，无索引），与快照分离，文本编辑不重写大图。
 
 端点配置不落库：端点和模型只从 env 读，API Key 由代理注入。角色卡仓储在 `lib/characters/repo.ts`，读取时用 `sanitizeCard` 修复旧记录，写入时卡片与图片在同一个事务提交，删除角色卡会一并清掉图片 Blob。
 
-角色卡记录当前 `schemaVersion 3`，新增 `style`（出图画风）和 `shots`（出图镜头），编辑页可以按镜头重新生成；IndexedDB 结构不变，旧记录读取时补空画风和空镜头。小红书链接由本地 Vite 中间件 `scripts/xhs-extract.mjs` 读取分享页和配图，配图转 data URL 后交给 `VITE_TEXT_*` 多模态模型分析；应用不直接跨域请求小红书。静态构建没有这个中间件，前端退回手动粘贴 JSON。
+角色卡记录当前 `schemaVersion 6`，镜头新增 `promptMode`（`full` / `legacy`）、`negativePrompt`、`seed`、`candidateCount`、`view` 和卡片级 `threeViewsInitialized`；`full` 模式把 `prompt` 原样发送，`legacy` 旧卡继续用画风 + 角色卡 + 固定要求拼接，旧记录读取时补默认值。每张卡打开编辑器时由 `ensureThreeViewShots` 补正面/侧面/背面三个 `view` 槽位（`1024x1536`、`reference`、full），默认用封面当参考，按需生成；生成的图作为 reference 保存并带上 `shotId/label`，重开后可回显到对应槽位。参考图上限 8，镜头上限 12（导入 JSON 最多 9 + 3 个三视图）。小红书链接由本地 Vite 中间件 `scripts/xhs-extract.mjs` 读取分享页和配图，配图转 data URL 后交给 `VITE_TEXT_*` 多模态模型分析；分析结果里的原图会作为角色编辑器的初始参考图。角色资产库的「提示词生图」弹窗复用 `useShotGeneration` 单张生成，`buildPromptStudioDraft` 把结果整理成 full 镜头（含三视图槽位），生成图作为封面、上传图作为参考图，通过 `characters.save` 一次写入。内置示例「双马尾」「知性顾问」「干练主理人」「温柔专家」由 `features/characters/seed.ts` 在首次打开时写入，每个角色有独立 `settings` 标记，只注入一次；封面在 `public/seed/`，提示词在 `PROMPT_PRESETS` 的对应预设里。
 
-`lib/db/comicDraft.ts` 在一个事务内写入 `comic-draft-v1` 和 `comic-position-v1`（页 ID、脚本或画布）。旧草稿没有位置时打开脚本页。写入串行，页面离开前提交待保存修改；读取失败不以空白草稿覆盖原稿。候选图保留在会话中，只有明确选用的图片才随草稿保存。
+`lib/db/projectDraft.ts` 以项目为单位读写草稿；草稿只存图片 id，图片在 `comicImages`。旧版 `settings/comic-draft-v1` 由 `lib/db/migrate.ts` 在启动时迁移成默认项目，迁移失败保留旧 key 不覆盖。候选图在生成时立即落 Blob，确认选用只改 kind，不复制图片。
+
+`lib/db/labSession.ts` 存创作台当前会话：`labSessions` 放小 JSON，`labSessionImages` 放原帖图片 Blob；`labSessionSnapshot.ts` 负责去掉 `note/vision/content` 里的 data URL、按 index 回填和流程容错。刷新时运行中的节点恢复为中断错误，不续跑模型请求。
+
+项目备份在 `lib/backup/project.ts`，导出草稿、已选图、cast 用到的角色卡和角色图片；导入时重映射全部 id，生成新项目。角色库备份在 `lib/backup/characters.ts`，导入重名加“副本 N”。
 
 加新表时：
 
@@ -114,6 +128,7 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 | `/` | `pages/HomePage.tsx` |
 | `/characters` | `features/characters/CharactersPage.tsx` |
 | `/image` | `features/comic/ComicStudioPage.tsx` |
+| `/lab` | `features/lab/LabPage.tsx` |
 | `*` | `pages/NotFoundPage.tsx` |
 
 关于弹窗挂在根布局内。
@@ -184,6 +199,29 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 - 画布一次渲染一页两格；页面条只切换已应用的分镜页，不做增删/排序/批量导出。`ComicDraft.pages` 是数组，后续加完整页面管理不需要迁移草稿。
 - 角色卡通过 `lib/characters` 的 `buildCharacterPrompt` 和 `getCharacterImage` 导入，不直接依赖 `features/characters`。
 
+### 创作工作流（/lab）
+
+`features/lab` 是 `/lab` 的固定节点工作流，用 `@xyflow/react`（React Flow 13）绘制。流程固定为 7 个节点、6 条边，不提供增删节点或改连线：
+
+| 节点 | 触发 | 子步骤 |
+| --- | --- | --- |
+| 来源 | 用户点「解析链接」 | 校验链接 → 读取分享页与配图 |
+| 图文解析 | 来源成功后 | 视觉模型逐图识别（真实 N/M）→ 汇总文字与描述 |
+| 内容整理 | 解析结束后 | 结构整理（可跳过）→ 断句与分类 → 质量评估 |
+| 角色确认 | 内容就绪后 | 读取角色卡库 → 匹配文案角色 → 确认角色（可跳过） |
+| 分镜生成 | 用户点「生成分镜」 | 规划页数与格子 → 生成画面描述 → 校验 N 格 → 应用 |
+| 保存项目 | 分镜成功后 | 创建项目 → 保存参考图 n/m → 写入草稿 → 设为当前 |
+| 完成 | 保存成功后 | 打开生图工作台 |
+
+约定：
+
+- `workflow/model.ts` 只放纯类型、子步骤定义、reducer 和摘要派生，不依赖 React；`labFlow.test.mjs` 用 Node 内置测试覆盖状态迁移。
+- `useLabFlowStore.ts` 持有领域状态和流程状态，异步解析/生成放在 store action 里；`AbortController` 由 store 持有，停止只中断当前请求。
+- 子步骤进度只上报真实事件：`parseNoteImages` 的 `onProgress` 写视觉 N/M；链接读取是单次本地服务请求，只显示耗时，不伪造逐图下载进度。
+- 节点坐标存 `localStorage` 的 `workbench-lab-flow-layout-v2`；当前创作快照存 `labSessions`，刷新恢复；运行中的请求不续跑，刷新后由 `sanitizeLabFlow` 把运行节点标成中断错误。切换路由仍保留内存状态，「重新开始」清空快照。
+- 生成成功不自动跳转，由「打开生图工作台」显式进入 `/image`；项目创建仍走原有 `createProject` / `saveProjectDraft` / `setActiveProjectId` 链路。
+- 画布节点只展示状态和摘要，编辑表单在右侧检查器；节点内不放大表单，避免和 React Flow 的拖拽/滚轮手势冲突。
+
 ## UI 与样式
 
 - 设计 token 在 `styles/index.css` 的 `:root` 中，通过 `@theme inline` 映射为 Tailwind 颜色（`bg-panel`、`text-ink-2`、`border-line`、`bg-canvas-paper` 等）。
@@ -230,5 +268,5 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 - 页面不能切换端点；修改 `.env` 后需要重启 dev server（`define` 在启动时取值）。
 - 生产环境仍受 CORS 与鉴权限制；开发/预览用 `/api/relay*` 代理并注入 Key，静态部署没有。
 - 生图一次只导出一页两格；多页批量导出、产品图层、局部重绘和长文自动拆页还没接。
-- 生图草稿和角色卡只存在当前浏览器；换设备不同步，也没有导出/导入。
-- 弹窗状态只在内存；生图草稿和角色卡在 IndexedDB，刷新可恢复。
+- 生图草稿、角色卡和创作台会话只存在当前浏览器；换设备不同步，也没有导出/导入。
+- 弹窗状态只在内存；生图草稿、角色卡和创作台会话在 IndexedDB，刷新可恢复；运行中的模型请求不续跑。
