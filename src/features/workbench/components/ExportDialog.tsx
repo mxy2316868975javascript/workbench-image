@@ -7,6 +7,7 @@ import { buildExportPackageZip, exportPackageFilename, exportPackagePaths } from
 import { blocksExport, exportBlockers } from '@/lib/content/qa/checks'
 import { renderContentPageToPng } from '@/lib/content/render/page'
 import { resolvePageTextBlocks, seedFromPost } from '@/lib/content/render/template'
+import { saveExportPackage } from '@/lib/db/exportPackages'
 import { AppError, messageOf } from '@/lib/errors'
 import { loadImage } from '@/lib/image-data'
 import { downloadBlob } from '@/lib/zip'
@@ -111,6 +112,7 @@ export function ExportDialog({ open, post, qa, template, imageUrls, onClose, onE
 
       setProgress('正在打包 ZIP…')
       const { pkg, blob } = buildExportPackageZip({ post, template, qa, images })
+      await saveExportPackage(pkg)
       downloadBlob(blob, exportPackageFilename())
       setDone({ id: pkg.id, files: exportPackagePaths(orderedPages.length) })
       onExported?.(pkg.id)

@@ -200,6 +200,7 @@ async function generateSpecsForPost(post: ContentPost, signal?: AbortSignal): Pr
     const nextPage: ContentPage = {
       ...page,
       panels,
+      textBlocks: page.textBlocks.filter((block) => block.content.trim()),
       imageIds: [],
       composedImageId: null,
       qaStatus: 'pending',
@@ -297,10 +298,7 @@ async function renderPageForPost(post: ContentPost, pageId: string): Promise<{ p
 
   const withText: ContentPage = {
     ...page,
-    textBlocks:
-      page.textBlocks.length > 0
-        ? page.textBlocks
-        : buildTextBlocks(DEFAULT_TWO_PANEL_TEMPLATE, page, seedFromPost(post, page)),
+    textBlocks: buildTextBlocks(DEFAULT_TWO_PANEL_TEMPLATE, page, seedFromPost(post, page)),
   }
   const bytes = await renderContentPageToPng(
     withText,
@@ -342,7 +340,9 @@ async function runQAForPost(post: ContentPost): Promise<QARecord> {
   const imageUrls: Record<string, string> = {}
   if (page) {
     for (const panel of page.panels) {
-      if (panel.selectedImageId) imageUrls[panel.selectedImageId] = 'loaded'
+      if (!panel.selectedImageId) continue
+      const record = await getContentImage(panel.selectedImageId)
+      if (record) imageUrls[panel.selectedImageId] = 'loaded'
     }
   }
   const existing = (await listQARecordsByPost(post.id))[0] ?? null
@@ -372,10 +372,7 @@ async function exportPostForPost(post: ContentPost): Promise<string> {
   for (const page of ordered) {
     const withText: ContentPage = {
       ...page,
-      textBlocks:
-        page.textBlocks.length > 0
-          ? page.textBlocks
-          : buildTextBlocks(DEFAULT_TWO_PANEL_TEMPLATE, page, seedFromPost(post, page)),
+      textBlocks: buildTextBlocks(DEFAULT_TWO_PANEL_TEMPLATE, page, seedFromPost(post, page)),
     }
     const data = await renderContentPageToPng(
       withText,
@@ -573,6 +570,7 @@ export const workbenchApi: WorkbenchApi = {
       savePost,
       saveRun,
     })
+    await saveWorkflowRun(result.run)
 
     // 单步执行会停在人工节点；没有人工节点时继续跑，直到暂停、失败或完成。
     let guard = 0
@@ -585,6 +583,7 @@ export const workbenchApi: WorkbenchApi = {
         savePost,
         saveRun,
       })
+      await saveWorkflowRun(result.run)
       guard += 1
     }
 

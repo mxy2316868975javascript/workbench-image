@@ -889,3 +889,39 @@ H2 商业化不排期，先预留数据和接口：
 - 刷新页面后项目和导出记录仍在。
 - 生成失败可重试，取消不删除已完成结果。
 - 产品内没有发布按钮，没有自动上传行为。
+
+## 14. 实现进度（2026-12-05）
+
+本节记录当前分支的代码实现，不改动前文的工序、需求条目和 M1 验收范围。
+
+### 14.1 M1 已接入
+
+| 能力 | 实现 |
+| --- | --- |
+| 路由 | `/posts` 图文列表、`/posts/:id` 工作台、`/posts/:id/workflow` 只读工作流图；侧栏「图文」入口 |
+| 数据 | IndexedDB v5，新增 `contentPosts`、`contentImages`、`workflowDefinitions`、`workflowRuns`、`contentTemplates`、`contentAssets`、`exportPackages`、`qaRecords`；读取时做 sanitize |
+| 项目模型 | `ContentPost` / `ContentPage` / `PanelSpec` / `TextBlock`；新建固定 1 页 2 格，默认模板 `default-two-panel-v1`（1080×1440） |
+| 剧本 | 文本模型输出钩子、展开、反转、收尾、CTA；文本端点未配置时返回空剧本，可手填 |
+| 页面规划 | 文本模型生成 1 页两格任务；端点未配置时用空任务占位 |
+| 画面脚本 | 每格场景、动作、表情、道具、背景、构图、文字区、负向词、尺寸；端点未配置时生成空字段 |
+| 画面 | 每格默认 2 张候选、上限 4 张；候选立即写 `contentImages`，选用只改 `selectedImageId`，重新生成保留旧候选 |
+| 排版 | `lib/content/render` 在 1080×1440 canvas 上按模板画两格、圆角和文字；预览与导出共用 `renderContentPage` |
+| QA | 自动检查 + 3 项人工自检；高严重级别失败阻断导出；记录落 `qaRecords` |
+| 导出 | ZIP 含 `images/NN-page.png`、`title.txt`、`caption.txt`、`tags.txt`、`manifest.json`、`qa.json`；文件名 `content-YYYYMMDD-HHmm.zip` |
+| 工作流 | 固定 9 节点 / 8 条边；单步 runner、人工暂停/恢复、失败重试、刷新中断恢复；`/posts/:id/workflow` 只读展示 |
+| 测试 | `pnpm test:workflows` 覆盖 `src/lib/content/**`、`src/lib/db/contentRepo.test.mjs`、`src/features/workbench/workflow/*.test.mjs` |
+
+已知行为：
+
+- 顶部「运行」依次执行节点；剧本、页面规划、画面脚本、画面生成和 QA 是人工确认点，运行会停在这些节点，再点「运行」继续。
+- 刷新时正在运行的节点和运行记录会被标成中断错误，模型请求不续跑，重试从当前节点开始。
+- 图片端点未配置时，画面生成直接报错；端点返回 466 等非 2xx 时，节点显示失败，工作台错误条给出具体信息，可重试。失败不会写成成功，也不会伪造候选图。
+
+### 14.2 仍未做
+
+- 可编辑工作流：节点、连线和节点配置不可改，只有只读运行图。
+- 多页 carousel：当前固定单页两格；`ContentPost.pages` 是数组，但页面增删、排序、复制没有 UI。
+- 账号、工作区、云同步、计费和团队权限：只保留 `workspaceId` / `createdBy` / `visibility` 字段，统一写 `local` / `private`。
+- 完整素材库与模板库：`contentTemplates` / `contentAssets` 表和最小类型已建，但没有管理界面；IP 档案只从角色卡和参考图临时构建，没有表情、动作、服装、道具和禁用项的编辑。
+- 模板可视化编辑、字体授权记录、未知授权素材的完整阻断 UI：当前只有模板/素材 license 校验，默认模板为 `owned`。
+- 发布、平台数据回填、成本面板和版本对比。

@@ -540,7 +540,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     updateScript: (patch) => {
       const post = get().post
       if (!post) return
-      set({ post: { ...post, script: { ...post.script, ...patch } }, dirty: true })
+      set({ post: { ...post, script: { ...post.script, ...patch } }, dirty: true, qa: null })
     },
 
     updatePagePlan: (pageId, patch) => {
@@ -552,6 +552,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           pagePlan: post.pagePlan.map((plan) => (plan.pageId === pageId ? { ...plan, ...patch } : plan)),
         },
         dirty: true,
+        qa: null,
       })
     },
 
@@ -561,7 +562,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       const page = post.pages.find((item) => item.id === pageId)
       const panel = page?.panels.find((item) => item.id === panelId)
       if (!panel) return
-      set({ post: replacePanel(post, pageId, panelId, { ...panel, ...patch }), dirty: true })
+      set({ post: replacePanel(post, pageId, panelId, { ...panel, ...patch }), dirty: true, qa: null })
     },
 
     updateTextBlock: (pageId, blockId, patch) => {
@@ -580,6 +581,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           ),
         },
         dirty: true,
+        qa: null,
       })
     },
 
@@ -678,13 +680,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       set({ running: true, error: null })
       try {
         const result = await activeApi.runWorkflow({ post, definition, run })
+        const nextTab = result.run.currentNodeId
+          ? NODE_TAB[result.run.currentNodeId as ContentWorkflowNodeId]
+          : undefined
         set({
           post: result.post,
           run: result.run,
           running: false,
           dirty: false,
           isMockData: false,
+          qa: null,
           selectedNodeId: result.run.currentNodeId ?? get().selectedNodeId,
+          ...(nextTab ? { activeTab: nextTab } : {}),
         })
       } catch (cause) {
         set({ running: false, error: messageOf(cause) })
@@ -699,17 +706,17 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         switch (nodeId) {
           case 'script': {
             const script = await activeApi.generateScript(post)
-            set({ post: { ...post, script }, dirty: true })
+            set({ post: { ...post, script }, dirty: true, qa: null })
             break
           }
           case 'plan': {
             const pagePlan = await activeApi.generatePlan(post)
-            set({ post: { ...post, pagePlan }, dirty: true })
+            set({ post: { ...post, pagePlan }, dirty: true, qa: null })
             break
           }
           case 'spec': {
             const pages = await activeApi.generateSpecs(post)
-            set({ post: { ...post, pages }, dirty: true })
+            set({ post: { ...post, pages }, dirty: true, qa: null })
             break
           }
           case 'image': {
@@ -718,14 +725,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
               get().selectedPanelId ?? post.pages.find((page) => page.id === pageId)?.panels[0]?.id ?? null
             if (!pageId || !panelId) throw new Error('请先在画布或页面序列中选择要重试的画面')
             const panel = await activeApi.generatePanelImage({ postId: post.id, pageId, panelId })
-            set({ post: replacePanel(post, pageId, panelId, panel), dirty: true })
+            set({ post: replacePanel(post, pageId, panelId, panel), dirty: true, qa: null })
             break
           }
           case 'layout': {
             const pageId = get().selectedPageId ?? post.pages[0]?.id ?? null
             if (!pageId) throw new Error('请先选择要重新排版的页面')
             const page = await activeApi.renderPage({ postId: post.id, pageId })
-            set({ post: replacePage(post, page), dirty: true })
+            set({ post: replacePage(post, page), dirty: true, qa: null })
             break
           }
           case 'qa': {
@@ -752,7 +759,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       set({ running: true, error: null })
       try {
         const script = await activeApi.generateScript(post)
-        set({ post: { ...post, script }, running: false, dirty: true })
+        set({ post: { ...post, script }, running: false, dirty: true, qa: null })
       } catch (cause) {
         set({ running: false, error: messageOf(cause) })
         throw cause
@@ -764,7 +771,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       set({ running: true, error: null })
       try {
         const pagePlan = await activeApi.generatePlan(post)
-        set({ post: { ...post, pagePlan }, running: false, dirty: true })
+        set({ post: { ...post, pagePlan }, running: false, dirty: true, qa: null })
       } catch (cause) {
         set({ running: false, error: messageOf(cause) })
         throw cause
@@ -776,7 +783,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       set({ running: true, error: null })
       try {
         const pages = await activeApi.generateSpecs(post)
-        set({ post: { ...post, pages }, running: false, dirty: true })
+        set({ post: { ...post, pages }, running: false, dirty: true, qa: null })
       } catch (cause) {
         set({ running: false, error: messageOf(cause) })
         throw cause
@@ -788,7 +795,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       set({ running: true, error: null })
       try {
         const panel = await activeApi.generatePanelImage({ postId: post.id, pageId, panelId })
-        set({ post: replacePanel(post, pageId, panelId, panel), running: false, dirty: true })
+        set({ post: replacePanel(post, pageId, panelId, panel), running: false, dirty: true, qa: null })
       } catch (cause) {
         set({ running: false, error: messageOf(cause) })
         throw cause
@@ -800,7 +807,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       set({ running: true, error: null })
       try {
         const panel = await activeApi.selectPanelImage({ postId: post.id, pageId, panelId, imageId })
-        set({ post: replacePanel(post, pageId, panelId, panel), running: false, dirty: true })
+        set({ post: replacePanel(post, pageId, panelId, panel), running: false, dirty: true, qa: null })
       } catch (cause) {
         set({ running: false, error: messageOf(cause) })
         throw cause
@@ -812,7 +819,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       set({ running: true, error: null })
       try {
         const page = await activeApi.renderPage({ postId: post.id, pageId })
-        set({ post: replacePage(post, page), running: false, dirty: true })
+        set({ post: replacePage(post, page), running: false, dirty: true, qa: null })
       } catch (cause) {
         set({ running: false, error: messageOf(cause) })
         throw cause
