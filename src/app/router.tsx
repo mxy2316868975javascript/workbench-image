@@ -1,5 +1,5 @@
 import { lazy, type ReactNode, Suspense } from 'react'
-import { createHashRouter } from 'react-router-dom'
+import { createHashRouter, useParams } from 'react-router-dom'
 import { HomePage } from '@/pages/HomePage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 import { AppShell } from './AppShell'
@@ -10,9 +10,19 @@ const CharactersPage = lazy(() =>
 )
 const ComicStudioPage = lazy(() => import('@/features/comic').then((module) => ({ default: module.ComicStudioPage })))
 const LabPage = lazy(() => import('@/features/lab').then((module) => ({ default: module.LabPage })))
+const PostsRoute = lazy(() => import('@/features/workbench').then((module) => ({ default: module.PostsRoute })))
+const WorkbenchPage = lazy(() => import('@/features/workbench').then((module) => ({ default: module.WorkbenchPage })))
+const WorkflowGraphRoute = lazy(() =>
+  import('@/features/workbench').then((module) => ({ default: module.WorkflowGraphRoute })),
+)
 
 function loading(label: string, page: ReactNode) {
   return <Suspense fallback={<p className="px-6 py-10 text-xs text-ink-3">加载{label}…</p>}>{page}</Suspense>
+}
+
+function PostWorkbenchRoute() {
+  const { id } = useParams<{ id: string }>()
+  return <WorkbenchPage postId={id} />
 }
 
 export const router = createHashRouter([
@@ -28,6 +38,9 @@ export const router = createHashRouter([
       { path: 'characters', element: loading('角色卡', <CharactersPage />) },
       { path: 'image', element: loading('生图', <ComicStudioPage />) },
       { path: 'lab', element: loading('链路验证', <LabPage />) },
+      { path: 'posts', element: loading('图文', <PostsRoute />) },
+      { path: 'posts/:id', element: loading('图文工作台', <PostWorkbenchRoute />) },
+      { path: 'posts/:id/workflow', element: loading('工作流', <WorkflowGraphRoute />) },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

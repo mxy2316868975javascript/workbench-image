@@ -290,6 +290,9 @@ export function HomePage() {
       </section>
 
       <nav aria-label="创作工具" className="darkroom-tools">
+        <Link to="/posts">
+          图文工作台 <span>选题 · 画面 · 导出</span>
+        </Link>
         <Link to="/characters">
           角色资产库 <span>{characters === null ? '' : `${characters} 张`}</span>
         </Link>

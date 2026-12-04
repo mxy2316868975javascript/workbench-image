@@ -1,5 +1,9 @@
-/** IndexedDB 记录类型：项目、草稿、项目图片、生成历史、任务和用量。 */
+/** IndexedDB 记录类型：项目、草稿、项目图片、生成历史、任务、用量与图文内容。 */
+
 import type { ComicDraft } from '../comic'
+import type { AssetRef, ContentPost, ExportPackage, Template, WorkflowDefinition, WorkflowRun } from '../content/types'
+
+export type { QARecord } from '../content/types'
 
 export interface ComicPosition {
   tab: 'script' | 'canvas'
@@ -120,4 +124,31 @@ export interface LabSessionImageRecord {
   sessionId: string
   images: LabSessionImage[]
   updatedAt: number
+}
+
+/** 图文成品直接复用 content/types 的实体；时间戳均为 number，布尔字段用 0|1。 */
+export type ContentPostRecord = ContentPost
+export type ContentTemplateRecord = Template
+export type ContentAssetRecord = AssetRef
+export type WorkflowDefinitionRecord = WorkflowDefinition
+export type WorkflowRunRecord = WorkflowRun
+export type ExportPackageRecord = ExportPackage
+
+export type ContentImageKind = 'panel' | 'candidate' | 'composed' | 'reference' | 'export'
+
+/** 内容图片只存 Blob 和元数据；data URL 不落库。 */
+export interface ContentImageRecord {
+  id: string
+  postId: string
+  pageId: string | null
+  panelId: string | null
+  kind: ContentImageKind
+  blob: Blob
+  mime: string
+  width: number
+  height: number
+  createdAt: number
+  prompt?: string
+  negativePrompt?: string
+  seed?: number | null
 }

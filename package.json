@@ -12,7 +12,7 @@
     "build": "tsc -b && node scripts/vite-runner.mjs build",
     "preview": "node scripts/vite-runner.mjs preview",
     "typecheck": "tsc -b",
-    "test:workflows": "node --test scripts/comic-script.test.mjs scripts/relay-path.test.mjs scripts/xhs-extract.test.mjs src/features/characters/*.test.mjs src/features/comic/*.test.mjs src/features/lab/*.test.mjs src/lib/characters/*.test.mjs src/lib/*.test.mjs",
+    "test:workflows": "node --test scripts/comic-script.test.mjs scripts/relay-path.test.mjs scripts/xhs-extract.test.mjs src/features/characters/*.test.mjs src/features/comic/*.test.mjs src/features/lab/*.test.mjs src/features/workbench/workflow/*.test.mjs src/lib/characters/*.test.mjs src/lib/content/domain/*.test.mjs src/lib/content/workflow/*.test.mjs src/lib/content/render/*.test.mjs src/lib/content/export/*.test.mjs src/lib/content/qa/*.test.mjs src/lib/db/contentRepo.test.mjs src/lib/*.test.mjs",
     "check:text-endpoint": "node scripts/check-text-endpoint.mjs",
     "check": "biome check .",
     "check:fix": "biome check --write .",

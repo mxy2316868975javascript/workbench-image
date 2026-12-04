@@ -220,16 +220,7 @@ export interface QARecord {
   checkedAt: number | null
 }
 
-export type WorkflowNodeType =
-  | 'start'
-  | 'end'
-  | 'llm'
-  | 'image'
-  | 'human'
-  | 'tool'
-  | 'condition'
-  | 'iteration'
-  | 'code'
+export type WorkflowNodeType = 'start' | 'end' | 'llm' | 'image' | 'human' | 'tool' | 'condition' | 'iteration' | 'code'
 
 export type WorkflowNodeStatus = 'idle' | 'running' | 'waiting_human' | 'success' | 'warning' | 'error' | 'skipped'
 
