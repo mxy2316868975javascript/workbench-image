@@ -11,9 +11,11 @@ import {
   type ComicPanelDraft,
   type ComicQuality,
 } from '@/lib/comic'
-import { listGenerationsByTarget } from '@/lib/db/history'
+import { addGeneration, appendGenerationImage, listGenerationsByTarget, updateGeneration } from '@/lib/db/history'
+import { requestPersistentStorage } from '@/lib/db/storage'
 import type { GenerationRecord } from '@/lib/db/types'
 import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
+import { messageOf } from '@/lib/errors'
 import type { GenerationOptions } from '@/lib/generation/types'
 import { blobToDataUrl, isDataUrl } from '@/lib/image-data'
 import { type ImageRequest, imageToDataUrl, streamImage } from '@/lib/openai'
@@ -37,7 +39,11 @@ interface PanelCardProps {
   candidateCount: ComicCandidateCount
   onPanelChange: (patch: Partial<ComicPanelDraft>) => void
   onSetReference: (dataUrl: string) => void
+  /** 草稿保存失败时暂停生成，避免继续写入无法落盘的内容。 */
+  storageBlocked?: boolean
 }
+
+const HISTORY_LIMIT = 50
 
 const STATUS_LABELS = {
   idle: { label: '待生图', tone: 'muted' },
@@ -74,6 +80,7 @@ export function PanelCard({
   candidateCount,
   onPanelChange,
   onSetReference,
+  storageBlocked = false,
 }: PanelCardProps) {
   const configured = isEndpointConfigured(ENDPOINTS.image)
   const viewer = useImageViewer()
@@ -88,7 +95,7 @@ export function PanelCard({
   // biome-ignore lint/correctness/useExhaustiveDependencies: 生成状态变化后重新读历史。
   useEffect(() => {
     let active = true
-    void listGenerationsByTarget(`${pageId}:${panelIndex}`, 6)
+    void listGenerationsByTarget(`${pageId}:${panelIndex}`, HISTORY_LIMIT)
       .then((rows) => {
         if (active) setHistory(rows)
       })
@@ -110,7 +117,8 @@ export function PanelCard({
 
   const handleGenerate = async () => {
     const scene = panel.scene.trim()
-    if (!scene || !configured) return
+    if (!scene || !configured || storageBlocked) return
+    void requestPersistentStorage()
     const feed = await createPanelFeed({
       projectId,
       pageId,
@@ -155,6 +163,48 @@ export function PanelCard({
       negativePrompt: imageOptions.negativePrompt.trim() || undefined,
     }
 
+    const historyId = crypto.randomUUID()
+    const startedAt = Date.now()
+    const historyImageIds: string[] = []
+    const updateHistory = async (patch: Parameters<typeof updateGeneration>[1]) => {
+      try {
+        await updateGeneration(historyId, patch)
+      } catch (error) {
+        console.warn('[comic] 局部重绘历史更新失败', error)
+      }
+    }
+    try {
+      await addGeneration({
+        id: historyId,
+        projectId,
+        characterId: null,
+        surface: 'comic',
+        targetId: `${pageId}:${panelIndex}`,
+        prompt,
+        negativePrompt: imageOptions.negativePrompt,
+        seed: null,
+        params: {
+          pageId,
+          slot: panelIndex,
+          mode: 'inpaint',
+          baseImageId: session.getImageId(pageKey, panelIndex, inpaint.url),
+          size: '1536x1024',
+          quality,
+          model: ENDPOINTS.image.model,
+          refMode: 'edits',
+          outputFormat: 'png',
+        },
+        status: 'running',
+        imageIds: [],
+        score: null,
+        error: null,
+        createdAt: startedAt,
+        elapsedMs: null,
+      })
+    } catch (error) {
+      console.warn('[comic] 局部重绘历史创建失败', error)
+    }
+
     const feed = async function* (signal: AbortSignal) {
       const events = streamImage({ baseUrl: ENDPOINTS.image.baseUrl, apiKey: '' }, request, {
         signal,
@@ -162,32 +212,86 @@ export function PanelCard({
         idleTimeoutMs: IMAGE_IDLE_TIMEOUT_MS,
         logLabel: `第 ${panelIndex + 1} 格局部重绘`,
       })
-      for await (const event of events) {
-        if (event.type === 'done') continue
-        const url = imageToDataUrl(event.image)
-        if (!url) continue
-        if (event.type === 'partial') {
-          yield { partial: url }
-          continue
+      try {
+        for await (const event of events) {
+          if (event.type === 'done') continue
+          const url = imageToDataUrl(event.image)
+          if (!url) continue
+          if (event.type === 'partial') {
+            yield { partial: url }
+            continue
+          }
+          const saved = await persistComicImage({
+            projectId,
+            pageId,
+            slot: panelIndex,
+            kind: 'candidate',
+            source: url,
+            prompt,
+            negativePrompt: imageOptions.negativePrompt,
+          })
+          if (saved.ok) {
+            historyImageIds.push(saved.record.id)
+            await updateHistory({ imageIds: [...historyImageIds] })
+          }
+          yield saved.ok ? { url, imageId: saved.record.id } : { url, saveError: saved.message, historyId }
         }
-        const record = await persistComicImage({
-          projectId,
-          pageId,
-          slot: panelIndex,
-          kind: 'candidate',
-          dataUrl: url,
-          prompt,
-          negativePrompt: imageOptions.negativePrompt,
+        await updateHistory({
+          status: signal.aborted ? 'aborted' : 'done',
+          imageIds: [...historyImageIds],
+          elapsedMs: Date.now() - startedAt,
         })
-        yield record ? { url, imageId: record.id } : url
+      } catch (error) {
+        await updateHistory({
+          status: signal.aborted ? 'aborted' : 'error',
+          imageIds: [...historyImageIds],
+          error: messageOf(error),
+          elapsedMs: Date.now() - startedAt,
+        })
+        throw error
       }
     }
 
     const started = await session.generate(pageKey, panelIndex, feed)
-    if (!started) throw new Error('这一格正在生成，稍后再试')
+    if (!started) {
+      await updateHistory({
+        status: 'error',
+        error: '这一格正在生成或试排，局部重绘未开始',
+        elapsedMs: Date.now() - startedAt,
+      })
+      throw new Error('这一格正在生成，稍后再试')
+    }
   }
 
   const latestPartial = slot.partial
+  const unsavedEntries = Object.entries(slot.unsaved)
+  const [retrying, setRetrying] = useState(false)
+
+  const retrySave = async () => {
+    if (retrying || unsavedEntries.length === 0) return
+    setRetrying(true)
+    try {
+      for (const [url, failure] of unsavedEntries) {
+        const saved = await persistComicImage({
+          projectId,
+          pageId,
+          slot: panelIndex,
+          kind: 'candidate',
+          source: url,
+          prompt,
+          negativePrompt: imageOptions.negativePrompt,
+        })
+        if (saved.ok) {
+          candidateSession.getState().registerImage(pageKey, panelIndex, url, saved.record.id)
+          if (failure.historyId) void appendGenerationImage(failure.historyId, saved.record.id)
+        } else {
+          useAppStore.getState().pushToast('error', saved.message)
+        }
+      }
+    } finally {
+      setRetrying(false)
+    }
+  }
 
   const openCandidates = (index: number) => {
     const images: ViewerImage[] = candidates.map((url, candidateIndex) => ({
@@ -288,7 +392,7 @@ export function PanelCard({
           className="min-h-11"
           onClick={handleGenerate}
           loading={isStreaming}
-          disabled={!panel.scene.trim() || !configured || isStreaming}
+          disabled={!panel.scene.trim() || !configured || isStreaming || storageBlocked}
           leftIcon={<Play className="h-3.5 w-3.5" />}
         >
           {isStreaming ? '生成中…' : candidates.length > 0 ? '再来一批' : '生成画面'}
@@ -308,6 +412,26 @@ export function PanelCard({
 
       {slot.error ? (
         <p className="rounded-xl border border-danger/35 bg-danger-soft px-3 py-2 text-xs text-danger">{slot.error}</p>
+      ) : null}
+
+      {unsavedEntries.length > 0 ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warn/35 bg-warn-soft px-3 py-2 text-xs text-warn"
+        >
+          <span>
+            {unsavedEntries.length} 张候选未存本机：{unsavedEntries[0]?.[1].message}
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="min-h-11"
+            loading={retrying}
+            onClick={() => void retrySave()}
+          >
+            重试保存
+          </Button>
+        </div>
       ) : null}
 
       {isStreaming && latestPartial ? (
@@ -388,6 +512,7 @@ export function PanelCard({
                       size="sm"
                       variant="ghost"
                       className="min-h-11 min-w-11"
+                      disabled={storageBlocked}
                       onClick={() => setInpaint({ url })}
                       aria-label={`局部重绘候选 ${index + 1}`}
                     >

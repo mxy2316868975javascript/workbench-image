@@ -64,7 +64,8 @@ export async function scoreCandidates({
         maxTokens: 500,
         temperature: 0.1,
       },
-      { signal, logLabel: '角色一致性评分' },
+      // 多图打分的首个 token 可能要等视觉预填充，连接超时放宽到 60 秒。
+      { signal, logLabel: '角色一致性评分', connectTimeoutMs: 60_000, idleTimeoutMs: 180_000 },
     )
     return parseScoreResponse(result.content, candidates.length)
   } catch {

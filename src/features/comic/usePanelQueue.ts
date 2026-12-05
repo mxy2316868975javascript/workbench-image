@@ -1,7 +1,9 @@
 /** 按页顺序生成缺失画面；任务写入 jobs，刷新后可以重新排队。 */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ComicDraft } from '@/lib/comic'
+import { markInterruptedGenerations } from '@/lib/db/history'
 import { enqueueJob, requeueInterruptedJobs, setJobStatus, updateJob } from '@/lib/db/jobs'
+import { requestPersistentStorage } from '@/lib/db/storage'
 import { candidateSession } from './candidateSession'
 import { createPanelFeed } from './generatePanel'
 
@@ -37,6 +39,7 @@ export function usePanelQueue(projectId: string | null) {
         if (active && count > 0) setState((previous) => ({ ...previous, interrupted: count }))
       })
       .catch((error) => console.warn('[队列] 读取中断任务失败', error))
+    void markInterruptedGenerations(projectId).catch((error) => console.warn('[队列] 收尾中断历史失败', error))
     return () => {
       active = false
     }
@@ -49,6 +52,8 @@ export function usePanelQueue(projectId: string | null) {
   const enqueueAll = useCallback(
     async (draft: ComicDraft) => {
       if (!projectId || running.current) return
+      // 在用户手势内请求持久化，降低浏览器在空间紧张时清理 IndexedDB 的概率。
+      void requestPersistentStorage()
       const targets = draft.pages.flatMap((page) =>
         page.panels
           .map((panel, slot) => ({ page, panel, slot: slot as 0 | 1 }))

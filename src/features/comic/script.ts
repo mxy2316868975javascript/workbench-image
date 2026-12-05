@@ -144,13 +144,16 @@ async function requestJson(
         { role: 'user', content: userPrompt },
       ],
       temperature: 0.4,
-      stream: false,
+      // 非流式要等整段 JSON 生成完才返回响应头，长脚本会撞上 30 秒连接超时。
+      stream: true,
     },
     {
       baseMaxTokens: Math.max(1200, maxTokens),
       maxMaxTokens: 8000,
       signal: ctx.signal,
       logLabel: label,
+      connectTimeoutMs: 60_000,
+      idleTimeoutMs: 180_000,
       parse: (raw) => asRecord(extractJson(raw), label),
     },
   )

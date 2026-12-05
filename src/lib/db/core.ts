@@ -1,5 +1,6 @@
-import { type DBSchema, type IDBPDatabase, openDB } from 'idb'
+import { type DBSchema, type IDBPDatabase, type IDBPTransaction, openDB } from 'idb'
 import type { CharacterCard, CharacterImageRecord } from '../characters/types'
+import { AppError, messageOf } from '../errors.ts'
 import type {
   ComicImageRecord,
   ContentAssetRecord,
@@ -25,6 +26,7 @@ import type {
  * v3 加入项目、项目草稿、项目图片、生成历史、任务和每日用量；旧单草稿在启动时迁移。
  * v4 加入创作台当前会话快照和会话图片。
  * v5 加入图文内容工作台：图文、内容图片、工作流定义与运行、模板、素材、导出包和 QA 记录。
+ * v6 起每次升级都幂等补齐对象表和索引；打开连接后自检 schema，版本号已到但缺表/索引时自动升一版修复。
  */
 export interface WorkbenchDB extends DBSchema {
   settings: {
@@ -166,110 +168,283 @@ export interface WorkbenchDB extends DBSchema {
 }
 
 export const DB_NAME = 'workbench'
-export const DB_VERSION = 5
+export const DB_VERSION = 6
+
+type WorkbenchStoreName =
+  | 'settings'
+  | 'characters'
+  | 'characterImages'
+  | 'projects'
+  | 'projectDrafts'
+  | 'comicImages'
+  | 'generationHistory'
+  | 'jobs'
+  | 'usageDaily'
+  | 'labSessions'
+  | 'labSessionImages'
+  | 'contentPosts'
+  | 'contentImages'
+  | 'workflowDefinitions'
+  | 'workflowRuns'
+  | 'contentTemplates'
+  | 'contentAssets'
+  | 'exportPackages'
+  | 'qaRecords'
+
+interface StoreSpec {
+  name: WorkbenchStoreName
+  options?: IDBObjectStoreParameters
+  indexes?: Array<readonly [string, string | string[]]>
+}
+
+/** v6 修复清单：历史库可能已在 v5 但表或索引不完整，按当前 schema 全量补齐。 */
+const STORE_SPECS: StoreSpec[] = [
+  { name: 'settings' },
+  {
+    name: 'characters',
+    options: { keyPath: 'id' },
+    indexes: [
+      ['by-updated', 'updatedAt'],
+      ['by-name', 'nameLower'],
+      ['by-archived', 'archived'],
+    ],
+  },
+  {
+    name: 'characterImages',
+    options: { keyPath: 'id' },
+    indexes: [['by-character', 'characterId']],
+  },
+  {
+    name: 'projects',
+    options: { keyPath: 'id' },
+    indexes: [
+      ['by-updated', 'updatedAt'],
+      ['by-archived', 'archived'],
+    ],
+  },
+  { name: 'projectDrafts', options: { keyPath: 'projectId' } },
+  {
+    name: 'comicImages',
+    options: { keyPath: 'id' },
+    indexes: [
+      ['by-project', 'projectId'],
+      ['by-page', 'pageId'],
+      ['by-created', 'createdAt'],
+    ],
+  },
+  {
+    name: 'generationHistory',
+    options: { keyPath: 'id' },
+    indexes: [
+      ['by-project', 'projectId'],
+      ['by-target', 'targetId'],
+      ['by-created', 'createdAt'],
+    ],
+  },
+  {
+    name: 'jobs',
+    options: { keyPath: 'id' },
+    indexes: [
+      ['by-project', 'projectId'],
+      ['by-status', 'status'],
+      ['by-created', 'createdAt'],
+    ],
+  },
+  { name: 'usageDaily', options: { keyPath: 'date' } },
+  { name: 'labSessions', options: { keyPath: 'id' } },
+  { name: 'labSessionImages', options: { keyPath: 'sessionId' } },
+  {
+    name: 'contentPosts',
+    options: { keyPath: 'id' },
+    indexes: [
+      ['by-updated', 'updatedAt'],
+      ['by-status', 'status'],
+      ['by-workspace', 'workspaceId'],
+    ],
+  },
+  {
+    name: 'contentImages',
+    options: { keyPath: 'id' },
+    indexes: [
+      ['by-post', 'postId'],
+      ['by-page', 'pageId'],
+      ['by-created', 'createdAt'],
+    ],
+  },
+  {
+    name: 'workflowDefinitions',
+    options: { keyPath: 'id' },
+    indexes: [['by-updated', 'updatedAt']],
+  },
+  {
+    name: 'workflowRuns',
+    options: { keyPath: 'id' },
+    indexes: [
+      ['by-post', 'postId'],
+      ['by-workflow', 'workflowId'],
+      ['by-updated', 'updatedAt'],
+    ],
+  },
+  {
+    name: 'contentTemplates',
+    options: { keyPath: 'id' },
+    indexes: [['by-updated', 'updatedAt']],
+  },
+  {
+    name: 'contentAssets',
+    options: { keyPath: 'id' },
+    indexes: [
+      ['by-type', 'type'],
+      ['by-updated', 'updatedAt'],
+    ],
+  },
+  {
+    name: 'exportPackages',
+    options: { keyPath: 'id' },
+    indexes: [
+      ['by-post', 'postId'],
+      ['by-created', 'createdAt'],
+    ],
+  },
+  {
+    name: 'qaRecords',
+    options: { keyPath: 'id' },
+    indexes: [
+      ['by-post', 'postId'],
+      ['by-updated', 'checkedAt'],
+    ],
+  },
+]
 
 let dbPromise: Promise<IDBPDatabase<WorkbenchDB>> | null = null
 
+type VersionChangeStore = {
+  indexNames: DOMStringList
+  createIndex: (name: string, keyPath: string | string[]) => unknown
+}
+
+/**
+ * 按 STORE_SPECS 幂等补齐表和索引。
+ * 每次升级都执行：历史库可能版本号已到当前值，但旧构建漏建了表或索引。
+ */
+function ensureSchema(
+  db: IDBPDatabase<WorkbenchDB>,
+  tx: IDBPTransaction<WorkbenchDB, ArrayLike<WorkbenchStoreName>, 'versionchange'>,
+): void {
+  for (const spec of STORE_SPECS) {
+    const store = (db.objectStoreNames.contains(spec.name)
+      ? tx.objectStore(spec.name)
+      : db.createObjectStore(spec.name, spec.options)) as unknown as VersionChangeStore
+    for (const [indexName, keyPath] of spec.indexes ?? []) {
+      if (!store.indexNames.contains(indexName)) store.createIndex(indexName, keyPath)
+    }
+  }
+}
+
+/** 列出连接上缺失的对象表/索引，空数组表示 schema 与当前代码一致。导出给测试用。 */
+export function listSchemaGaps(db: Pick<IDBPDatabase<WorkbenchDB>, 'objectStoreNames' | 'transaction'>): string[] {
+  const present = STORE_SPECS.filter((spec) => db.objectStoreNames.contains(spec.name)).map((spec) => spec.name)
+  if (present.length === 0) return STORE_SPECS.map((spec) => spec.name)
+  const tx = db.transaction(present, 'readonly')
+  const gaps: string[] = []
+  for (const spec of STORE_SPECS) {
+    if (!db.objectStoreNames.contains(spec.name)) {
+      gaps.push(spec.name)
+      continue
+    }
+    const store = tx.objectStore(spec.name) as unknown as VersionChangeStore
+    for (const [indexName] of spec.indexes ?? []) {
+      if (!store.indexNames.contains(indexName)) gaps.push(`${spec.name}.${indexName}`)
+    }
+  }
+  return gaps
+}
+
+function upgradeDatabase(
+  db: IDBPDatabase<WorkbenchDB>,
+  _oldVersion: number,
+  _newVersion: number | null,
+  tx: IDBPTransaction<WorkbenchDB, ArrayLike<WorkbenchStoreName>, 'versionchange'>,
+): void {
+  // 所有升级都走幂等补齐：旧库可能缺表、缺索引，也可能是同源其他应用占用了同名库。
+  // 不再按版本号逐个 createObjectStore，避免表已存在时抛 ConstraintError 中断升级。
+  ensureSchema(db, tx)
+}
+
+function isVersionError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'VersionError'
+}
+
+function toStorageError(error: unknown): AppError {
+  if (error instanceof AppError) return error
+  if (isVersionError(error)) {
+    return new AppError({
+      kind: 'storage',
+      message: '本机数据库版本高于当前应用，自动修复未完成。请关闭其他标签页后刷新页面重试。',
+      detail: messageOf(error),
+      cause: error,
+    })
+  }
+  return new AppError({
+    kind: 'storage',
+    message: `本机数据库初始化失败：${messageOf(error)}。请刷新页面重试。`,
+    detail: messageOf(error),
+    cause: error,
+  })
+}
+
+function openDatabase(version?: number): Promise<IDBPDatabase<WorkbenchDB>> {
+  return openDB<WorkbenchDB>(DB_NAME, version, {
+    upgrade: upgradeDatabase,
+    blocking(_currentVersion, blockedVersion, event) {
+      try {
+        ;(event.target as IDBDatabase | null)?.close()
+      } catch {
+        /* 忽略关闭异常 */
+      }
+      dbPromise = null
+      console.warn(`[IndexedDB] 其他标签页请求升级到 v${blockedVersion}，已关闭当前连接`)
+    },
+    blocked(currentVersion, blockedVersion) {
+      console.warn(`[IndexedDB] 升级到 v${blockedVersion} 被其他标签页阻塞（当前 v${currentVersion}）`)
+    },
+    terminated() {
+      dbPromise = null
+    },
+  })
+}
+
+/**
+ * 打开数据库并自检 schema：
+ * 1. 本机库版本更高时，直接打开并在 schema 完整时沿用，不再无谓升版；
+ * 2. 缺表/索引时升一版触发 ensureSchema 修复，修好后下次启动版本保持稳定。
+ */
+async function openWithRepair(): Promise<IDBPDatabase<WorkbenchDB>> {
+  try {
+    let db: IDBPDatabase<WorkbenchDB>
+    try {
+      db = await openDatabase(DB_VERSION)
+    } catch (error) {
+      if (!isVersionError(error)) throw error
+      // 本机库版本高于代码版本：改为按实际版本打开，再判断 schema 是否完整。
+      console.warn('[IndexedDB] 本机库版本高于代码版本，按实际版本打开并检查 schema')
+      db = await openDatabase()
+    }
+    const gaps = listSchemaGaps(db)
+    if (gaps.length === 0) return db
+    // 版本号已到但表或索引缺失：关闭连接，提一版让 upgrade 补齐。
+    const next = db.version + 1
+    console.warn(`[IndexedDB] 检测到缺失的表/索引（${gaps.join('、')}），升级到 v${next} 修复`)
+    db.close()
+    return await openDatabase(next)
+  } catch (error) {
+    throw toStorageError(error)
+  }
+}
+
 export function getDB(): Promise<IDBPDatabase<WorkbenchDB>> {
   if (!dbPromise) {
-    dbPromise = openDB<WorkbenchDB>(DB_NAME, DB_VERSION, {
-      upgrade(db, oldVersion) {
-        if (oldVersion < 1) {
-          db.createObjectStore('settings')
-        }
-
-        if (oldVersion < 2) {
-          const characters = db.createObjectStore('characters', { keyPath: 'id' })
-          characters.createIndex('by-updated', 'updatedAt')
-          characters.createIndex('by-name', 'nameLower')
-          characters.createIndex('by-archived', 'archived')
-
-          const images = db.createObjectStore('characterImages', { keyPath: 'id' })
-          images.createIndex('by-character', 'characterId')
-        }
-
-        if (oldVersion < 3) {
-          const projects = db.createObjectStore('projects', { keyPath: 'id' })
-          projects.createIndex('by-updated', 'updatedAt')
-          projects.createIndex('by-archived', 'archived')
-
-          db.createObjectStore('projectDrafts', { keyPath: 'projectId' })
-
-          const comicImages = db.createObjectStore('comicImages', { keyPath: 'id' })
-          comicImages.createIndex('by-project', 'projectId')
-          comicImages.createIndex('by-page', 'pageId')
-          comicImages.createIndex('by-created', 'createdAt')
-
-          const history = db.createObjectStore('generationHistory', { keyPath: 'id' })
-          history.createIndex('by-project', 'projectId')
-          history.createIndex('by-target', 'targetId')
-          history.createIndex('by-created', 'createdAt')
-
-          const jobs = db.createObjectStore('jobs', { keyPath: 'id' })
-          jobs.createIndex('by-project', 'projectId')
-          jobs.createIndex('by-status', 'status')
-          jobs.createIndex('by-created', 'createdAt')
-
-          db.createObjectStore('usageDaily', { keyPath: 'date' })
-        }
-
-        if (oldVersion < 4) {
-          db.createObjectStore('labSessions', { keyPath: 'id' })
-          db.createObjectStore('labSessionImages', { keyPath: 'sessionId' })
-        }
-
-        if (oldVersion < 5) {
-          const contentPosts = db.createObjectStore('contentPosts', { keyPath: 'id' })
-          contentPosts.createIndex('by-updated', 'updatedAt')
-          contentPosts.createIndex('by-status', 'status')
-          contentPosts.createIndex('by-workspace', 'workspaceId')
-
-          const contentImages = db.createObjectStore('contentImages', { keyPath: 'id' })
-          contentImages.createIndex('by-post', 'postId')
-          contentImages.createIndex('by-page', 'pageId')
-          contentImages.createIndex('by-created', 'createdAt')
-
-          const workflowDefinitions = db.createObjectStore('workflowDefinitions', { keyPath: 'id' })
-          workflowDefinitions.createIndex('by-updated', 'updatedAt')
-
-          const workflowRuns = db.createObjectStore('workflowRuns', { keyPath: 'id' })
-          workflowRuns.createIndex('by-post', 'postId')
-          workflowRuns.createIndex('by-workflow', 'workflowId')
-          workflowRuns.createIndex('by-updated', 'updatedAt')
-
-          const contentTemplates = db.createObjectStore('contentTemplates', { keyPath: 'id' })
-          contentTemplates.createIndex('by-updated', 'updatedAt')
-
-          const contentAssets = db.createObjectStore('contentAssets', { keyPath: 'id' })
-          contentAssets.createIndex('by-type', 'type')
-          contentAssets.createIndex('by-updated', 'updatedAt')
-
-          const exportPackages = db.createObjectStore('exportPackages', { keyPath: 'id' })
-          exportPackages.createIndex('by-post', 'postId')
-          exportPackages.createIndex('by-created', 'createdAt')
-
-          const qaRecords = db.createObjectStore('qaRecords', { keyPath: 'id' })
-          qaRecords.createIndex('by-post', 'postId')
-          // QARecord 没有 updatedAt；等待审核的记录 checkedAt 为 null，不进入该索引。
-          qaRecords.createIndex('by-updated', 'checkedAt')
-        }
-      },
-      blocking(_currentVersion, blockedVersion, event) {
-        try {
-          ;(event.target as IDBDatabase | null)?.close()
-        } catch {
-          /* 忽略关闭异常 */
-        }
-        dbPromise = null
-        console.warn(`[IndexedDB] 其他标签页请求升级到 v${blockedVersion}，已关闭当前连接`)
-      },
-      blocked(currentVersion, blockedVersion) {
-        console.warn(`[IndexedDB] 升级到 v${blockedVersion} 被其他标签页阻塞（当前 v${currentVersion}）`)
-      },
-      terminated() {
-        dbPromise = null
-      },
-    }).catch((error) => {
+    dbPromise = openWithRepair().catch((error) => {
       dbPromise = null
       throw error
     })

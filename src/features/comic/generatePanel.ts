@@ -8,7 +8,7 @@ import {
 } from '@/lib/comic'
 import { resolveCastReferences, resolveComicReferenceIds } from '@/lib/comicCast'
 import { scoreCandidates } from '@/lib/consistency'
-import { addGeneration } from '@/lib/db/history'
+import { addGeneration, updateGeneration } from '@/lib/db/history'
 import { ENDPOINTS } from '@/lib/endpoints'
 import { messageOf } from '@/lib/errors'
 import { type GenerationOptions, nextSeed } from '@/lib/generation/types'
@@ -68,10 +68,35 @@ export async function createPanelFeed(input: PanelGenerationInput): Promise<Pane
         n: candidateCount,
         size: '1536x1024',
         quality,
+        model: ENDPOINTS.image.model,
+        refMode: ENDPOINTS.image.refMode,
+        outputFormat: 'png',
         castIds: castForPanel.map((member) => member.id),
         referenceCount: references.length,
       },
       createdAt: startedAt,
+    }
+
+    const updateHistory = async (patch: Parameters<typeof updateGeneration>[1]) => {
+      try {
+        await updateGeneration(historyBase.id, patch)
+      } catch (error) {
+        console.warn('[comic] 生成历史更新失败', error)
+      }
+    }
+
+    // 先写 running 记录：即使页面中途关闭，已落库的候选图也能在历史里找回。
+    try {
+      await addGeneration({
+        ...historyBase,
+        status: 'running',
+        imageIds: [],
+        score: null,
+        error: null,
+        elapsedMs: null,
+      })
+    } catch (error) {
+      console.warn('[comic] 生成历史创建失败', error)
     }
 
     const runBatch = async function* (batchSeed: number | undefined) {
@@ -110,19 +135,24 @@ export async function createPanelFeed(input: PanelGenerationInput): Promise<Pane
           yield { partial: url }
           continue
         }
-        const record = await persistComicImage({
+        const saved = await persistComicImage({
           projectId,
           pageId,
           slot,
           kind: 'candidate',
-          dataUrl: url,
+          source: url,
           prompt,
           negativePrompt: imageOptions.negativePrompt,
           seed: batchSeed ?? null,
         })
-        if (record) imageIds.push(record.id)
+        if (saved.ok) {
+          imageIds.push(saved.record.id)
+          await updateHistory({ imageIds: [...imageIds] })
+        }
         batchUrls.push(url)
-        yield record ? { url, imageId: record.id } : url
+        yield saved.ok
+          ? { url, imageId: saved.record.id }
+          : { url, saveError: saved.message, historyId: historyBase.id }
       }
     }
 
@@ -156,8 +186,7 @@ export async function createPanelFeed(input: PanelGenerationInput): Promise<Pane
         if (retryScore !== null && (bestScore === null || retryScore > bestScore)) bestScore = retryScore
       }
 
-      await addGeneration({
-        ...historyBase,
+      await updateHistory({
         params: { ...historyBase.params, retried },
         status: 'done',
         imageIds,
@@ -166,8 +195,7 @@ export async function createPanelFeed(input: PanelGenerationInput): Promise<Pane
         elapsedMs: Date.now() - startedAt,
       })
     } catch (error) {
-      await addGeneration({
-        ...historyBase,
+      await updateHistory({
         params: { ...historyBase.params, retried },
         status: signal.aborted ? 'aborted' : 'error',
         imageIds,

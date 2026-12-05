@@ -1,3 +1,4 @@
+import { motion } from 'motion/react'
 import { Badge } from '@/components/ui'
 import { CharacterInspector } from '../components/CharacterInspector'
 import { ContentInspector } from '../components/ContentInspector'
@@ -9,6 +10,7 @@ import { useLabFlowStore } from '../useLabFlowStore'
 import { LAB_NODE_DEFINITIONS } from './definitions'
 import { Elapsed } from './Elapsed'
 import { InspectorTimeline } from './InspectorTimeline'
+import { StatusDot } from './StatusDot'
 import { LAB_STATUS_META } from './status'
 
 function NodePanel({ onRequestReset }: { onRequestReset: () => void }) {
@@ -50,19 +52,35 @@ export function NodeInspector({ onRequestReset }: { onRequestReset: () => void }
               <span className="font-mono text-[10px] text-ink-3">{String(definition.index).padStart(2, '0')}</span>
               <h2 className="text-sm font-semibold text-ink">{definition.title}</h2>
               <Badge tone={meta.tone}>
-                <span className={`mr-1 h-1.5 w-1.5 rounded-full ${meta.dot}`} />
-                {meta.label}
+                <StatusDot status={node.status} className="mr-1" />
+                <motion.span
+                  key={meta.label}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.12 }}
+                >
+                  {meta.label}
+                </motion.span>
               </Badge>
             </div>
             <p className="mt-0.5 text-[11px] text-ink-3">{definition.hint}</p>
           </div>
           {node.status === 'running' ? (
-            <Elapsed startedAt={node.startedAt} className="mt-1 shrink-0 font-mono text-[10px] text-accent" />
+            <Elapsed
+              startedAt={node.startedAt}
+              className="mt-1 shrink-0 font-mono tabular-nums text-[10px] text-accent"
+            />
           ) : null}
         </div>
       </div>
 
-      <div className="space-y-4 p-4">
+      <motion.div
+        key={selected}
+        className="space-y-4 p-4"
+        initial={{ opacity: 0, y: 4 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.15, ease: 'easeOut' }}
+      >
         <section aria-labelledby="inspector-timeline-title">
           <div className="mb-2 flex items-center justify-between gap-2">
             <h3 id="inspector-timeline-title" className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">
@@ -76,7 +94,7 @@ export function NodeInspector({ onRequestReset }: { onRequestReset: () => void }
         <section className="border-t border-line pt-3" aria-label={`${definition.title}编辑区`}>
           <NodePanel onRequestReset={onRequestReset} />
         </section>
-      </div>
+      </motion.div>
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { AppError } from './errors'
+import { AppError } from './errors.ts'
 
 const MAX_FILE_BYTES = 15 * 1024 * 1024
 

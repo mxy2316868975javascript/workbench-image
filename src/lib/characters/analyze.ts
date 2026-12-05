@@ -77,7 +77,8 @@ export async function analyzeNote(note: XhsNote, options: AnalyzeNoteOptions): P
       maxTokens: 8000,
       temperature: 0.4,
     },
-    { signal: options.signal },
+    // 带图分析的首个 token 可能要等视觉预填充，连接超时放宽到 60 秒。
+    { signal: options.signal, connectTimeoutMs: 60_000, idleTimeoutMs: 180_000 },
   )
 
   if (result.finishReason === 'length') {

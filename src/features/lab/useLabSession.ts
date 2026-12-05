@@ -13,9 +13,12 @@ export interface LabSessionStatus {
   hydrating: boolean
   saveState: LabSessionSaveState
   saveError: string | null
+  /** 本次页面是否从上次会话恢复；用于跳过入场动画 */
+  restored: boolean
 }
 
 let hydrated = false
+let restoredFromSession = false
 let hydratePromise: Promise<void> | null = null
 
 async function hydrate(): Promise<void> {
@@ -28,6 +31,7 @@ async function hydrate(): Promise<void> {
       return
     }
 
+    restoredFromSession = true
     let patch = decoded.patch
     let notice = decoded.notice
     if (patch.project) {
@@ -213,5 +217,5 @@ export function useLabSession(): LabSessionStatus {
     }
   }, [])
 
-  return { hydrating, saveState, saveError }
+  return { hydrating, saveState, saveError, restored: restoredFromSession }
 }

@@ -29,6 +29,7 @@ export function useComicWorkspace(projectId: string | null, running: boolean, st
   const [attempt, setAttempt] = useState(0)
   const [saveState, setSaveState] = useState<SaveState>('clean')
   const [saveError, setSaveError] = useState('')
+  const [savedAt, setSavedAt] = useState<number | null>(null)
   const mounted = useRef(false)
   const timer = useRef<number | undefined>(undefined)
   const writing = useRef<Promise<boolean> | null>(null)
@@ -45,8 +46,9 @@ export function useComicWorkspace(projectId: string | null, running: boolean, st
     let active = true
     setLoaded(false)
     setLoadError('')
+    setSavedAt(null)
     void loadProjectWorkspace(projectId)
-      .then(({ draft, position }) => {
+      .then(({ draft, position, updatedAt }) => {
         if (!active) return
         const initial = draft ?? createDefaultComicDraft()
         const pageId =
@@ -59,6 +61,7 @@ export function useComicWorkspace(projectId: string | null, running: boolean, st
         latest.current = persisted.current = value
         setSnapshot(value)
         setSaveState(draft ? 'saved' : 'clean')
+        setSavedAt(draft ? updatedAt : null)
         setLoaded(true)
       })
       .catch((error) => {
@@ -88,6 +91,7 @@ export function useComicWorkspace(projectId: string | null, running: boolean, st
         if (mounted.current) {
           setSaveState('saved')
           setSaveError('')
+          setSavedAt(Date.now())
         }
         return true
       } catch (error) {
@@ -103,6 +107,24 @@ export function useComicWorkspace(projectId: string | null, running: boolean, st
     writing.current = drain()
     return writing.current
   }, [])
+
+  // 页面隐藏/关闭时把最后一笔草稿落盘；IndexedDB 写入是 best-effort，但能覆盖大多数切页和刷新。
+  useEffect(() => {
+    const flushIfDirty = () => {
+      if (latest.current !== persisted.current) void flush()
+    }
+    const onPageHide = () => flushIfDirty()
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushIfDirty()
+    }
+    window.addEventListener('pagehide', onPageHide)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      window.removeEventListener('pagehide', onPageHide)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      flushIfDirty()
+    }
+  }, [flush])
 
   const edit = (next: Snapshot) => {
     if (!loaded || next.projectId !== activeProject.current) return
@@ -167,6 +189,7 @@ export function useComicWorkspace(projectId: string | null, running: boolean, st
     },
     saveState,
     saveError,
+    savedAt,
     flush,
     setDraft,
     setPosition,

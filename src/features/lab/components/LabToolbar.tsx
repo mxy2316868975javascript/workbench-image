@@ -1,4 +1,5 @@
 import { ArrowRight, Play, RotateCcw, Sparkles, Square } from 'lucide-react'
+import { motion } from 'motion/react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Badge, Button } from '@/components/ui'
 import { cn } from '@/lib/cn'
@@ -7,6 +8,7 @@ import { canGenerateStoryboard, getContentPages, useLabFlowStore } from '../useL
 import type { LabSessionSaveState } from '../useLabSession'
 import { LAB_NODE_DEFINITIONS } from '../workflow/definitions'
 import { Elapsed } from '../workflow/Elapsed'
+import { StatusDot } from '../workflow/StatusDot'
 
 interface LabToolbarProps {
   onRequestReset: () => void
@@ -35,6 +37,16 @@ export function LabToolbar({ onRequestReset, saveState, saveError }: LabToolbarP
         : state.note
           ? `已读取《${state.note.title || '未命名笔记'}》`
           : '粘贴链接或手动文案开始'
+  // 只在大阶段切换时淡入，避免子步骤文案频繁闪动。
+  const statusPhase = state.running
+    ? 'running'
+    : state.project
+      ? 'project'
+      : state.content
+        ? 'content'
+        : state.note
+          ? 'note'
+          : 'empty'
 
   return (
     <header className="shrink-0 border-b border-line bg-panel/80 px-4 py-3">
@@ -64,14 +76,22 @@ export function LabToolbar({ onRequestReset, saveState, saveError }: LabToolbarP
                 aria-live="polite"
                 className="flex max-w-[320px] items-center gap-2 rounded-xl border border-accent/30 bg-accent-soft px-3 py-1.5 text-[11px] text-accent"
               >
-                <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent" />
-                <span className="truncate">{statusText}</span>
+                <StatusDot status="running" />
+                <motion.span
+                  key={statusPhase}
+                  className="truncate"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.12 }}
+                >
+                  {statusText}
+                </motion.span>
                 {runningSubstep?.total && runningSubstep.done !== null ? (
-                  <span className="shrink-0 font-mono">
+                  <span className="shrink-0 font-mono tabular-nums">
                     {runningSubstep.done}/{runningSubstep.total}
                   </span>
                 ) : null}
-                <Elapsed startedAt={activeNode?.startedAt ?? null} className="shrink-0 font-mono" />
+                <Elapsed startedAt={activeNode?.startedAt ?? null} className="shrink-0 font-mono tabular-nums" />
               </div>
               <Button size="sm" onClick={state.stop} leftIcon={<Square className="h-3.5 w-3.5" />}>
                 停止
@@ -84,7 +104,14 @@ export function LabToolbar({ onRequestReset, saveState, saveError }: LabToolbarP
                 'hidden max-w-[360px] truncate rounded-xl border border-line bg-subtle px-3 py-1.5 text-[11px] text-ink-2 md:block',
               )}
             >
-              {statusText}
+              <motion.span
+                key={statusPhase}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.12 }}
+              >
+                {statusText}
+              </motion.span>
             </div>
           )}
 

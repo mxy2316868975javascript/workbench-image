@@ -2,6 +2,8 @@ import {
   Background,
   BackgroundVariant,
   Controls,
+  type Edge,
+  type EdgeTypes,
   MarkerType,
   MiniMap,
   type NodeChangeset,
@@ -10,16 +12,23 @@ import {
   useReactFlow,
   type XYPosition,
 } from '@xyflow/react'
+import { useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { nodeSummary, useLabFlowStore } from '../useLabFlowStore'
 import { isLabNodeId, LAB_EDGES, LAB_NODE_DEFINITIONS, LAB_NODE_LIST } from './definitions'
+import { FlowEdge, type LabEdgeData } from './FlowEdge'
 import { LAB_NODE_IDS, type LabNodeId, type LabNodeStatus } from './model'
+import { MOTION, shouldPlayEntrance } from './motionModel'
 import type { LabFlowNode, LabNodeData } from './WorkflowNode'
 import { WorkflowNode } from './WorkflowNode'
 
 const LAYOUT_KEY = 'workbench-lab-flow-layout-v2'
 
 const NODE_TYPES = { lab: WorkflowNode }
+const EDGE_TYPES: EdgeTypes = { lab: FlowEdge }
+
+// 路由离开再回来时不重播入场；重新开始由 resetNonce 触发。
+let entrancePlayed = false
 
 function defaultPositions(): Record<LabNodeId, XYPosition> {
   return Object.fromEntries(LAB_NODE_LIST.map((definition) => [definition.id, { ...definition.position }])) as Record<
@@ -73,24 +82,20 @@ const STATUS_MINI_COLOR: Record<LabNodeStatus, string> = {
 }
 
 function edgeVisual(sourceStatus: LabNodeStatus, targetStatus: LabNodeStatus) {
-  if (targetStatus === 'running') {
-    return { stroke: 'var(--accent)', width: 1.6, animated: true }
-  }
-  if (targetStatus === 'error') {
-    return { stroke: 'var(--danger)', width: 1.6, animated: false }
-  }
-  if (targetStatus === 'warning') {
-    return { stroke: 'var(--warn)', width: 1.5, animated: false }
-  }
+  if (targetStatus === 'running') return { stroke: 'var(--accent)', width: 1.6 }
+  if (targetStatus === 'error') return { stroke: 'var(--danger)', width: 1.6 }
+  if (targetStatus === 'warning') return { stroke: 'var(--warn)', width: 1.5 }
+
   const progressed = new Set<LabNodeStatus>(['success', 'ready', 'warning', 'skipped'])
   if (progressed.has(sourceStatus) && progressed.has(targetStatus)) {
-    return { stroke: 'var(--success)', width: 1.5, animated: false }
+    return { stroke: 'var(--success)', width: 1.5 }
   }
-  return { stroke: 'var(--border)', width: 1.2, animated: false }
+  return { stroke: 'var(--border)', width: 1.2 }
 }
 
 function FlowFocus({ nodeId }: { nodeId: LabNodeId | null }) {
   const { fitView } = useReactFlow()
+  const reduced = useReducedMotion() === true
   const last = useRef<LabNodeId | null>(null)
 
   useEffect(() => {
@@ -103,13 +108,13 @@ function FlowFocus({ nodeId }: { nodeId: LabNodeId | null }) {
     const timer = window.setTimeout(() => {
       void fitView({
         nodes: [{ id: nodeId }],
-        duration: 320,
+        duration: reduced ? 0 : 320,
         padding: 32,
         maxZoom: 1.05,
       })
     }, 50)
     return () => window.clearTimeout(timer)
-  }, [nodeId, fitView])
+  }, [nodeId, fitView, reduced])
 
   return null
 }
@@ -118,16 +123,51 @@ function FlowFocus({ nodeId }: { nodeId: LabNodeId | null }) {
  * 不用 fitView 的内部画布尺寸：懒加载或检查器布局未稳定时会拿到旧宽高。
  * 直接按容器和节点实际尺寸计算视口，容器尺寸变化时重新适配。
  */
-function WorkflowCanvasInner() {
+function WorkflowCanvasInner({ restored }: { restored: boolean }) {
   const state = useLabFlowStore()
+  const resetNonce = useLabFlowStore((value) => value.resetNonce)
   const [positions, setPositions] = useState<Record<LabNodeId, XYPosition>>(loadPositions)
+  const [entranceKey, setEntranceKey] = useState(() => (shouldPlayEntrance(restored, entrancePlayed) ? 1 : 0))
+  const [handoffAt, setHandoffAt] = useState<Record<string, number>>({})
   const positionsRef = useRef(positions)
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const firstFit = useRef(true)
+  const lastResetNonce = useRef(resetNonce)
+  const prevStatuses = useRef<Record<LabNodeId, LabNodeStatus> | null>(null)
   const { setViewport } = useReactFlow()
+  const reduced = useReducedMotion() === true
   const setViewportRef = useRef(setViewport)
   setViewportRef.current = setViewport
   // 小屏不强行全图 fitView（会被压到 0.4 倍以下），先让用户看清前几个节点。
   const isDesktop = useMemo(() => window.matchMedia('(min-width: 1024px)').matches, [])
+
+  useEffect(() => {
+    entrancePlayed = true
+  }, [])
+
+  useEffect(() => {
+    if (resetNonce === lastResetNonce.current) return
+    lastResetNonce.current = resetNonce
+    setEntranceKey((value) => value + 1)
+  }, [resetNonce])
+
+  // 自定义边可能随 edges 重建而重挂载，交接光点改由画布记录时间戳，边只负责按剩余时长显示。
+  useEffect(() => {
+    const next = {} as Record<LabNodeId, LabNodeStatus>
+    for (const id of LAB_NODE_IDS) next[id] = state.flow.nodes[id].status
+    const prev = prevStatuses.current
+    prevStatuses.current = next
+    if (!prev) return
+
+    let updates: Record<string, number> | null = null
+    for (const edge of LAB_EDGES) {
+      if (prev[edge.target] !== 'running' && next[edge.target] === 'running') {
+        updates ??= {}
+        updates[edge.id] = Date.now()
+      }
+    }
+    if (updates) setHandoffAt((current) => ({ ...current, ...updates }))
+  }, [state.flow.nodes])
 
   useEffect(() => {
     if (!isDesktop) return
@@ -165,11 +205,17 @@ function WorkflowCanvasInner() {
       const boundsHeight = maxY - minY
       if (width <= 0 || height <= 0 || boundsWidth <= 0 || boundsHeight <= 0) return
       const zoom = Math.max(0.3, Math.min((width - 48) / boundsWidth, (height - 48) / boundsHeight, 1.1))
-      setViewportRef.current({
+      const viewport = {
         x: (width - boundsWidth * zoom) / 2 - minX * zoom,
         y: (height - boundsHeight * zoom) / 2 - minY * zoom,
         zoom,
-      })
+      }
+      if (firstFit.current) {
+        firstFit.current = false
+        setViewportRef.current(viewport, { duration: reduced ? 0 : 450 })
+        return
+      }
+      setViewportRef.current(viewport)
     }
 
     const schedule = () => {
@@ -187,7 +233,7 @@ function WorkflowCanvasInner() {
       window.removeEventListener('resize', schedule)
       if (timer !== null) window.clearTimeout(timer)
     }
-  }, [isDesktop])
+  }, [isDesktop, reduced])
 
   const handleNodesChange = useCallback((changes: NodeChangeset<LabFlowNode>) => {
     let next: Record<LabNodeId, XYPosition> | null = null
@@ -227,6 +273,8 @@ function WorkflowCanvasInner() {
           error: node.error,
           targetHandle: definition.handles.target,
           sourceHandle: definition.handles.source,
+          entranceKey,
+          entranceDelay: definition.index * MOTION.stagger,
         }
         return {
           id: definition.id,
@@ -236,22 +284,37 @@ function WorkflowCanvasInner() {
           data,
         }
       }),
-    [state, positions],
+    [state, positions, entranceKey],
   )
 
-  const edges = useMemo(
+  const edges = useMemo<Edge<LabEdgeData>[]>(
     () =>
-      LAB_EDGES.map((edge) => {
-        const visual = edgeVisual(state.flow.nodes[edge.source].status, state.flow.nodes[edge.target].status)
+      LAB_EDGES.map((edge, index) => {
+        const sourceStatus = state.flow.nodes[edge.source].status
+        const targetStatus = state.flow.nodes[edge.target].status
+        const visual = edgeVisual(sourceStatus, targetStatus)
         return {
           id: edge.id,
           source: edge.source,
           target: edge.target,
           sourceHandle: edge.sourceHandle,
           targetHandle: edge.targetHandle,
-          type: 'smoothstep',
-          animated: visual.animated,
-          style: { stroke: visual.stroke, strokeWidth: visual.width },
+          type: 'lab',
+          data: {
+            sourceStatus,
+            targetStatus,
+            index,
+            entranceKey,
+            entranceDelay: 0.1 + index * MOTION.stagger,
+            handoffAt: handoffAt[edge.id] ?? null,
+            stroke: visual.stroke,
+            width: visual.width,
+          },
+          style: {
+            stroke: visual.stroke,
+            strokeWidth: visual.width,
+            transition: 'stroke 200ms ease, stroke-width 200ms ease',
+          },
           markerEnd: {
             type: MarkerType.ArrowClosed,
             width: 16,
@@ -260,15 +323,16 @@ function WorkflowCanvasInner() {
           },
         }
       }),
-    [state.flow.nodes],
+    [state.flow.nodes, entranceKey, handoffAt],
   )
 
   return (
     <div ref={containerRef} className="h-full w-full">
-      <ReactFlow<LabFlowNode>
+      <ReactFlow<LabFlowNode, Edge<LabEdgeData>>
         nodes={nodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
         onNodesChange={handleNodesChange}
         onNodeDragStop={handleDragStop}
         onNodeClick={(_, node) => {
@@ -290,7 +354,7 @@ function WorkflowCanvasInner() {
         <Controls
           position="top-right"
           showInteractive={false}
-          fitViewOptions={{ padding: 24, maxZoom: 1.1, minZoom: 0.3 }}
+          fitViewOptions={{ padding: 24, maxZoom: 1.1, minZoom: 0.3, duration: reduced ? 0 : 320 }}
         />
         <MiniMap
           position="bottom-left"
@@ -306,10 +370,10 @@ function WorkflowCanvasInner() {
   )
 }
 
-export function WorkflowCanvas() {
+export function WorkflowCanvas({ restored }: { restored: boolean }) {
   return (
     <ReactFlowProvider>
-      <WorkflowCanvasInner />
+      <WorkflowCanvasInner restored={restored} />
     </ReactFlowProvider>
   )
 }

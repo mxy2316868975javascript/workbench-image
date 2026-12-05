@@ -3,6 +3,7 @@ import '@fontsource/ma-shan-zheng/400.css'
 import { ChevronDown, ChevronUp, FileText, Image as ImageIcon, Settings2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, Field, Input, Modal, Select, Textarea } from '@/components/ui'
+import { exportProject } from '@/lib/backup/project'
 import { cn } from '@/lib/cn'
 import {
   type ComicCandidateCount,
@@ -23,13 +24,14 @@ import { updateComicImageKind } from '@/lib/db/comicImages'
 import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
 import { AppError, messageOf } from '@/lib/errors'
 import { useAppStore } from '@/store/appStore'
-import type { PanelSlot } from './candidateSession'
+import { candidateSession, type PanelSlot } from './candidateSession'
 import { CastEditor } from './components/CastEditor'
 import { PageCanvas } from './components/PageCanvas'
 import { PageStoryboard } from './components/PageStoryboard'
 import { PanelCard } from './components/PanelCard'
 import { ProjectSwitcher } from './components/ProjectSwitcher'
 import { ScriptWorkspace } from './components/ScriptWorkspace'
+import { StoragePanel } from './components/StoragePanel'
 import { TitleFontPicker } from './components/TitleFontPicker'
 import { downloadComicPages } from './exportPages'
 import { persistComicImage } from './persistCandidate'
@@ -65,6 +67,10 @@ export function ComicStudioPage() {
   const pageTitle = pagePlan?.title ?? ''
   const fontLabel = TITLE_FONT_OPTIONS.find((item) => item.value === draft.titleFont.family)?.label ?? '快乐体'
   const referenceCount = draft.cast.reduce((sum, member) => sum + member.referenceIds.length, 0)
+  const storageBlocked = workspace.saveState === 'failed'
+  const savedAtLabel = workspace.savedAt
+    ? new Date(workspace.savedAt).toLocaleTimeString('zh-CN', { hour12: false })
+    : ''
 
   const updateScript = (patch: Partial<ComicDraft['script']>) => {
     setDraft((current) => ({ ...current, script: patchComicScript(current.script, patch) }))
@@ -96,6 +102,57 @@ export function ComicStudioPage() {
           : item,
       ),
     }))
+  }
+
+  const updatePanelById = (targetPageId: string, panelIndex: number, patch: Partial<ComicPanelDraft>) => {
+    setDraft((current) => ({
+      ...current,
+      pages: current.pages.map((item) =>
+        item.id === targetPageId
+          ? {
+              ...item,
+              panels: item.panels.map((panel, slot) =>
+                slot === panelIndex ? { ...panel, ...patch } : panel,
+              ) as ComicDraft['pages'][number]['panels'],
+            }
+          : item,
+      ),
+    }))
+  }
+
+  const handleConfirmTrial = async (slot: PanelSlot, url: string, imageId: string | null) => {
+    const projectId = projects.activeId
+    const targetPage = page
+    if (!projectId || !targetPage) return
+
+    let nextImageId = imageId
+    if (!nextImageId) {
+      const saved = await persistComicImage({
+        projectId,
+        pageId: targetPage.id,
+        slot,
+        kind: 'selected',
+        source: url,
+      })
+      if (saved.ok) nextImageId = saved.record.id
+      else pushToast('error', `选用图保存失败：${saved.message}`)
+    }
+
+    const previousId = targetPage.panels[slot].selectedImageId
+    updatePanelById(
+      targetPage.id,
+      slot,
+      nextImageId
+        ? { selectedImageId: nextImageId, selectedImage: null }
+        : { selectedImage: url, selectedImageId: null },
+    )
+    if (nextImageId) {
+      if (!imageId) {
+        candidateSession.getState().registerImage(`${projectId}:${targetPage.id}`, slot, url, nextImageId)
+      }
+      if (previousId && previousId !== nextImageId) void updateComicImageKind(previousId, 'candidate')
+      void updateComicImageKind(nextImageId, 'selected')
+    }
   }
 
   const switchProject = async (id: string) => {
@@ -158,13 +215,13 @@ export function ComicStudioPage() {
   const handleSetReference = (dataUrl: string) => {
     if (!projects.activeId) return
     void (async () => {
-      const record = await persistComicImage({
+      const saved = await persistComicImage({
         projectId: projects.activeId as string,
         kind: 'reference',
-        dataUrl,
+        source: dataUrl,
       })
-      if (!record) {
-        pushToast('error', '参考图保存失败，换一张候选再试')
+      if (!saved.ok) {
+        pushToast('error', `参考图保存失败：${saved.message}`)
         return
       }
       setDraft((current) => {
@@ -173,7 +230,7 @@ export function ComicStudioPage() {
         return {
           ...current,
           cast: [
-            { ...primary, referenceIds: [record.id, ...primary.referenceIds].slice(0, 2) },
+            { ...primary, referenceIds: [saved.record.id, ...primary.referenceIds].slice(0, 2) },
             ...current.cast.slice(1),
           ],
         }
@@ -319,7 +376,7 @@ export function ComicStudioPage() {
           <Button
             size="sm"
             variant="secondary"
-            disabled={!loaded || queue.state.running}
+            disabled={!loaded || queue.state.running || storageBlocked}
             onClick={() => void queue.enqueueAll(draft)}
           >
             生成全部页面
@@ -352,7 +409,7 @@ export function ComicStudioPage() {
           {workspace.saveState === 'saving' ? (
             '保存中…'
           ) : workspace.saveState === 'saved' ? (
-            '已存本机'
+            `已存本机${savedAtLabel ? ` · ${savedAtLabel}` : ''}`
           ) : workspace.saveState === 'failed' ? (
             <>
               <span className="text-danger">保存失败：{workspace.saveError}</span>
@@ -363,6 +420,31 @@ export function ComicStudioPage() {
           ) : null}
         </div>
       </header>
+
+      {storageBlocked ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/35 bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
+        >
+          <span>本机草稿保存失败：{workspace.saveError}。继续生成可能覆盖未保存内容，先导出备份或重试保存。</span>
+          <div className="flex flex-wrap gap-1.5">
+            <Button size="sm" variant="secondary" className="min-h-11" onClick={() => void workspace.flush()}>
+              重试保存
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="min-h-11"
+              disabled={!projects.activeId}
+              onClick={() => {
+                if (projects.activeId) void exportProject(projects.activeId)
+              }}
+            >
+              导出项目备份
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {queue.state.error ? (
         <div
@@ -639,6 +721,11 @@ export function ComicStudioPage() {
                     font={draft.titleFont}
                     onChange={(titleFont) => setDraft((current) => ({ ...current, titleFont }))}
                   />
+
+                  <StoragePanel
+                    projectId={projects.activeId}
+                    refreshToken={`${queue.state.done}:${queue.state.running}`}
+                  />
                 </div>
               ) : null}
             </section>
@@ -659,6 +746,7 @@ export function ComicStudioPage() {
                     candidateCount={draft.candidateCount}
                     onPanelChange={(patch) => updatePanel(0, patch)}
                     onSetReference={handleSetReference}
+                    storageBlocked={storageBlocked}
                   />
                 </div>
                 <div id={`comic-panel-${page.id}-1`}>
@@ -675,6 +763,7 @@ export function ComicStudioPage() {
                     candidateCount={draft.candidateCount}
                     onPanelChange={(patch) => updatePanel(1, patch)}
                     onSetReference={handleSetReference}
+                    storageBlocked={storageBlocked}
                   />
                 </div>
               </>
@@ -738,15 +827,7 @@ export function ComicStudioPage() {
                 pageIndex={activePageIndex}
                 pageTitle={pageTitle}
                 titleFont={draft.titleFont}
-                onConfirmTrial={(slot, url, imageId) => {
-                  updatePanel(
-                    slot,
-                    imageId
-                      ? { selectedImageId: imageId, selectedImage: null }
-                      : { selectedImage: url, selectedImageId: null },
-                  )
-                  if (imageId) void updateComicImageKind(imageId, 'selected')
-                }}
+                onConfirmTrial={(slot, url, imageId) => void handleConfirmTrial(slot, url, imageId)}
               />
             ) : null}
           </div>

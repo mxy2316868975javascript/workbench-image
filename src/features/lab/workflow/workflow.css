@@ -67,3 +67,32 @@
 .lab-flow .react-flow__node.selected .lab-handle {
   background: var(--accent);
 }
+
+/* 运行中的边用低速虚线表达流动，比 React Flow 默认的 0.5s 更克制。 */
+.lab-flow .lab-edge-running {
+  stroke-dasharray: 4 6;
+  animation: lab-edge-flow 1.6s linear infinite;
+}
+
+.lab-flow .lab-edge-dot {
+  pointer-events: none;
+  filter: drop-shadow(0 0 3px var(--accent));
+}
+
+@keyframes lab-edge-flow {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lab-motion .animate-spin,
+  .lab-motion .animate-pulse {
+    animation: none;
+  }
+
+  .lab-flow .lab-edge-running {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}

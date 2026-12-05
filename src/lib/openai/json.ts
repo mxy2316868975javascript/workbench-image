@@ -78,6 +78,7 @@ export async function chatJson<T>(
         ...request,
         messages,
         maxTokens,
+        // 默认非流式；长输出请显式传 stream: true，否则响应头要等整段生成完才返回，容易撞连接超时。
         stream: request.stream ?? false,
         includeUsage: request.stream === true ? true : request.includeUsage,
       },

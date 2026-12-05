@@ -10,6 +10,9 @@ interface CandidateSlot {
   candidates: string[]
   /** 候选 URL 到 comicImages 记录的映射；滚动出候选列表后会被清理 */
   imageIds: Record<string, string>
+  /** 落库失败的候选 URL 到错误文案和历史 id；刷新前可重试 */
+  unsaved: Record<string, { message: string; historyId?: string }>
+  saveError: string | null
   trial: Source
   partial: Source
   status: Status
@@ -18,15 +21,19 @@ interface CandidateSlot {
 const EMPTY: CandidateSlot = {
   candidates: [],
   imageIds: {},
+  unsaved: {},
+  saveError: null,
   trial: null,
   partial: null,
   status: 'idle',
   error: null,
 }
 const keyOf = (pageId: string, slot: PanelSlot) => `${pageId}:${slot}`
-type ImageFeed = (
-  signal: AbortSignal,
-) => AsyncIterable<string | { partial: string } | { url: string; imageId?: string }>
+type ImageFeedItem =
+  | string
+  | { partial: string }
+  | { url: string; imageId?: string; saveError?: string; historyId?: string }
+type ImageFeed = (signal: AbortSignal) => AsyncIterable<ImageFeedItem>
 
 interface Session {
   slots: ReadonlyMap<string, CandidateSlot>
@@ -34,6 +41,7 @@ interface Session {
   stop: (pageId: string, slot: PanelSlot) => void
   preview: (pageId: string, slot: PanelSlot, url: string) => void
   previewImage: (pageId: string, slot: PanelSlot, url: string, imageId: string) => void
+  registerImage: (pageId: string, slot: PanelSlot, url: string, imageId: string) => void
   cancel: (pageId: string, slot: PanelSlot) => void
   confirm: (pageId: string, slot: PanelSlot, apply: (url: string) => void) => void
   getImageId: (pageId: string, slot: PanelSlot, url: string) => string | null
@@ -80,7 +88,9 @@ export function createCandidateSession({ maxSlots = 8, maxCharsPerSlot = 16 * 10
             }
             const image = typeof item === 'string' ? item : item.url
             const imageId = typeof item === 'string' ? undefined : item.imageId
-            const { candidates, trial, imageIds } = getSlot(get(), pageId, slot)
+            const saveError = typeof item === 'string' ? undefined : item.saveError
+            const historyId = typeof item === 'string' ? undefined : item.historyId
+            const { candidates, trial, imageIds, unsaved } = getSlot(get(), pageId, slot)
             if (!image || candidates.includes(image)) continue
             let chars = image.length + (trial?.length ?? 0)
             if (chars > maxCharsPerSlot) {
@@ -97,7 +107,16 @@ export function createCandidateSession({ maxSlots = 8, maxCharsPerSlot = 16 * 10
             if (trial) next.push(trial)
             const nextImageIds = Object.fromEntries(Object.entries(imageIds).filter(([url]) => next.includes(url)))
             if (imageId) nextImageIds[image] = imageId
-            update(key, { candidates: next, imageIds: nextImageIds, partial: null })
+            const nextUnsaved = Object.fromEntries(Object.entries(unsaved).filter(([url]) => next.includes(url)))
+            if (saveError) nextUnsaved[image] = { message: saveError, historyId }
+            if (imageId) delete nextUnsaved[image]
+            update(key, {
+              candidates: next,
+              imageIds: nextImageIds,
+              unsaved: nextUnsaved,
+              saveError: Object.values(nextUnsaved)[0]?.message ?? null,
+              partial: null,
+            })
           }
           update(key, {
             status: controller.signal.aborted ? 'aborted' : skipped ? 'error' : 'done',
@@ -120,6 +139,16 @@ export function createCandidateSession({ maxSlots = 8, maxCharsPerSlot = 16 * 10
         update(keyOf(pageId, slot), {
           trial: url,
           imageIds: { ...current.imageIds, [url]: imageId },
+        })
+      },
+      registerImage(pageId, slot, url, imageId) {
+        const current = getSlot(get(), pageId, slot)
+        const unsaved = { ...current.unsaved }
+        delete unsaved[url]
+        update(keyOf(pageId, slot), {
+          imageIds: { ...current.imageIds, [url]: imageId },
+          unsaved,
+          saveError: Object.values(unsaved)[0]?.message ?? null,
         })
       },
       cancel(pageId, slot) {

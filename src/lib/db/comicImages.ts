@@ -1,6 +1,6 @@
 /** 项目图片仓储：已选图、候选、参考图和蒙版都以 Blob 存在这里，草稿只留 id。 */
 import { dataUrlToBlob } from '../image-data.ts'
-import { getDB } from './core'
+import { getDB } from './core.ts'
 import type { ComicImageKind, ComicImageRecord } from './types'
 
 export async function putComicImage(record: ComicImageRecord): Promise<void> {

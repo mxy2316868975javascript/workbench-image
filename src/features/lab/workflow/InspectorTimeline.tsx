@@ -1,4 +1,5 @@
 import { Ban, Check, Circle, Loader2, Minus, TriangleAlert, X } from 'lucide-react'
+import { motion } from 'motion/react'
 import { cn } from '@/lib/cn'
 import { Elapsed } from './Elapsed'
 import { formatDuration, type LabNodeState, type LabSubstepStatus } from './model'
@@ -33,20 +34,39 @@ export function InspectorTimeline({ node }: { node: LabNodeState }) {
           substep.total !== null && substep.total > 0 && substep.done !== null
             ? Math.min(100, Math.round((substep.done / substep.total) * 100))
             : null
+        const last = index === node.substeps.length - 1
 
         return (
-          <li
+          <motion.li
             key={substep.id}
-            className={cn(
-              'relative flex gap-2.5 pb-3',
-              index === node.substeps.length - 1 ? 'pb-0' : undefined,
-              'before:absolute before:left-[9px] before:top-5 before:bottom-0 before:border-l before:border-line',
-              index === node.substeps.length - 1 ? 'before:hidden' : undefined,
-            )}
+            className={cn('relative flex gap-2.5', last ? 'pb-0' : 'pb-3')}
+            initial={{ opacity: 0, y: 3 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.15, delay: index * 0.02, ease: 'easeOut' }}
           >
+            {!last ? (
+              <span aria-hidden className="absolute bottom-0 left-[9px] top-5 w-px bg-line">
+                <motion.span
+                  className="block w-px bg-success"
+                  initial={false}
+                  animate={{ height: substep.status === 'success' ? '100%' : '0%' }}
+                  transition={{ duration: 0.3, ease: 'easeOut' }}
+                />
+              </span>
+            ) : null}
+
             <span className="relative z-10 mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-line bg-panel">
-              <Icon className={cn('h-3 w-3', meta.className)} />
+              <motion.span
+                key={substep.status}
+                initial={{ opacity: 0, scale: 0.75 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ duration: 0.12, ease: 'easeOut' }}
+                className="flex items-center justify-center"
+              >
+                <Icon className={cn('h-3 w-3', meta.className)} />
+              </motion.span>
             </span>
+
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
                 <p
@@ -58,7 +78,7 @@ export function InspectorTimeline({ node }: { node: LabNodeState }) {
                 >
                   {substep.label}
                 </p>
-                <span className="shrink-0 font-mono text-[10px] text-ink-3">
+                <span className="shrink-0 font-mono tabular-nums text-[10px] text-ink-3">
                   {substep.status === 'running' ? <Elapsed startedAt={substep.startedAt} /> : duration}
                 </span>
               </div>
@@ -67,11 +87,11 @@ export function InspectorTimeline({ node }: { node: LabNodeState }) {
                 <div className="mt-1 flex items-center gap-2">
                   <span className="block h-1 flex-1 overflow-hidden rounded-full bg-subtle">
                     <span
-                      className="block h-full rounded-full bg-accent transition-[width]"
+                      className="block h-full rounded-full bg-accent transition-[width] duration-300 ease-out"
                       style={{ width: `${percent ?? 0}%` }}
                     />
                   </span>
-                  <span className="shrink-0 font-mono text-[10px] text-ink-3">
+                  <span className="shrink-0 font-mono tabular-nums text-[10px] text-ink-3">
                     {substep.done ?? 0}/{substep.total}
                   </span>
                 </div>
@@ -88,7 +108,7 @@ export function InspectorTimeline({ node }: { node: LabNodeState }) {
                 </p>
               ) : null}
             </div>
-          </li>
+          </motion.li>
         )
       })}
     </ol>

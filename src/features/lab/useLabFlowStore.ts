@@ -78,6 +78,8 @@ export interface LabFlowStore {
   referenceFailures: number
   pickerOpen: boolean
   running: 'parse' | 'generate' | null
+  /** 每次重新开始时递增，用于重播画布入场；不进入会话快照 */
+  resetNonce: number
   flow: LabFlowState
 
   // 同步编辑
@@ -230,6 +232,7 @@ export const useLabFlowStore = create<LabFlowStore>((set, get) => {
     characters: [],
     charactersError: null,
     charactersLoading: false,
+    resetNonce: 0,
     flow: createLabFlow(),
 
     setLink: (value) => set({ link: value }),
@@ -788,7 +791,7 @@ export const useLabFlowStore = create<LabFlowStore>((set, get) => {
     reset: () => {
       abortRef?.abort()
       abortRef = null
-      set({ ...INITIAL_DOMAIN, flow: createLabFlow() })
+      set((state) => ({ ...INITIAL_DOMAIN, flow: createLabFlow(), resetNonce: state.resetNonce + 1 }))
     },
 
     applyManualCopy: () => {

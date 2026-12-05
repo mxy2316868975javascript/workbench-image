@@ -241,7 +241,8 @@ ${sourceBlock(source)}`
       temperature: 0.7,
       maxTokens: 8000,
     },
-    { signal: ctx.signal, logLabel: '创作方案' },
+    // 长方案输出走流式，连接超时放宽到 60 秒，避免预填充阶段被 30 秒打断。
+    { signal: ctx.signal, logLabel: '创作方案', connectTimeoutMs: 60_000, idleTimeoutMs: 180_000 },
   )
   if (!result.content.trim()) throw new AppError({ kind: 'http', message: '文本模型没有返回创作方案' })
   try {
@@ -403,13 +404,17 @@ ${sourceText}`
         { role: 'user', content: prompt },
       ],
       temperature: 0.6,
-      stream: false,
+      // 必须走流式：非流式要等整段 JSON 生成完才返回响应头，
+      // 22 格配 reasoning 模型经常超过 30 秒连接超时。
+      stream: true,
     },
     {
       baseMaxTokens: maxTokens,
       maxMaxTokens: 8000,
       signal: ctx.signal,
       logLabel: '画面分镜',
+      connectTimeoutMs: 60_000,
+      idleTimeoutMs: 180_000,
       parse,
     },
   )

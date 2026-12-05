@@ -25,13 +25,17 @@ export async function loadProjectDraft(projectId: string): Promise<ComicDraft | 
 
 export async function loadProjectWorkspace(
   projectId: string,
-): Promise<{ draft: ComicDraft | null; position: ComicPosition | null }> {
+): Promise<{ draft: ComicDraft | null; position: ComicPosition | null; updatedAt: number | null }> {
   const raw = await (await getDB()).get('projectDrafts', projectId)
-  if (!raw) return { draft: null, position: null }
+  if (!raw) return { draft: null, position: null, updatedAt: null }
   const draft = sanitizeComicDraft(raw.draft)
   if (!draft) throw new Error('草稿格式无法识别，原稿未改动')
   const fallbackPageId = draft.pages[0]?.id ?? 'page-1'
-  return { draft, position: sanitizePosition(raw.position, fallbackPageId) }
+  return {
+    draft,
+    position: sanitizePosition(raw.position, fallbackPageId),
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : null,
+  }
 }
 
 export async function saveProjectDraft(projectId: string, draft: ComicDraft, position: ComicPosition): Promise<void> {

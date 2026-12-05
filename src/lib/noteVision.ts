@@ -174,7 +174,8 @@ async function requestVisionBatch(
         { role: 'user', content },
       ],
       temperature: 0.1,
-      stream: false,
+      // 多图 OCR 输出较长，非流式会把整段生成时间压进连接超时。
+      stream: true,
       // OCR 不需要推理；OpenCode Zen/DeepSeek 支持关闭思考，避免 reasoning 吃光预算。
       extra: { thinking: { type: 'disabled' } },
     },
@@ -314,7 +315,8 @@ ${images.map(imageSummary).join('\n\n')}
         { role: 'user', content: prompt },
       ],
       temperature: 0.2,
-      stream: false,
+      // 长笔记的结构化 JSON 可能很长，走流式避免整段生成时间压进连接超时。
+      stream: true,
       // 结构化同样是提取任务，关闭思考更快更稳。
       extra: { thinking: { type: 'disabled' } },
     },

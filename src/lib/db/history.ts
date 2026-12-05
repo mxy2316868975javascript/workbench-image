@@ -54,3 +54,35 @@ export async function pruneGenerationHistory(targetId: string, keep = 12): Promi
   await tx.done
   return stale.flatMap((row) => row.imageIds)
 }
+
+/** 重试落库成功后，把图片 id 补回它所属的生成历史。 */
+export async function appendGenerationImage(id: string, imageId: string): Promise<void> {
+  const db = await getDB()
+  const tx = db.transaction('generationHistory', 'readwrite')
+  const row = await tx.store.get(id)
+  if (row && !row.imageIds.includes(imageId)) {
+    await tx.store.put({ ...row, imageIds: [...row.imageIds, imageId] })
+  }
+  await tx.done
+}
+
+/** 页面关闭/刷新后把遗留的 running 记录收尾，已落库的 imageIds 仍可回放。 */
+export async function markInterruptedGenerations(projectId: string): Promise<number> {
+  const db = await getDB()
+  const rows = await db.getAllFromIndex('generationHistory', 'by-project', projectId)
+  const stale = rows.filter((row) => row.status === 'running')
+  if (stale.length === 0) return 0
+
+  const now = Date.now()
+  const tx = db.transaction('generationHistory', 'readwrite')
+  for (const row of stale) {
+    await tx.store.put({
+      ...row,
+      status: 'aborted',
+      error: '页面关闭或刷新时中断',
+      elapsedMs: now - row.createdAt,
+    })
+  }
+  await tx.done
+  return stale.length
+}

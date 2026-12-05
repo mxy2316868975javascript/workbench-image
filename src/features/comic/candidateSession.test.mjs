@@ -34,6 +34,26 @@ test('generating only caches; preview is local, cancel restores, confirm calls t
   assert.equal(slot().trial ?? persisted, 'b')
 })
 
+test('unsaved candidates keep the save error and can be registered after retry', async () => {
+  const store = createCandidateSession()
+  const api = store.getState()
+  const slot = () => getSlot(store.getState(), 'p', 0)
+  const feed = async function* () {
+    yield { url: 'a', imageId: 'id-a' }
+    yield { url: 'b', saveError: 'quota', historyId: 'h-1' }
+  }
+
+  await api.generate('p', 0, feed)
+  assert.deepEqual(slot().imageIds, { a: 'id-a' })
+  assert.deepEqual(slot().unsaved, { b: { message: 'quota', historyId: 'h-1' } })
+  assert.equal(slot().saveError, 'quota')
+
+  api.registerImage('p', 0, 'b', 'id-b')
+  assert.deepEqual(slot().imageIds, { a: 'id-a', b: 'id-b' })
+  assert.deepEqual(slot().unsaved, {})
+  assert.equal(slot().saveError, null)
+})
+
 test('a delayed request always completes for its original slot, even after another page starts', async () => {
   const store = createCandidateSession()
   const api = store.getState()
