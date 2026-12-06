@@ -6,7 +6,7 @@ import { formatDuration, type LabNodeState, type LabSubstepStatus } from './mode
 
 const SUBSTEP_ICON: Record<LabSubstepStatus, { icon: typeof Circle; className: string }> = {
   pending: { icon: Circle, className: 'text-ink-3' },
-  running: { icon: Loader2, className: 'animate-spin text-accent' },
+  running: { icon: Loader2, className: 'animate-spin text-info' },
   success: { icon: Check, className: 'text-success' },
   warning: { icon: TriangleAlert, className: 'text-warn' },
   error: { icon: X, className: 'text-danger' },
@@ -87,7 +87,7 @@ export function InspectorTimeline({ node }: { node: LabNodeState }) {
                 <div className="mt-1 flex items-center gap-2">
                   <span className="block h-1 flex-1 overflow-hidden rounded-full bg-subtle">
                     <span
-                      className="block h-full rounded-full bg-accent transition-[width] duration-300 ease-out"
+                      className="block h-full rounded-full bg-info transition-[width] duration-300 ease-out"
                       style={{ width: `${percent ?? 0}%` }}
                     />
                   </span>

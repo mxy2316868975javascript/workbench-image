@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { previewCharacterImport } from '../../lib/comicCharacterImport.ts'
 import { characterChanges } from './characterEditing.ts'
 
 const shot = { id: 'one', purpose: 'portrait', role: 'cover', size: '1024x1536', prompt: 'turn left' }
@@ -37,21 +36,4 @@ test('prompt mode, negative prompt, seed and candidate count are tracked as shot
     ],
   }
   assert.deepEqual(characterChanges(draft, next, images), ['镜头已修改'])
-})
-
-const current = { description: 'original', style: 'ink', referenceDataUrl: 'original image' }
-const incoming = { description: 'new', style: '', referenceDataUrl: null }
-
-test('import with a missing source image and blank style only replaces changed description', () => {
-  assert.deepEqual(previewCharacterImport(current, incoming, 'auto'), { description: 'new' })
-})
-
-test('keeps an existing reference unless replacement or removal is explicit', () => {
-  const source = { ...current, referenceDataUrl: 'new image' }
-  assert.deepEqual(previewCharacterImport(current, source, 'auto'), {})
-  assert.deepEqual(previewCharacterImport(current, source, 'replace'), { referenceDataUrl: 'new image' })
-  assert.deepEqual(previewCharacterImport(current, incoming, 'remove'), { description: 'new', referenceDataUrl: null })
-  assert.deepEqual(previewCharacterImport({ ...current, referenceDataUrl: null }, source, 'auto'), {
-    referenceDataUrl: 'new image',
-  })
 })

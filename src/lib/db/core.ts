@@ -12,6 +12,8 @@ import type {
   JobRecord,
   LabSessionImageRecord,
   LabSessionRecord,
+  PerlerProjectRecord,
+  PerlerSourceRecord,
   ProjectDraftRecord,
   ProjectRecord,
   QARecord,
@@ -27,6 +29,7 @@ import type {
  * v4 加入创作台当前会话快照和会话图片。
  * v5 加入图文内容工作台：图文、内容图片、工作流定义与运行、模板、素材、导出包和 QA 记录。
  * v6 起每次升级都幂等补齐对象表和索引；打开连接后自检 schema，版本号已到但缺表/索引时自动升一版修复。
+ * v7 加入拼豆作品与拼豆原图两张表。
  */
 export interface WorkbenchDB extends DBSchema {
   settings: {
@@ -165,10 +168,21 @@ export interface WorkbenchDB extends DBSchema {
       'by-updated': number
     }
   }
+  perlerProjects: {
+    key: string
+    value: PerlerProjectRecord
+    indexes: {
+      'by-updated': number
+    }
+  }
+  perlerSources: {
+    key: string
+    value: PerlerSourceRecord
+  }
 }
 
 export const DB_NAME = 'workbench'
-export const DB_VERSION = 6
+export const DB_VERSION = 7
 
 type WorkbenchStoreName =
   | 'settings'
@@ -190,6 +204,8 @@ type WorkbenchStoreName =
   | 'contentAssets'
   | 'exportPackages'
   | 'qaRecords'
+  | 'perlerProjects'
+  | 'perlerSources'
 
 interface StoreSpec {
   name: WorkbenchStoreName
@@ -314,6 +330,12 @@ const STORE_SPECS: StoreSpec[] = [
       ['by-updated', 'checkedAt'],
     ],
   },
+  {
+    name: 'perlerProjects',
+    options: { keyPath: 'id' },
+    indexes: [['by-updated', 'updatedAt']],
+  },
+  { name: 'perlerSources', options: { keyPath: 'projectId' } },
 ]
 
 let dbPromise: Promise<IDBPDatabase<WorkbenchDB>> | null = null

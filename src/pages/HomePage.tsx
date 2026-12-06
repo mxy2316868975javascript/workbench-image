@@ -296,6 +296,9 @@ export function HomePage() {
         <Link to="/characters">
           角色资产库 <span>{characters === null ? '' : `${characters} 张`}</span>
         </Link>
+        <Link to="/perler">
+          拼豆图纸 <span>原图 · 图纸 · 用色</span>
+        </Link>
       </nav>
       {missing && <p className="darkroom-notice">{missing}模型尚未配置，仍可手动编辑。</p>}
     </div>

@@ -38,18 +38,16 @@ export function NodeInspector({ onRequestReset }: { onRequestReset: () => void }
   const node = useLabFlowStore((state) => state.flow.nodes[state.flow.selected])
   const definition = LAB_NODE_DEFINITIONS[selected]
   const meta = LAB_STATUS_META[node.status]
-  const Icon = definition.icon
 
   return (
     <div>
       <div className="z-10 border-b border-line bg-panel px-4 py-3 lg:sticky lg:top-0">
         <div className="flex items-start gap-2.5">
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle text-ink-3">
-            <Icon className="h-4 w-4" />
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle font-mono text-[12px] font-semibold tabular-nums text-ink-2">
+            {String(definition.index).padStart(2, '0')}
           </span>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-[10px] text-ink-3">{String(definition.index).padStart(2, '0')}</span>
               <h2 className="text-sm font-semibold text-ink">{definition.title}</h2>
               <Badge tone={meta.tone}>
                 <StatusDot status={node.status} className="mr-1" />
@@ -68,7 +66,7 @@ export function NodeInspector({ onRequestReset }: { onRequestReset: () => void }
           {node.status === 'running' ? (
             <Elapsed
               startedAt={node.startedAt}
-              className="mt-1 shrink-0 font-mono tabular-nums text-[10px] text-accent"
+              className="mt-1 shrink-0 font-mono tabular-nums text-[10px] text-info"
             />
           ) : null}
         </div>

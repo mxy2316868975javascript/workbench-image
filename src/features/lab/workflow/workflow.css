@@ -2,8 +2,8 @@
 .lab-flow {
   --xy-background-color: var(--bg);
   --xy-edge-stroke: var(--border);
-  --xy-edge-stroke-selected: var(--accent);
-  --xy-connectionline-stroke: var(--accent);
+  --xy-edge-stroke-selected: var(--info);
+  --xy-connectionline-stroke: var(--info);
   --xy-handle-background-color: var(--text-3);
   --xy-handle-border-color: var(--bg-panel);
   --xy-controls-button-background-color: var(--bg-panel);
@@ -65,7 +65,7 @@
 }
 
 .lab-flow .react-flow__node.selected .lab-handle {
-  background: var(--accent);
+  background: var(--info);
 }
 
 /* 运行中的边用低速虚线表达流动，比 React Flow 默认的 0.5s 更克制。 */
@@ -76,7 +76,7 @@
 
 .lab-flow .lab-edge-dot {
   pointer-events: none;
-  filter: drop-shadow(0 0 3px var(--accent));
+  filter: drop-shadow(0 0 3px var(--info));
 }
 
 @keyframes lab-edge-flow {

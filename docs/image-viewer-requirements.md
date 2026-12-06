@@ -606,7 +606,6 @@ P0 一次性接入下表全部入口。实施顺序：先接 `CharacterTile` 和
 | `src/features/characters/components/CharacterEditor.tsx` | 封面/参考图缩略图 | 编辑中的图集 | 替换、删除 |
 | `src/features/characters/components/GenerationPanel.tsx` | 生成结果 | 本次生成结果 | 下载、复制、用作参考图、发送到编辑 |
 | `src/features/comic/components/PanelCard.tsx` | 分镜图 | 本页分镜 | 选用、重新生成、下载 |
-| `src/features/comic/components/ComicCharacterCard.tsx` | 角色图 | 角色图集 | 下载、查看参考 |
 | `src/features/comic/components/PageCanvas.tsx` | 成页预览 | 单张或本页 | 下载 PNG、1:1 检查 |
 
 接入原则：

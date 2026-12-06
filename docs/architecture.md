@@ -19,6 +19,7 @@ main.tsx
          ├─ HomePage
          ├─ CharactersPage    /characters
          ├─ ComicStudioPage   /image
+         ├─ PerlerPage        /perler
          ├─ LabPage           /lab
          ├─ PostsRoute        /posts
          ├─ WorkbenchPage     /posts/:id
@@ -90,7 +91,7 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 
 ## 数据层
 
-`lib/db/core.ts` 打开 IndexedDB，当前版本 6：
+`lib/db/core.ts` 打开 IndexedDB，当前版本 7：
 
 - `settings`：通用 KV store（无 keyPath，显式 key），保留主题等零散设置。
 - `characters`：角色卡主记录，keyPath `id`，按 `updatedAt` / `nameLower` / `archived` 建索引。
@@ -111,8 +112,10 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 - `contentAssets`：图文素材，按 `type` / `updatedAt` 建索引。
 - `exportPackages`：导出包记录（标题、正文、标签、manifest），按 `postId` / `createdAt` 建索引。
 - `qaRecords`：QA 记录，按 `postId` / `checkedAt` 建索引；未审核记录的 `checkedAt` 为 `null`，不进该索引。
+- `perlerProjects`：拼豆作品元数据、参数、摘要和缩略图，按 `updatedAt` 建索引。
+- `perlerSources`：拼豆原图 Blob（归一化到最长边 2048），按 `projectId` 主键。
 
-v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不需要数据搬运。v6 不新增业务表，按 `STORE_SPECS` 幂等补齐全部 store 和索引，专门修复"版本号已经是 v5、但表或索引不完整"的历史库，避免启动后查询 `contentPosts` 等表时报 object store not found。图文侧的仓储分散在 `lib/db/contentRepo.ts`、`contentImages.ts`、`workflowRepo.ts`、`contentTemplates.ts`、`contentAssets.ts`、`exportPackages.ts` 和 `qaRepo.ts`，读取时统一做 sanitize（`sanitizeContentPost`、`sanitizeContentImageRecord`、`sanitizeWorkflowRun`、`sanitizeQARecord` 等），缺字段的旧记录补默认值，不阻塞启动。
+v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不需要数据搬运。v6 不新增业务表，按 `STORE_SPECS` 幂等补齐全部 store 和索引，专门修复"版本号已经是 v5、但表或索引不完整"的历史库，避免启动后查询 `contentPosts` 等表时报 object store not found。v7 只新增 `perlerProjects` 和 `perlerSources`，仍由 `ensureSchema` 幂等补齐。图文侧的仓储分散在 `lib/db/contentRepo.ts`、`contentImages.ts`、`workflowRepo.ts`、`exportPackages.ts` 和 `qaRepo.ts`，读取时统一做 sanitize（`sanitizeContentPost`、`sanitizeContentImageRecord`、`sanitizeWorkflowRun`、`sanitizeQARecord` 等），缺字段的旧记录补默认值，不阻塞启动。`contentTemplates` / `contentAssets` 目前只有表结构和类型，没有仓储实现。
 
 端点配置不落库：端点和模型只从 env 读，API Key 由代理注入。角色卡仓储在 `lib/characters/repo.ts`，读取时用 `sanitizeCard` 修复旧记录，写入时卡片与图片在同一个事务提交，删除角色卡会一并清掉图片 Blob。
 
@@ -142,6 +145,7 @@ v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不�
 | `/` | `pages/HomePage.tsx` |
 | `/characters` | `features/characters/CharactersPage.tsx` |
 | `/image` | `features/comic/ComicStudioPage.tsx` |
+| `/perler` | `features/perler/PerlerPage.tsx` |
 | `/lab` | `features/lab/LabPage.tsx` |
 | `/posts` | `features/workbench/PostsRoute.tsx` |
 | `/posts/:id` | `features/workbench/WorkbenchPage.tsx` |
@@ -238,6 +242,18 @@ v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不�
 - 节点坐标存 `localStorage` 的 `workbench-lab-flow-layout-v2`；当前创作快照存 `labSessions`，刷新恢复；运行中的请求不续跑，刷新后由 `sanitizeLabFlow` 把运行节点标成中断错误。切换路由仍保留内存状态，「重新开始」清空快照。
 - 生成成功不自动跳转，由「打开生图工作台」显式进入 `/image`；项目创建仍走原有 `createProject` / `saveProjectDraft` / `setActiveProjectId` 链路。
 - 画布节点只展示状态和摘要，编辑表单在右侧检查器；节点内不放大表单，避免和 React Flow 的拖拽/滚轮手势冲突。
+
+### 拼豆图纸（/perler）
+
+`features/perler` 是独立的本地工具，不调用模型：
+
+- 管线在 `lib/perler`：上传归一化 → 居中正方形裁切 + 面积平均缩放 → CIELAB 最近色映射到固定色板 → 杂色合并 → 统计。纯函数都不依赖 React，`color/resample/quantize/result/patternLayout/pipeline` 有 Node 测试。
+- 默认 64×64、36 色、5mm 豆、色彩增强开、抖动关、杂色阈值 4；修正遮挡关系靠 `enhance`，不引入 AI 去背景。
+- 对比页用两张严格对齐的画布叠放，上层拼豆图用 `clip-path` 按 split 裁切；拖动只改裁切位置，不重绘 Canvas。
+- 图纸由同一套 `renderPatternSheet` 生成屏幕预览和 2x 导出，带行列坐标、10 格粗线、图例，可选格内色号；导出格子尺寸按 5600px 上限反推。
+- 作品历史：`perlerProjects` 存参数/缩略图，`perlerSources` 存归一化原图；修改参数后 600ms 防抖写库，切换作品/页面隐藏/卸载前 flush。当前作品 id 存 `localStorage` 的 `workbench-perler-current-v1`。
+- 导出复用 `lib/zip` 的 `buildZip` / `downloadBlob`；ZIP 内含 preview、pattern、colors.csv、project.json 和 README。
+- 色板是常见拼豆色的近似值，色号在色板内固定，不冒充品牌官方编号。
 
 ### 图文工作台与内容领域（/posts）
 

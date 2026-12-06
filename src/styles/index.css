@@ -27,6 +27,8 @@
   --warn-soft: rgb(245 177 76 / 0.15);
   --danger: #f2645a;
   --danger-soft: rgb(242 100 90 / 0.15);
+  --info: #58a6ff;
+  --info-soft: rgb(88 166 255 / 0.15);
   --shadow-paper: 0 1px 2px rgb(0 0 0 / 0.45), 0 18px 40px -14px rgb(0 0 0 / 0.65);
 }
 
@@ -51,6 +53,8 @@
   --color-warn-soft: var(--warn-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
   --shadow-paper: var(--shadow-paper);
   --font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --font-mono: "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
@@ -100,8 +104,14 @@
     outline-offset: 2px;
   }
 
+  /* 隐藏滚动条但保留滚动能力：Firefox / 旧版 Edge */
   * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  /* 隐藏滚动条但保留滚动能力：Chrome / Edge / Safari */
+  *::-webkit-scrollbar {
+    display: none;
   }
 }

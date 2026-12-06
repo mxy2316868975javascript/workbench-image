@@ -10,6 +10,7 @@ const CharactersPage = lazy(() =>
 )
 const ComicStudioPage = lazy(() => import('@/features/comic').then((module) => ({ default: module.ComicStudioPage })))
 const LabPage = lazy(() => import('@/features/lab').then((module) => ({ default: module.LabPage })))
+const PerlerPage = lazy(() => import('@/features/perler').then((module) => ({ default: module.PerlerPage })))
 const PostsRoute = lazy(() => import('@/features/workbench').then((module) => ({ default: module.PostsRoute })))
 const WorkbenchPage = lazy(() => import('@/features/workbench').then((module) => ({ default: module.WorkbenchPage })))
 const WorkflowGraphRoute = lazy(() =>
@@ -38,6 +39,7 @@ export const router = createHashRouter([
       { path: 'characters', element: loading('角色卡', <CharactersPage />) },
       { path: 'image', element: loading('生图', <ComicStudioPage />) },
       { path: 'lab', element: loading('链路验证', <LabPage />) },
+      { path: 'perler', element: loading('拼豆', <PerlerPage />) },
       { path: 'posts', element: loading('图文', <PostsRoute />) },
       { path: 'posts/:id', element: loading('图文工作台', <PostWorkbenchRoute />) },
       { path: 'posts/:id/workflow', element: loading('工作流', <WorkflowGraphRoute />) },

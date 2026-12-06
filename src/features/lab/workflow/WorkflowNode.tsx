@@ -49,7 +49,6 @@ function handlePosition(handle: LabNodeHandle): Position {
 
 function WorkflowNodeComponent({ data, selected }: NodeProps<LabFlowNode>) {
   const status = STATUS[data.status]
-  const Icon = data.icon
   const motionState = useNodeMotion(data.status)
   const total = data.substep?.total ?? null
   const done = data.substep?.done ?? null
@@ -65,7 +64,7 @@ function WorkflowNodeComponent({ data, selected }: NodeProps<LabFlowNode>) {
       className={cn(
         'relative w-[280px] rounded-2xl border bg-panel px-3.5 py-3 text-left transition-colors',
         status.border,
-        selected && 'border-accent ring-2 ring-accent/40',
+        selected && 'border-info ring-2 ring-info/40',
       )}
       initial={entering ? { opacity: 0, y: 6 } : false}
       animate={{ opacity: 1, y: 0, x: motionState.shake ? [0, -3, 3, -2, 0] : 0 }}
@@ -78,7 +77,7 @@ function WorkflowNodeComponent({ data, selected }: NodeProps<LabFlowNode>) {
       {running ? (
         <motion.span
           aria-hidden
-          className="pointer-events-none absolute -inset-px rounded-2xl border border-accent/35"
+          className="pointer-events-none absolute -inset-px rounded-2xl border border-info/35"
           animate={motionState.reduce ? { opacity: 0.24 } : { opacity: [0.12, 0.32, 0.12] }}
           transition={
             motionState.reduce ? undefined : { duration: 3.2, repeat: Number.POSITIVE_INFINITY, ease: 'easeInOut' }
@@ -90,7 +89,7 @@ function WorkflowNodeComponent({ data, selected }: NodeProps<LabFlowNode>) {
         <motion.span
           key={`activate-${motionState.activate}`}
           aria-hidden
-          className="pointer-events-none absolute -inset-1 rounded-[18px] border border-accent/50"
+          className="pointer-events-none absolute -inset-1 rounded-[18px] border border-info/50"
           initial={{ opacity: 0.5, scale: 0.98 }}
           animate={{ opacity: 0, scale: 1.03 }}
           transition={{ duration: 0.45, ease: 'easeOut' }}
@@ -141,18 +140,15 @@ function WorkflowNodeComponent({ data, selected }: NodeProps<LabFlowNode>) {
       <div className="flex items-start gap-2.5">
         <span
           className={cn(
-            'mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle',
-            data.status === 'running' ? 'text-accent' : data.status === 'error' ? 'text-danger' : 'text-ink-3',
+            'mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle font-mono text-[13px] font-semibold tabular-nums',
+            data.status === 'running' ? 'text-info' : data.status === 'error' ? 'text-danger' : 'text-ink-2',
           )}
         >
-          <Icon className="h-4 w-4" />
+          {String(data.index).padStart(2, '0')}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="font-mono text-[11px] text-ink-3">{String(data.index).padStart(2, '0')}</span>
-              <h3 className="truncate text-[15px] font-semibold leading-5 text-ink">{data.title}</h3>
-            </div>
+            <h3 className="min-w-0 truncate text-[15px] font-semibold leading-5 text-ink">{data.title}</h3>
             <Badge tone={status.tone} className="shrink-0 text-[12px]">
               <StatusDot status={data.status} className="mr-1" />
               <motion.span
@@ -190,17 +186,17 @@ function WorkflowNodeComponent({ data, selected }: NodeProps<LabFlowNode>) {
             <span className="relative mt-1 block h-1.5 w-full overflow-hidden rounded-full bg-panel">
               {percent === null ? (
                 motionState.reduce ? (
-                  <span className="block h-full w-2/5 rounded-full bg-accent/60" />
+                  <span className="block h-full w-2/5 rounded-full bg-info/60" />
                 ) : (
                   <motion.span
-                    className="absolute inset-y-0 left-0 w-1/3 rounded-full bg-accent/70"
+                    className="absolute inset-y-0 left-0 w-1/3 rounded-full bg-info/70"
                     animate={{ x: ['-120%', '320%'] }}
                     transition={{ duration: 1.8, repeat: Number.POSITIVE_INFINITY, ease: 'linear' }}
                   />
                 )
               ) : (
                 <motion.span
-                  className="block h-full rounded-full bg-accent"
+                  className="block h-full rounded-full bg-info"
                   initial={false}
                   animate={{ width: `${percent}%` }}
                   transition={{ duration: 0.3, ease: 'easeOut' }}

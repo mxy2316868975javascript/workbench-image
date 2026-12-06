@@ -15,10 +15,9 @@ import { WorkflowCanvas } from './workflow/WorkflowCanvas'
 function FlowStatusStrip() {
   const error = useLabFlowStore((state) => state.error)
   const warnings = useLabFlowStore((state) => state.warnings)
-  const notice = useLabFlowStore((state) => state.notice)
   const selectNode = useLabFlowStore((state) => state.selectNode)
 
-  if (!error && warnings.length === 0 && !notice) return null
+  if (!error && warnings.length === 0) return null
 
   return (
     <motion.div
@@ -46,8 +45,21 @@ function FlowStatusStrip() {
           解析提示（{warnings.length}）· 查看
         </button>
       ) : null}
-      {notice ? <p className="min-w-0 truncate text-[11px] text-ink-3">{notice}</p> : null}
     </motion.div>
+  )
+}
+
+/** 恢复、停止、保存等提示固定在页面底部，紧贴全局 footer 上方。 */
+function FlowNoticeBar() {
+  const notice = useLabFlowStore((state) => state.notice)
+  if (!notice) return null
+
+  return (
+    <div role="status" aria-live="polite" className="shrink-0 border-t border-line bg-panel/95 px-4 py-1.5">
+      <p title={notice} className="truncate text-[11px] text-ink-3">
+        {notice}
+      </p>
+    </div>
   )
 }
 
@@ -96,6 +108,8 @@ export function LabPage() {
             <NodeInspector onRequestReset={() => setResetOpen(true)} />
           </aside>
         </div>
+
+        <FlowNoticeBar />
 
         <CharacterPicker
           open={pickerOpen}

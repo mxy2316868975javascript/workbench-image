@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 
-export type BadgeTone = 'muted' | 'accent' | 'success' | 'warn' | 'danger'
+export type BadgeTone = 'muted' | 'accent' | 'success' | 'warn' | 'danger' | 'info'
 
 const TONES: Record<BadgeTone, string> = {
   muted: 'border-line bg-subtle text-ink-2',
@@ -9,6 +9,7 @@ const TONES: Record<BadgeTone, string> = {
   success: 'border-success/30 bg-success-soft text-success',
   warn: 'border-warn/30 bg-warn-soft text-warn',
   danger: 'border-danger/30 bg-danger-soft text-danger',
+  info: 'border-info/30 bg-info-soft text-info',
 }
 
 interface BadgeProps {

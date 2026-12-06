@@ -25,10 +25,8 @@ import type {
   TextRole,
   Visibility,
 } from '../content/types'
-import { sanitizeContentImageRecord } from './contentImages.ts'
 import { getDB } from './core.ts'
-import type { ContentImageRecord, ContentPostRecord, WorkflowRunRecord } from './types'
-import { sanitizeWorkflowRun } from './workflowRepo.ts'
+import type { ContentPostRecord } from './types'
 
 const POST_STATUSES: readonly PostStatus[] = [
   'draft',
@@ -393,58 +391,4 @@ export async function deleteContentPost(id: string): Promise<void> {
 
   await tx.objectStore('contentPosts').delete(id)
   await tx.done
-}
-
-export interface ContentPostBundle {
-  post: ContentPost
-  images: ContentImageRecord[]
-  runs: WorkflowRunRecord[]
-}
-
-/** 备份导入专用：一次事务写入，遇到同 id 直接拒绝，不覆盖现有数据。 */
-export async function importContentPostBundle(bundle: ContentPostBundle): Promise<ContentPost> {
-  const post = sanitizeContentPost(bundle.post)
-  if (!post) throw new Error('导入的图文结构无法识别')
-  const images = bundle.images
-    .map(sanitizeContentImageRecord)
-    .filter((image): image is ContentImageRecord => image !== null)
-  const runs = bundle.runs
-    .map((run) => sanitizeWorkflowRun(run))
-    .filter((run): run is WorkflowRunRecord => run !== null)
-
-  for (const image of images) {
-    if (image.postId !== post.id) throw new Error('导入图片不属于该图文')
-  }
-  for (const run of runs) {
-    if (run.postId !== post.id) throw new Error('导入的工作流运行不属于该图文')
-  }
-
-  const db = await getDB()
-  const tx = db.transaction(['contentPosts', 'contentImages', 'workflowRuns'], 'readwrite')
-  const posts = tx.objectStore('contentPosts')
-  const imageStore = tx.objectStore('contentImages')
-  const runStore = tx.objectStore('workflowRuns')
-
-  if (await posts.get(post.id)) {
-    await tx.done
-    throw new Error('图文已存在，导入不会覆盖现有数据')
-  }
-  for (const image of images) {
-    if (await imageStore.get(image.id)) {
-      await tx.done
-      throw new Error('图片 id 冲突，导入不会覆盖现有数据')
-    }
-  }
-  for (const run of runs) {
-    if (await runStore.get(run.id)) {
-      await tx.done
-      throw new Error('运行记录 id 冲突，导入不会覆盖现有数据')
-    }
-  }
-
-  for (const image of images) await imageStore.put(image)
-  for (const run of runs) await runStore.put(run)
-  await posts.put(post)
-  await tx.done
-  return post
 }

@@ -1,6 +1,6 @@
 # Workbench Image
 
-本地优先的 AI 生图工作台。当前支持项目化角色资产、参考图驱动的角色生图、多角色漫画分镜、图文工作台、候选历史、批量导出和项目备份；仍然不做云端、账号和生产环境 relay。
+本地优先的 AI 生图工作台。当前支持项目化角色资产、参考图驱动的角色生图、多角色漫画分镜、拼豆图纸、图文工作台、候选历史、批量导出和项目备份；仍然不做云端、账号和生产环境 relay。
 
 ## 当前状态
 
@@ -8,15 +8,16 @@
 
 - Vite 7 + React 19 + TypeScript 6 + Tailwind CSS 4
 - Zustand：主题、弹窗、toast、模型调用活动
-- Hash 路由：`/` 首页、`/characters` 角色卡、`/image` 生图工具、`/lab` 创作工作流、`/posts` 图文列表、`/posts/:id` 图文工作台、`/posts/:id/workflow` 只读工作流图、`*` 404
+- Hash 路由：`/` 首页、`/characters` 角色卡、`/image` 生图工具、`/perler` 拼豆图纸、`/lab` 创作工作流、`/posts` 图文列表、`/posts/:id` 图文工作台、`/posts/:id/workflow` 只读工作流图、`*` 404
 - React Flow：`/lab` 用固定节点图展示解析、整理、角色、分镜和保存进度；`/posts/:id/workflow` 用只读节点图展示图文工序和运行状态
 - env 端点：图片、文本的 baseUrl / model 来自 `.env`，页面只读
 - OpenAI 兼容客户端：`/chat/completions`、`/images/generations` 与 `/images/edits` 流式、非 SSE 兜底、取消与超时；支持参考图、seed、负向词和局部重绘 mask
-- IndexedDB v6：项目、项目草稿、项目图片 Blob、生成历史、队列任务、每日用量、创作台会话快照、图文、内容图片、工作流定义与运行、模板、素材、导出包和 QA 记录；旧单草稿启动时自动迁移，v6 会幂等补齐历史库缺失的表和索引
+- IndexedDB v7：项目、项目草稿、项目图片 Blob、生成历史、队列任务、每日用量、创作台会话快照、图文、内容图片、工作流定义与运行、模板、素材、导出包、QA 记录和拼豆作品/原图；旧单草稿启动时自动迁移，v6 起会幂等补齐历史库缺失的表和索引
 - 项目化：多项目新建/切换/重命名/复制/删除，草稿只存图片 id，首页显示最近项目
 - 角色卡：小红书链接提取、编辑/复制/删除/收藏/归档、封面与参考图、按镜头生图；源图自动作为初始参考图，封面可自动锁定后续镜头
 - 角色一致性：参考图最多 3 张、seed/负向词、视觉模型评分，低于阈值自动重试并保留高分结果
 - 漫画生图：长文→简报→情绪曲线→页面规划→分镜→两格画布；项目角色组、每格出场角色、多角色参考图、完整提示词覆盖
+- 拼豆图纸：`/perler` 上传图片→固定色板量化→原图/拼豆滑动对比→调整网格与色板→导出图纸 PNG、用色 CSV、ZIP；作品自动保存在本机，支持作品库回看、改名和删除
 - 创作工作流：`/lab` 把小红书链接→图文解析→内容整理→角色确认→分镜生成→保存项目画成 7 个节点，节点显示状态、当前子步骤和 N/M 进度
 - 图文工作台：`/posts` 新建图文（标题 + 可选 IP 角色卡），单页两格，剧本/页面规划/画面脚本、候选图、1080×1440 排版、QA、ZIP 导出和只读工作流图
 - 生产工具：按页批量生成队列、暂停/停止、生成历史、笔刷蒙版局部重绘、整册 ZIP 导出
@@ -67,7 +68,7 @@ macOS 上如果 `node` 指向 ChatGPT.app 等自带 Node 的宿主应用，构�
 | `pnpm build` | 类型检查并构建到 `dist/` |
 | `pnpm preview` | 预览构建产物 |
 | `pnpm typecheck` | 只跑 `tsc -b` |
-| `pnpm test:workflows` | Node 内置测试；覆盖 `src/lib/content/**`、`src/lib/db/contentRepo.test.mjs`、`src/features/workbench/workflow/*.test.mjs`，以及角色卡、漫画、`/lab` 和通用 `lib` 的既有测试 |
+| `pnpm test:workflows` | Node 内置测试；覆盖 `src/lib/perler/**`、`src/lib/content/**`、`src/lib/db/contentRepo.test.mjs`、`src/features/workbench/workflow/*.test.mjs`，以及角色卡、漫画、`/lab` 和通用 `lib` 的既有测试 |
 | `pnpm check` | Biome 检查 |
 | `pnpm check:fix` | Biome 检查并自动修复 |
 | `pnpm check:text-endpoint` | 打印文本 upstream、模型列表，并发一次最小 chat 请求 |

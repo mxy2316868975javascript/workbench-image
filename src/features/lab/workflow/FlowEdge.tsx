@@ -78,7 +78,7 @@ export function FlowEdge({
         className={targetStatus === 'running' && !reduced ? 'lab-edge-running' : undefined}
       />
       {handoffVisible && handoffAt ? (
-        <circle key={handoffAt} r={2.6} fill="var(--accent)" className="lab-edge-dot">
+        <circle key={handoffAt} r={2.6} fill="var(--info)" className="lab-edge-dot">
           <animateMotion dur="0.75s" path={edgePath} fill="freeze" />
         </circle>
       ) : null}

@@ -1,4 +1,4 @@
-import { Activity, BookUser, FileText, FlaskConical, Home, Info, Wand2 } from 'lucide-react'
+import { Activity, BookUser, FileText, FlaskConical, Grip, Home, Info, Wand2 } from 'lucide-react'
 import { Link, NavLink } from 'react-router-dom'
 import { cn } from '@/lib/cn'
 import { APP_NAME } from '@/lib/env'
@@ -9,6 +9,7 @@ import { LogoMark } from './LogoMark'
 const NAV_ITEMS = [
   { to: '/', label: '工作台', icon: Home, end: true },
   { to: '/image', label: '生图', icon: Wand2, end: false },
+  { to: '/perler', label: '拼豆', icon: Grip, end: true },
   { to: '/lab', label: '创作', icon: FlaskConical, end: true },
   { to: '/posts', label: '图文', icon: FileText, end: false },
   { to: '/characters', label: '角色卡', icon: BookUser, end: false },
@@ -110,7 +111,7 @@ export function AppRail() {
           </span>
         </Link>
 
-        <nav className="flex items-center gap-1">
+        <nav className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
           {NAV_ITEMS.map((item) => (
             <NavLink
               key={item.to}
@@ -118,7 +119,7 @@ export function AppRail() {
               end={item.end}
               className={({ isActive }) =>
                 cn(
-                  'rounded-lg px-2.5 py-1 text-xs font-medium transition-colors',
+                  'shrink-0 rounded-lg px-2 py-1 text-xs font-medium transition-colors',
                   isActive ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:bg-hover hover:text-ink',
                 )
               }

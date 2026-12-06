@@ -2,6 +2,7 @@
 
 import type { ComicDraft } from '../comic'
 import type { AssetRef, ContentPost, ExportPackage, Template, WorkflowDefinition, WorkflowRun } from '../content/types'
+import type { PerlerConfig, PerlerProjectSummary } from '../perler/types'
 
 export type { QARecord } from '../content/types'
 
@@ -151,4 +152,28 @@ export interface ContentImageRecord {
   prompt?: string
   negativePrompt?: string
   seed?: number | null
+}
+
+/** 拼豆作品：参数和缩略图进列表，原图 Blob 单独存，避免列表查询拖大图。 */
+export interface PerlerProjectRecord {
+  id: string
+  name: string
+  createdAt: number
+  updatedAt: number
+  schemaVersion: number
+  config: PerlerConfig
+  /** 320px 左右的小图，列表直接显示 */
+  thumbDataUrl: string | null
+  summary: PerlerProjectSummary | null
+}
+
+export interface PerlerSourceRecord {
+  projectId: string
+  /** 上传时归一化到最长边 2048 的 WebP/PNG */
+  blob: Blob
+  mime: string
+  width: number
+  height: number
+  fileName: string
+  updatedAt: number
 }

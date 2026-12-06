@@ -26,6 +26,7 @@ export interface LabNodeDefinition {
 
 /**
  * 固定 4 行阶梯布局：图包围盒接近画布比例，避免竖排把字号压小。
+ * 列距 352（节点宽 280 + 72 间隙），行距 216（静态高约 104，运行态撑高后仍留约 64）。
  * 节点可拖动，坐标会覆盖这里的默认值。
  */
 export const LAB_NODE_DEFINITIONS: Record<LabNodeId, LabNodeDefinition> = {
@@ -44,7 +45,7 @@ export const LAB_NODE_DEFINITIONS: Record<LabNodeId, LabNodeDefinition> = {
     title: '图文解析',
     hint: '逐图 OCR 与画面描述',
     icon: ImageIcon,
-    position: { x: 0, y: 172 },
+    position: { x: 0, y: 216 },
     handles: { target: 'top', source: 'right' },
   },
   content: {
@@ -53,7 +54,7 @@ export const LAB_NODE_DEFINITIONS: Record<LabNodeId, LabNodeDefinition> = {
     title: '内容整理',
     hint: '断句、分类与质量检查',
     icon: FileText,
-    position: { x: 312, y: 172 },
+    position: { x: 352, y: 216 },
     handles: { target: 'left', source: 'bottom' },
   },
   character: {
@@ -62,7 +63,7 @@ export const LAB_NODE_DEFINITIONS: Record<LabNodeId, LabNodeDefinition> = {
     title: '角色确认',
     hint: '角色卡或 AI 候选',
     icon: UserRound,
-    position: { x: 312, y: 344 },
+    position: { x: 352, y: 432 },
     handles: { target: 'top', source: 'right' },
   },
   storyboard: {
@@ -71,7 +72,7 @@ export const LAB_NODE_DEFINITIONS: Record<LabNodeId, LabNodeDefinition> = {
     title: '分镜生成',
     hint: '页数、格子与画面描述',
     icon: LayoutTemplate,
-    position: { x: 624, y: 344 },
+    position: { x: 704, y: 432 },
     handles: { target: 'left', source: 'bottom' },
   },
   save: {
@@ -80,7 +81,7 @@ export const LAB_NODE_DEFINITIONS: Record<LabNodeId, LabNodeDefinition> = {
     title: '保存项目',
     hint: '创建项目并写入本机',
     icon: Save,
-    position: { x: 624, y: 516 },
+    position: { x: 704, y: 648 },
     handles: { target: 'top', source: 'left' },
   },
   done: {
@@ -89,7 +90,7 @@ export const LAB_NODE_DEFINITIONS: Record<LabNodeId, LabNodeDefinition> = {
     title: '完成',
     hint: '进入分镜生图台',
     icon: Flag,
-    position: { x: 312, y: 516 },
+    position: { x: 352, y: 648 },
     handles: { target: 'right', source: null },
   },
 }

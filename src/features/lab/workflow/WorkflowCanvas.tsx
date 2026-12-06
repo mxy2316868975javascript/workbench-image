@@ -6,7 +6,6 @@ import {
   type EdgeTypes,
   MarkerType,
   MiniMap,
-  type NodeChangeset,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
@@ -22,7 +21,19 @@ import { MOTION, shouldPlayEntrance } from './motionModel'
 import type { LabFlowNode, LabNodeData } from './WorkflowNode'
 import { WorkflowNode } from './WorkflowNode'
 
-const LAYOUT_KEY = 'workbench-lab-flow-layout-v2'
+const LAYOUT_KEY = 'workbench-lab-flow-layout-v3'
+const LEGACY_LAYOUT_KEY = 'workbench-lab-flow-layout-v2'
+
+// v2 默认坐标：旧库若与这里完全一致，说明没拖过，升级时让位给新的宽松间距。
+const LEGACY_DEFAULT_POSITIONS: Record<LabNodeId, XYPosition> = {
+  source: { x: 0, y: 0 },
+  vision: { x: 0, y: 172 },
+  content: { x: 312, y: 172 },
+  character: { x: 312, y: 344 },
+  storyboard: { x: 624, y: 344 },
+  save: { x: 624, y: 516 },
+  done: { x: 312, y: 516 },
+}
 
 const NODE_TYPES = { lab: WorkflowNode }
 const EDGE_TYPES: EdgeTypes = { lab: FlowEdge }
@@ -45,22 +56,39 @@ function isPosition(value: unknown): value is XYPosition {
   )
 }
 
-function loadPositions(): Record<LabNodeId, XYPosition> {
-  const positions = defaultPositions()
+function readSavedPositions(
+  key: string,
+  fallback: Record<LabNodeId, XYPosition>,
+): Record<LabNodeId, XYPosition> | null {
   try {
-    const raw = window.localStorage.getItem(LAYOUT_KEY)
-    if (!raw) return positions
+    const raw = window.localStorage.getItem(key)
+    if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object') return positions
+    if (!parsed || typeof parsed !== 'object') return null
     const record = parsed as Record<string, unknown>
+    const positions = { ...fallback }
     for (const id of Object.keys(LAB_NODE_DEFINITIONS) as LabNodeId[]) {
       const point = record[id]
       if (isPosition(point)) positions[id] = { x: point.x, y: point.y }
     }
+    return positions
   } catch {
     // 布局损坏时回退默认值，不阻塞页面。
+    return null
   }
-  return positions
+}
+
+function loadPositions(): Record<LabNodeId, XYPosition> {
+  const saved = readSavedPositions(LAYOUT_KEY, defaultPositions())
+  if (saved) return saved
+
+  const legacy = readSavedPositions(LEGACY_LAYOUT_KEY, LEGACY_DEFAULT_POSITIONS)
+  if (!legacy) return defaultPositions()
+  // 旧布局没动过就直接用新默认；拖拽过则尊重用户位置。
+  const untouched = LAB_NODE_IDS.every(
+    (id) => legacy[id].x === LEGACY_DEFAULT_POSITIONS[id].x && legacy[id].y === LEGACY_DEFAULT_POSITIONS[id].y,
+  )
+  return untouched ? defaultPositions() : legacy
 }
 
 function savePositions(positions: Record<LabNodeId, XYPosition>): void {
@@ -74,7 +102,7 @@ function savePositions(positions: Record<LabNodeId, XYPosition>): void {
 const STATUS_MINI_COLOR: Record<LabNodeStatus, string> = {
   idle: 'var(--text-3)',
   ready: 'var(--accent)',
-  running: 'var(--accent)',
+  running: 'var(--info)',
   success: 'var(--success)',
   warning: 'var(--warn)',
   error: 'var(--danger)',
@@ -82,7 +110,7 @@ const STATUS_MINI_COLOR: Record<LabNodeStatus, string> = {
 }
 
 function edgeVisual(sourceStatus: LabNodeStatus, targetStatus: LabNodeStatus) {
-  if (targetStatus === 'running') return { stroke: 'var(--accent)', width: 1.6 }
+  if (targetStatus === 'running') return { stroke: 'var(--info)', width: 1.6 }
   if (targetStatus === 'error') return { stroke: 'var(--danger)', width: 1.6 }
   if (targetStatus === 'warning') return { stroke: 'var(--warn)', width: 1.5 }
 
@@ -126,15 +154,14 @@ function FlowFocus({ nodeId }: { nodeId: LabNodeId | null }) {
 function WorkflowCanvasInner({ restored }: { restored: boolean }) {
   const state = useLabFlowStore()
   const resetNonce = useLabFlowStore((value) => value.resetNonce)
-  const [positions, setPositions] = useState<Record<LabNodeId, XYPosition>>(loadPositions)
+  const [initialPositions] = useState(loadPositions)
   const [entranceKey, setEntranceKey] = useState(() => (shouldPlayEntrance(restored, entrancePlayed) ? 1 : 0))
   const [handoffAt, setHandoffAt] = useState<Record<string, number>>({})
-  const positionsRef = useRef(positions)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const firstFit = useRef(true)
   const lastResetNonce = useRef(resetNonce)
   const prevStatuses = useRef<Record<LabNodeId, LabNodeStatus> | null>(null)
-  const { setViewport } = useReactFlow()
+  const { setViewport, getNodes, setNodes } = useReactFlow()
   const reduced = useReducedMotion() === true
   const setViewportRef = useRef(setViewport)
   setViewportRef.current = setViewport
@@ -189,10 +216,11 @@ function WorkflowCanvasInner({ restored }: { restored: boolean }) {
       let minY = Number.POSITIVE_INFINITY
       let maxX = Number.NEGATIVE_INFINITY
       let maxY = Number.NEGATIVE_INFINITY
+      const points = new Map(getNodes().map((node) => [node.id, node.position]))
       for (const card of cards) {
         const id = card.getAttribute('data-node-id')
         if (!id || !isLabNodeId(id)) continue
-        const point = positionsRef.current[id]
+        const point = points.get(id)
         if (!point) continue
         minX = Math.min(minX, point.x)
         minY = Math.min(minY, point.y)
@@ -233,59 +261,76 @@ function WorkflowCanvasInner({ restored }: { restored: boolean }) {
       window.removeEventListener('resize', schedule)
       if (timer !== null) window.clearTimeout(timer)
     }
-  }, [isDesktop, reduced])
+  }, [isDesktop, reduced, getNodes])
 
-  const handleNodesChange = useCallback((changes: NodeChangeset<LabFlowNode>) => {
-    let next: Record<LabNodeId, XYPosition> | null = null
-    for (const change of changes.toArray()) {
-      if (change.type !== 'position' || !change.position || !isLabNodeId(change.id)) continue
-      next ??= { ...positionsRef.current }
-      next[change.id] = change.position
+  const handleDragStop = useCallback(() => {
+    const next = {} as Record<LabNodeId, XYPosition>
+    for (const node of getNodes()) {
+      if (isLabNodeId(node.id)) next[node.id] = { ...node.position }
     }
-    if (next) {
-      positionsRef.current = next
-      setPositions(next)
-    }
-  }, [])
-
-  const handleDragStop = useCallback((_: unknown, node: LabFlowNode) => {
-    if (!isLabNodeId(node.id)) return
-    const next = { ...positionsRef.current, [node.id]: node.position }
-    positionsRef.current = next
     savePositions(next)
+  }, [getNodes])
+
+  const handleNodeClick = useCallback((_: unknown, node: LabFlowNode) => {
+    if (isLabNodeId(node.id)) useLabFlowStore.getState().selectNode(node.id)
   }, [])
 
-  const nodes = useMemo<LabFlowNode[]>(
-    () =>
-      LAB_NODE_LIST.map((definition) => {
-        const node = state.flow.nodes[definition.id]
-        const active = node.substeps.find((substep) => substep.status === 'running') ?? null
-        const data: LabNodeData = {
-          nodeId: definition.id,
-          index: definition.index,
-          title: definition.title,
-          hint: definition.hint,
-          icon: definition.icon,
-          status: node.status,
-          summary: nodeSummary(state, definition.id),
-          substep: active ? { label: active.label, done: active.done, total: active.total } : null,
-          startedAt: node.startedAt,
-          error: node.error,
-          targetHandle: definition.handles.target,
-          sourceHandle: definition.handles.source,
-          entranceKey,
-          entranceDelay: definition.index * MOTION.stagger,
-        }
-        return {
-          id: definition.id,
-          type: 'lab',
-          position: positions[definition.id] ?? definition.position,
-          selected: state.flow.selected === definition.id,
-          data,
-        }
-      }),
-    [state, positions, entranceKey],
+  // 摘要只随领域状态变化，不跟拖拽坐标绑定；避免每帧对 7 个节点重复计算 groupContentPages。
+  const nodeSummaries = useMemo(() => {
+    const entries = LAB_NODE_LIST.map((definition) => [definition.id, nodeSummary(state, definition.id)] as const)
+    return Object.fromEntries(entries) as Record<LabNodeId, string>
+  }, [state])
+
+  const nodeData = useMemo(() => {
+    const entries = LAB_NODE_LIST.map((definition) => {
+      const node = state.flow.nodes[definition.id]
+      const active = node.substeps.find((substep) => substep.status === 'running') ?? null
+      const data: LabNodeData = {
+        nodeId: definition.id,
+        index: definition.index,
+        title: definition.title,
+        hint: definition.hint,
+        icon: definition.icon,
+        status: node.status,
+        summary: nodeSummaries[definition.id],
+        substep: active ? { label: active.label, done: active.done, total: active.total } : null,
+        startedAt: node.startedAt,
+        error: node.error,
+        targetHandle: definition.handles.target,
+        sourceHandle: definition.handles.source,
+        entranceKey,
+        entranceDelay: definition.index * MOTION.stagger,
+      }
+      return [definition.id, data] as const
+    })
+    return Object.fromEntries(entries) as Record<LabNodeId, LabNodeData>
+  }, [state.flow.nodes, nodeSummaries, entranceKey])
+
+  // 节点由 React Flow 自己持有，拖拽只更新内部坐标；只有领域数据变化时才同步回来。
+  const [initialNodes] = useState<LabFlowNode[]>(() =>
+    LAB_NODE_LIST.map((definition) => ({
+      id: definition.id,
+      type: 'lab',
+      position: initialPositions[definition.id] ?? definition.position,
+      selected: state.flow.selected === definition.id,
+      data: nodeData[definition.id],
+    })),
   )
+
+  useEffect(() => {
+    setNodes((current) => {
+      let changed = false
+      const next = current.map((node) => {
+        if (!isLabNodeId(node.id)) return node
+        const data = nodeData[node.id]
+        const selected = state.flow.selected === node.id
+        if (node.data === data && node.selected === selected) return node
+        changed = true
+        return { ...node, data, selected }
+      })
+      return changed ? next : current
+    })
+  }, [nodeData, state.flow.selected, setNodes])
 
   const edges = useMemo<Edge<LabEdgeData>[]>(
     () =>
@@ -329,15 +374,12 @@ function WorkflowCanvasInner({ restored }: { restored: boolean }) {
   return (
     <div ref={containerRef} className="h-full w-full">
       <ReactFlow<LabFlowNode, Edge<LabEdgeData>>
-        nodes={nodes}
+        defaultNodes={initialNodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
-        onNodesChange={handleNodesChange}
         onNodeDragStop={handleDragStop}
-        onNodeClick={(_, node) => {
-          if (isLabNodeId(node.id)) state.selectNode(node.id)
-        }}
+        onNodeClick={handleNodeClick}
         nodesConnectable={false}
         edgesReconnectable={false}
         deleteKeyCode={null}
