@@ -1,10 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
-  <rect width="32" height="32" rx="7" fill="#a64f1c" />
-  <g transform="translate(4 4)" fill="none" stroke="#fcf7ec" stroke-width="2" stroke-linecap="round">
-    <path d="M3 8V5a2 2 0 0 1 2-2h3" />
-    <path d="M16 3h3a2 2 0 0 1 2 2v3" />
-    <path d="M21 16v3a2 2 0 0 1-2 2h-3" />
-    <path d="M8 21H5a2 2 0 0 1-2-2v-3" />
-    <rect x="9.5" y="9.5" width="5" height="5" rx="1.2" fill="#fcf7ec" stroke="none" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40">
+  <defs>
+    <linearGradient id="brand" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e87f30" />
+      <stop offset="0.55" stop-color="#f59a4a" />
+      <stop offset="1" stop-color="#ffb877" />
+    </linearGradient>
+  </defs>
+  <rect width="40" height="40" rx="12" fill="url(#brand)" />
+  <rect x="0.5" y="0.5" width="39" height="39" rx="11.5" fill="none" stroke="#fff" stroke-opacity="0.15" />
+  <g transform="rotate(180 20 20)" fill="none" stroke="#12151b" stroke-width="3.6" stroke-linecap="butt" stroke-linejoin="bevel">
+    <path d="M8.5 11L14.8 28.8L18.9 15.2" />
+    <path d="M21.3 13.7L25.2 28.8L31.5 11" />
   </g>
 </svg>

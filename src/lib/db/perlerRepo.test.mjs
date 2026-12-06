@@ -35,8 +35,9 @@ test('正常记录通过 sanitize', () => {
 test('缺字段回退默认值', () => {
   const project = sanitizePerlerProject({ id: 'perler-2' })
   assert.equal(project?.name, '未命名拼豆')
-  assert.equal(project?.config.grid, 64)
-  assert.equal(project?.config.paletteId, 'standard36')
+  assert.equal(project?.config.grid, 29)
+  assert.equal(project?.config.paletteId, 'essential24')
+  assert.equal(project?.config.cropScale, 0.72)
   assert.equal(project?.thumbDataUrl, null)
 })
 
@@ -47,10 +48,22 @@ test('越界配置被夹紧，非法色板回退', () => {
     }),
   )
   assert.equal(project?.config.grid, 128)
-  assert.equal(project?.config.paletteId, 'standard36')
+  assert.equal(project?.config.paletteId, 'essential24')
   assert.equal(project?.config.beadSizeMm, 5)
   assert.equal(project?.config.enhance, true)
   assert.equal(project?.config.rareMergeMin, 0)
+  assert.equal(project?.config.cropScale, 1)
+})
+
+test('取景范围被夹在 40%–100%', () => {
+  assert.equal(
+    sanitizePerlerProject(validProject({ config: { ...validProject().config, cropScale: 0.2 } }))?.config.cropScale,
+    0.4,
+  )
+  assert.equal(
+    sanitizePerlerProject(validProject({ config: { ...validProject().config, cropScale: 1.8 } }))?.config.cropScale,
+    1,
+  )
 })
 
 test('非图片缩略图和坏 id 被丢弃', () => {

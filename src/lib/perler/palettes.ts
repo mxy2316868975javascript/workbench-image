@@ -64,6 +64,8 @@ function pick(indices: number[]): PaletteColor[] {
   })
 }
 
+const MINI_12 = pick([1, 2, 5, 8, 9, 12, 17, 22, 23, 34, 36, 37])
+
 const ESSENTIAL_24 = pick([1, 2, 4, 5, 6, 8, 9, 10, 12, 14, 17, 18, 20, 22, 23, 24, 26, 28, 29, 30, 33, 34, 36, 37])
 
 const STANDARD_36 = pick([
@@ -72,22 +74,28 @@ const STANDARD_36 = pick([
 ])
 
 export const PERLER_PALETTES: Record<PerlerPaletteId, PerlerPalette> = {
+  mini12: {
+    id: 'mini12',
+    label: '极简 12 色',
+    description: '钥匙扣、小杯垫，采购最省',
+    colors: MINI_12,
+  },
   essential24: {
     id: 'essential24',
     label: '精简 24 色',
-    description: '大色块、好采购，适合头像和简单插画',
+    description: '默认档，单板和头像够用',
     colors: ESSENTIAL_24,
   },
   standard36: {
     id: 'standard36',
     label: '标准 36 色',
-    description: '默认档，肤色和渐变够用',
+    description: '肤色和渐变更稳，适合 40 格以上',
     colors: STANDARD_36,
   },
   rich48: {
     id: 'rich48',
     label: '丰富 48 色',
-    description: '细节最多，适合高分辨率照片和复杂插画',
+    description: '细节最多，适合 58 格以上的展示画',
     colors: MASTER,
   },
 }

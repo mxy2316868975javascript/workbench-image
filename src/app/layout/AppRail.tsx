@@ -15,6 +15,10 @@ const NAV_ITEMS = [
   { to: '/characters', label: '角色卡', icon: BookUser, end: false },
 ] as const
 
+/** 品牌琥珀渐变，与 public/favicon.svg 保持一致 */
+const BRAND_TILE =
+  'bg-[linear-gradient(135deg,#e87f30_0%,#f59a4a_55%,#ffb877_100%)] text-[#12151b] ring-1 ring-inset ring-white/15'
+
 export function AppRail() {
   const openDialog = useAppStore((state) => state.openDialog)
   const activityOpen = useActivityStore((state) => state.open)
@@ -34,9 +38,12 @@ export function AppRail() {
             to="/"
             aria-label={APP_NAME}
             title={APP_NAME}
-            className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-on-accent shadow-xs transition-transform hover:scale-105"
+            className={cn(
+              'flex h-10 w-10 items-center justify-center rounded-xl shadow-xs transition-transform hover:scale-105',
+              BRAND_TILE,
+            )}
           >
-            <LogoMark className="h-5 w-5" />
+            <LogoMark className="h-10 w-10" />
           </Link>
 
           <nav className="flex w-full flex-col items-center gap-1.5 px-2">
@@ -106,8 +113,8 @@ export function AppRail() {
 
       <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-panel px-3 md:hidden">
         <Link to="/" aria-label={APP_NAME} className="flex shrink-0 items-center gap-2">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-on-accent">
-            <LogoMark className="h-4 w-4" />
+          <span className={cn('flex h-7 w-7 items-center justify-center rounded-lg', BRAND_TILE)}>
+            <LogoMark className="h-7 w-7" />
           </span>
         </Link>
 

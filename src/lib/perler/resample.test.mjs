@@ -48,6 +48,17 @@ test('透明像素按白底合成', () => {
   assert.deepEqual(Array.from(result), [255, 255, 255])
 })
 
+test('取景范围缩小时只取中心区域', () => {
+  // 8×8 图，中心 4×4 是红色，外圈蓝色；50% 取景应全红
+  const source = image(8, 8, (x, y) => (x >= 2 && x <= 5 && y >= 2 && y <= 5 ? [255, 0, 0, 255] : [0, 0, 255, 255]))
+  const result = resampleSquare(source, 2, 0.5)
+  for (let index = 0; index < result.length; index += 3) {
+    assert.ok(result[index] > 250)
+    assert.equal(result[index + 1], 0)
+    assert.equal(result[index + 2], 0)
+  }
+})
+
 test('输出长度固定为 size²×3', () => {
   const source = image(37, 23, (x, y) => [x * 6, y * 8, 120, 255])
   assert.equal(resampleSquare(source, 6).length, 6 * 6 * 3)

@@ -248,8 +248,9 @@ v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不�
 `features/perler` 是独立的本地工具，不调用模型：
 
 - 管线在 `lib/perler`：上传归一化 → 居中正方形裁切 + 面积平均缩放 → CIELAB 最近色映射到固定色板 → 杂色合并 → 统计。纯函数都不依赖 React，`color/resample/quantize/result/patternLayout/pipeline` 有 Node 测试。
-- 默认 64×64、36 色、5mm 豆、色彩增强开、抖动关、杂色阈值 4；修正遮挡关系靠 `enhance`，不引入 AI 去背景。
-- 对比页用两张严格对齐的画布叠放，上层拼豆图用 `clip-path` 按 split 裁切；拖动只改裁切位置，不重绘 Canvas。
+- 默认 29×29（单板，841 颗）、24 色、5mm 豆、取景 72%、色彩增强开、抖动关、杂色阈值 4；尺寸按用途给 16/24/29/40/58/80 六档，面板同时显示颗数和预计工时。
+- 上传时用 128×128 灰度图的拉普拉斯方差评估细节，自动把网格抬到 29/40/58（只抬高、不缩小用户已选的大尺寸）；16–29 标记为图标/简笔，低于推荐时显示警告和“改用推荐”。
+- 对比页用两张严格对齐的画布叠放，上层拼豆图用 `clip-path` 按 split 裁切；拖动只改裁切位置，不重绘 Canvas。取景范围（`cropScale`，默认 72%）同时作用于采样和对比页原图，小图靠它保留主体。
 - 图纸由同一套 `renderPatternSheet` 生成屏幕预览和 2x 导出，带行列坐标、10 格粗线、图例，可选格内色号；导出格子尺寸按 5600px 上限反推。
 - 作品历史：`perlerProjects` 存参数/缩略图，`perlerSources` 存归一化原图；修改参数后 600ms 防抖写库，切换作品/页面隐藏/卸载前 flush。当前作品 id 存 `localStorage` 的 `workbench-perler-current-v1`。
 - 导出复用 `lib/zip` 的 `buildZip` / `downloadBlob`；ZIP 内含 preview、pattern、colors.csv、project.json 和 README。

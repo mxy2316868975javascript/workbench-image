@@ -19,6 +19,7 @@ export function ExportDialog() {
   const open = usePerlerStore((state) => state.exportOpen)
   const closeExport = usePerlerStore((state) => state.closeExport)
   const result = usePerlerStore((state) => state.result)
+  const detail = usePerlerStore((state) => state.detail)
   const project = usePerlerStore((state) => state.project)
   const config = usePerlerStore((state) => state.config)
   const pushToast = useAppStore((state) => state.pushToast)
@@ -61,6 +62,13 @@ export function ExportDialog() {
       }
     >
       <div className="space-y-4">
+        {detail && result.grid < detail.recommendedGrid ? (
+          <p className="rounded-xl border border-warn/35 bg-warn-soft px-3 py-2 text-[11px] leading-5 text-warn">
+            当前 {result.grid}×{result.grid} 低于这张图的推荐尺寸 {detail.recommendedGrid}×{detail.recommendedGrid}，
+            导出图纸会丢失五官和边缘。建议先回右侧改用推荐尺寸。
+          </p>
+        ) : null}
+
         <div className="space-y-2 rounded-xl border border-line bg-subtle/30 p-3">
           <p className="text-[11px] font-medium text-ink-2">图纸选项</p>
           {[

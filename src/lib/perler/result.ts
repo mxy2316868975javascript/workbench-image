@@ -1,7 +1,19 @@
 /** 结果统计与导出文本：用量、成品尺寸、底板估算、CSV。 */
-import type { PaletteColor, PerlerConfig, PerlerResult, UsedColor } from './types.ts'
+import type { PaletteColor, PerlerConfig, PerlerResult, PerlerWorkload, UsedColor } from './types.ts'
 
-const BOARD_GRID = 29
+const BOARD_GRID_5MM = 29
+const BOARD_GRID_MINI = 57
+
+/** 粗略工时：按摆豆 + 熨烫，不含选图；给用户一个“这事多大”的直觉。 */
+export function estimateWorkload(beads: number): PerlerWorkload {
+  if (beads <= 300) return { level: '入门', label: '10–20 分钟' }
+  if (beads <= 600) return { level: '入门', label: '20–40 分钟' }
+  if (beads <= 900) return { level: '入门', label: '30–60 分钟' }
+  if (beads <= 1700) return { level: '进阶', label: '1–2 小时' }
+  if (beads <= 3500) return { level: '进阶', label: '3–5 小时' }
+  if (beads <= 6500) return { level: '大工程', label: '6–10 小时' }
+  return { level: '大工程', label: '10 小时以上' }
+}
 
 export function buildPerlerResult(
   cells: Uint8Array,
@@ -24,7 +36,8 @@ export function buildPerlerResult(
   used.sort((left, right) => right.count - left.count || left.code.localeCompare(right.code))
 
   const sizeCm = Math.round(((grid * config.beadSizeMm) / 10) * 10) / 10
-  const boardCount = Math.ceil(grid / BOARD_GRID) ** 2
+  const boardGrid = config.beadSizeMm === 2.6 ? BOARD_GRID_MINI : BOARD_GRID_5MM
+  const boardCount = Math.ceil(grid / boardGrid) ** 2
 
   return {
     grid,
@@ -33,7 +46,9 @@ export function buildPerlerResult(
     used,
     total,
     sizeCm,
+    boardGrid,
     boardCount,
+    workload: estimateWorkload(total),
   }
 }
 

@@ -69,6 +69,7 @@ export function PerlerPage() {
   const view = usePerlerStore((state) => state.view)
   const split = usePerlerStore((state) => state.split)
   const showHoles = usePerlerStore((state) => state.config.showBeadHoles)
+  const cropScale = usePerlerStore((state) => state.config.cropScale)
   const error = usePerlerStore((state) => state.error)
   const init = usePerlerStore((state) => state.init)
   const upload = usePerlerStore((state) => state.upload)
@@ -150,6 +151,7 @@ export function PerlerPage() {
                 split={split}
                 view={view === 'beads' ? 'beads' : 'compare'}
                 showHoles={showHoles}
+                cropScale={cropScale}
                 onSplitChange={setSplit}
               />
             )

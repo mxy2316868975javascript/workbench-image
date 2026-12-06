@@ -5,9 +5,10 @@ import { Badge, Button, Field, Input, Select } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import {
   buildColorCsv,
+  estimateWorkload,
   getPerlerPalette,
-  PERLER_GRID_PRESETS,
   PERLER_PALETTE_OPTIONS,
+  PERLER_SIZE_PRESETS,
   type PerlerPaletteId,
 } from '@/lib/perler'
 import { useAppStore } from '@/store/appStore'
@@ -58,6 +59,7 @@ function ToggleRow({
 export function SettingsPanel() {
   const config = usePerlerStore((state) => state.config)
   const result = usePerlerStore((state) => state.result)
+  const detail = usePerlerStore((state) => state.detail)
   const updateConfig = usePerlerStore((state) => state.updateConfig)
   const pushToast = useAppStore((state) => state.pushToast)
   const [gridDraft, setGridDraft] = useState(String(config.grid))
@@ -74,6 +76,8 @@ export function SettingsPanel() {
   }
 
   const palette = getPerlerPalette(config.paletteId)
+  const recommendedWorkload = detail ? estimateWorkload(detail.recommendedGrid ** 2) : null
+  const belowRecommended = detail ? config.grid < detail.recommendedGrid : false
 
   const copyColors = async () => {
     if (!result) return
@@ -91,29 +95,85 @@ export function SettingsPanel() {
   return (
     <div className="space-y-5 px-4 py-4">
       <Section title="尺寸与色板" hint="网格越大细节越多，豆子和工作量也越多。">
-        <div className="space-y-1.5">
-          <span className="text-[11px] font-medium text-ink-2">网格尺寸</span>
-          <div className="flex flex-wrap gap-1.5">
-            {PERLER_GRID_PRESETS.map((value) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => updateConfig({ grid: value })}
-                className={cn(
-                  'h-7 cursor-pointer rounded-md border px-2 text-[11px] font-medium transition-colors',
-                  config.grid === value
-                    ? 'border-accent/50 bg-accent-soft text-accent'
-                    : 'border-line bg-subtle/50 text-ink-2 hover:border-ink-3/40 hover:bg-hover hover:text-ink',
-                )}
-              >
-                {value}×{value}
-              </button>
-            ))}
+        <div className="space-y-2">
+          <span className="text-[11px] font-medium text-ink-2">先选用途</span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {PERLER_SIZE_PRESETS.map((preset) => {
+              const beads = preset.grid * preset.grid
+              const workload = estimateWorkload(beads)
+              return (
+                <button
+                  key={preset.grid}
+                  type="button"
+                  onClick={() => updateConfig({ grid: preset.grid })}
+                  className={cn(
+                    'flex cursor-pointer flex-col gap-0.5 rounded-lg border px-2 py-1.5 text-left transition-colors',
+                    config.grid === preset.grid
+                      ? 'border-accent/50 bg-accent-soft text-accent'
+                      : 'border-line bg-subtle/50 text-ink-2 hover:border-ink-3/40 hover:bg-hover hover:text-ink',
+                  )}
+                >
+                  <span className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-semibold">{preset.label}</span>
+                    <span className="text-[10px] tabular-nums">
+                      {preset.grid}×{preset.grid}
+                    </span>
+                  </span>
+                  <span className={cn('text-[10px]', config.grid === preset.grid ? 'text-accent/80' : 'text-ink-3')}>
+                    {beads} 颗 · {workload.label}
+                  </span>
+                </button>
+              )
+            })}
           </div>
+
+          {detail ? (
+            <div
+              className={cn(
+                'rounded-lg border px-2.5 py-2',
+                belowRecommended ? 'border-warn/35 bg-warn-soft' : 'border-success/25 bg-success-soft',
+              )}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className={cn('text-[10px] leading-4', belowRecommended ? 'text-warn' : 'text-success')}>
+                  按当前取景：{detail.label}
+                </p>
+                {belowRecommended ? (
+                  <button
+                    type="button"
+                    onClick={() => updateConfig({ grid: detail.recommendedGrid })}
+                    className="shrink-0 cursor-pointer rounded-md border border-warn/40 bg-warn-soft px-2 py-0.5 text-[10px] font-medium text-warn transition-colors hover:bg-warn/20"
+                  >
+                    改用推荐
+                  </button>
+                ) : (
+                  <Badge tone="success">尺寸合适</Badge>
+                )}
+              </div>
+              {belowRecommended ? (
+                <p className="mt-1 text-[10px] leading-4 text-warn">
+                  当前 {config.grid}×{config.grid} 只有 {config.grid * config.grid} 颗，五官和边缘会丢失；推荐{' '}
+                  {detail.recommendedGrid}×{detail.recommendedGrid}（{detail.recommendedGrid ** 2} 颗 ·{' '}
+                  {recommendedWorkload?.label}）。
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          <p className="text-[10px] leading-4 text-ink-3">
+            16–29 格只适合图标和简笔；照片/人像会自动跳到推荐尺寸，也可以手动改。先用小图试色再放大。
+          </p>
+
+          {config.grid * config.grid >= 4000 ? (
+            <p className="rounded-lg border border-warn/30 bg-warn-soft px-2 py-1.5 text-[10px] leading-4 text-warn">
+              超过 4000 颗，属于多晚的大工程。建议先用 29×29 单板试色，确认效果再放大。
+            </p>
+          ) : null}
+
           <div className="flex items-center gap-2">
             <Input
               type="number"
-              min={24}
+              min={8}
               max={128}
               value={gridDraft}
               aria-label="自定义网格尺寸"
@@ -124,8 +184,53 @@ export function SettingsPanel() {
               }}
               className="h-8 w-24"
             />
-            <span className="text-[11px] text-ink-3">自定义 24–128 格</span>
+            <span className="text-[11px] text-ink-3">自定义 8–128 格</span>
           </div>
+        </div>
+
+        <div className="space-y-2 rounded-xl border border-line bg-subtle/30 p-2.5">
+          <div className="flex items-center justify-between">
+            <label htmlFor="perler-crop" className="text-[11px] font-medium text-ink-2">
+              取景范围
+            </label>
+            <span className="text-[11px] font-semibold tabular-nums text-ink">
+              {Math.round(config.cropScale * 100)}%
+            </span>
+          </div>
+          <input
+            id="perler-crop"
+            type="range"
+            min={40}
+            max={100}
+            step={1}
+            value={Math.round(config.cropScale * 100)}
+            onChange={(event) => updateConfig({ cropScale: Number(event.target.value) / 100 })}
+            className="h-1.5 w-full cursor-pointer accent-accent"
+          />
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { value: 1, label: '全景' },
+              { value: 0.7, label: '主体' },
+              { value: 0.5, label: '特写' },
+            ].map((option) => (
+              <button
+                key={option.label}
+                type="button"
+                onClick={() => updateConfig({ cropScale: option.value })}
+                className={cn(
+                  'h-6 cursor-pointer rounded-md border px-2 text-[10px] transition-colors',
+                  Math.abs(config.cropScale - option.value) < 0.01
+                    ? 'border-accent/50 bg-accent-soft text-accent'
+                    : 'border-line text-ink-3 hover:bg-hover hover:text-ink',
+                )}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[10px] leading-4 text-ink-3">
+            只改取景，不增豆数。钥匙扣/杯垫建议 50–70%，保留脸或主体；大图用 100%。
+          </p>
         </div>
 
         <Field label="拼豆色板" hint={palette.description}>
@@ -205,6 +310,8 @@ export function SettingsPanel() {
                 ['用色', `${result.used.length} 色`],
                 ['成品尺寸', `${result.sizeCm} cm`],
                 ['底板估算', `${result.boardCount} 块`],
+                ['预计工时', result.workload.label],
+                ['难度', result.workload.level],
               ].map(([label, value]) => (
                 <div key={label} className="rounded-lg border border-line bg-subtle/40 px-2.5 py-2">
                   <p className="text-[10px] text-ink-3">{label}</p>
@@ -213,7 +320,8 @@ export function SettingsPanel() {
               ))}
             </div>
             <p className="text-[11px] leading-4 text-ink-3">
-              底板按常见的 29×29 拼板估算；成品尺寸按 {config.beadSizeMm}mm 豆计算。
+              工时含摆豆和熨烫，不含选图；底板按 {result.boardGrid}×{result.boardGrid} 拼板估算，尺寸按{' '}
+              {config.beadSizeMm}mm 豆计算。
             </p>
           </>
         ) : (

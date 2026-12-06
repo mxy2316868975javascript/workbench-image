@@ -8,7 +8,7 @@ import type { PerlerConfig, PerlerResult } from './types.ts'
 
 export function computePerlerResult(source: RgbaImage, config: PerlerConfig): PerlerResult {
   const palette = getPerlerPalette(config.paletteId).colors
-  const rgb = resampleSquare(source, config.grid)
+  const rgb = resampleSquare(source, config.grid, config.cropScale)
   const cells = quantizeGrid(rgb, config.grid, palette, {
     enhance: config.enhance,
     dither: config.dither,

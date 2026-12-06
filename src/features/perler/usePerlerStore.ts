@@ -11,17 +11,20 @@ import {
 import type { PerlerProjectRecord } from '@/lib/db/types'
 import { messageOf } from '@/lib/errors'
 import {
+  analyzePerlerDetail,
   computePerlerResult,
   DEFAULT_PERLER_CONFIG,
   decodePerlerBlob,
   normalizePerlerConfig,
   type PerlerConfig,
+  type PerlerDetail,
   type PerlerResult,
   type PerlerView,
   type PerlerWorkImage,
   preparePerlerFile,
   renderThumbnail,
 } from '@/lib/perler'
+import { useAppStore } from '@/store/appStore'
 
 const CURRENT_KEY = 'workbench-perler-current-v1'
 const SAVE_DEBOUNCE = 600
@@ -36,6 +39,7 @@ interface PerlerStore {
   project: PerlerProjectRecord | null
   config: PerlerConfig
   result: PerlerResult | null
+  detail: PerlerDetail | null
   source: PerlerWorkImage | null
   fileName: string
   view: PerlerView
@@ -167,7 +171,9 @@ export const usePerlerStore = create<PerlerStore>()((set, get) => {
       status: 'empty',
       busy: null,
       project: null,
+      config: { ...DEFAULT_PERLER_CONFIG },
       result: null,
+      detail: null,
       source: null,
       fileName: '',
       view: 'compare',
@@ -195,6 +201,7 @@ export const usePerlerStore = create<PerlerStore>()((set, get) => {
 
     const source = await decodePerlerBlob(loaded.source.blob)
     const result = recompute(source, loaded.project.config)
+    const detail = analyzePerlerDetail(source.imageData, loaded.project.config.cropScale)
     writeCurrentId(loaded.project.id)
     set({
       status: 'ready',
@@ -202,6 +209,7 @@ export const usePerlerStore = create<PerlerStore>()((set, get) => {
       project: loaded.project,
       config: loaded.project.config,
       result,
+      detail,
       source,
       fileName: loaded.source.fileName,
       view: 'compare',
@@ -218,6 +226,7 @@ export const usePerlerStore = create<PerlerStore>()((set, get) => {
     project: null,
     config: { ...DEFAULT_PERLER_CONFIG },
     result: null,
+    detail: null,
     source: null,
     fileName: '',
     view: 'compare',
@@ -265,7 +274,13 @@ export const usePerlerStore = create<PerlerStore>()((set, get) => {
       set({ busy: 'upload', error: null })
       try {
         const prepared = await preparePerlerFile(file)
-        const config = normalizePerlerConfig(get().config)
+        const current = normalizePerlerConfig(get().config)
+        const detail = analyzePerlerDetail(prepared.work.imageData, current.cropScale)
+        // 每次上传都是一件新作品，按这张图的细节重新推荐尺寸；用户随后仍可手动改
+        const config = normalizePerlerConfig({
+          ...current,
+          grid: detail.recommendedGrid,
+        })
         const result = recompute(prepared.work, config)
         const thumb = result ? renderThumbnail(result) : null
         const project = await createPerlerProject({
@@ -288,6 +303,7 @@ export const usePerlerStore = create<PerlerStore>()((set, get) => {
           project,
           config,
           result,
+          detail,
           source: prepared.work,
           fileName: prepared.fileName,
           view: 'compare',
@@ -297,6 +313,9 @@ export const usePerlerStore = create<PerlerStore>()((set, get) => {
           error: null,
           projects: [project, ...state.projects.filter((item) => item.id !== project.id)],
         }))
+        if (config.grid !== current.grid) {
+          useAppStore.getState().pushToast('success', `这张图细节较多，已按推荐改用 ${config.grid}×${config.grid}`)
+        }
       } catch (error) {
         set((state) => ({
           busy: null,
@@ -330,9 +349,13 @@ export const usePerlerStore = create<PerlerStore>()((set, get) => {
     },
 
     updateConfig: (patch) => {
+      const source = get().source
       const config = normalizePerlerConfig({ ...get().config, ...patch })
-      const result = recompute(get().source, config)
-      set({ config, result })
+      const result = recompute(source, config)
+      // 取景变化会改变对“需要多少格”的判断，其他参数不影响细节评估
+      const detail =
+        patch.cropScale !== undefined && source ? analyzePerlerDetail(source.imageData, config.cropScale) : get().detail
+      set({ config, result, detail })
       if (get().project) scheduleSave()
     },
 

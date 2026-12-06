@@ -1,6 +1,6 @@
 /** 拼豆工具的公共类型与配置归一化；不依赖 DOM，可直接被 Node 测试引用。 */
 
-export type PerlerPaletteId = 'essential24' | 'standard36' | 'rich48'
+export type PerlerPaletteId = 'mini12' | 'essential24' | 'standard36' | 'rich48'
 
 export type PerlerBeadSizeMm = 2.6 | 5
 
@@ -20,20 +20,32 @@ export interface PerlerConfig {
   rareMergeMin: number
   /** 预览时是否画豆孔 */
   showBeadHoles: boolean
+  /** 取景范围：1 = 整张正方形，0.7 = 居中裁掉 30% 边缘；小图靠它保留主体 */
+  cropScale: number
 }
 
-export const PERLER_GRID_MIN = 24
+export const PERLER_GRID_MIN = 8
 export const PERLER_GRID_MAX = 128
-export const PERLER_GRID_PRESETS = [32, 50, 64, 80, 96] as const
+
+/** 按实际用途给尺寸，而不是让用户先理解“多少格” */
+export const PERLER_SIZE_PRESETS = [
+  { grid: 16, label: '图标' },
+  { grid: 24, label: '简笔' },
+  { grid: 29, label: '徽章' },
+  { grid: 40, label: '小挂画' },
+  { grid: 58, label: '人像' },
+  { grid: 80, label: '展示画' },
+] as const
 
 export const DEFAULT_PERLER_CONFIG: PerlerConfig = {
-  grid: 64,
-  paletteId: 'standard36',
+  grid: 29,
+  paletteId: 'essential24',
   beadSizeMm: 5,
   enhance: true,
   dither: false,
   rareMergeMin: 4,
   showBeadHoles: true,
+  cropScale: 0.72,
 }
 
 export interface PaletteColor {
@@ -66,8 +78,12 @@ export interface PerlerResult {
   used: UsedColor[]
   total: number
   sizeCm: number
-  /** 按 29×29 标准底板估算的块数 */
+  /** 底板边长：5mm 标准板 29，2.6mm 迷你板 57 */
+  boardGrid: number
+  /** 按对应底板估算的块数 */
   boardCount: number
+  /** 预计工时和难度，给用户一个“这事有多大”的直觉 */
+  workload: PerlerWorkload
 }
 
 export interface PerlerProjectSummary {
@@ -75,7 +91,15 @@ export interface PerlerProjectSummary {
   beads: number
 }
 
-const PALETTE_IDS: PerlerPaletteId[] = ['essential24', 'standard36', 'rich48']
+export type PerlerDifficulty = '入门' | '进阶' | '大工程'
+
+export interface PerlerWorkload {
+  level: PerlerDifficulty
+  /** 例如 “30–60 分钟”，含摆豆和熨烫的粗略估计 */
+  label: string
+}
+
+const PALETTE_IDS: PerlerPaletteId[] = ['mini12', 'essential24', 'standard36', 'rich48']
 
 export function isPerlerPaletteId(value: unknown): value is PerlerPaletteId {
   return typeof value === 'string' && (PALETTE_IDS as string[]).includes(value)
@@ -84,6 +108,11 @@ export function isPerlerPaletteId(value: unknown): value is PerlerPaletteId {
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
   return Math.min(max, Math.max(min, Math.round(value)))
+}
+
+function clampFloat(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+  return Math.min(max, Math.max(min, value))
 }
 
 /** 读取旧记录或用户输入时统一收口，坏字段回退默认值，不阻塞页面。 */
@@ -99,5 +128,7 @@ export function normalizePerlerConfig(raw: unknown): PerlerConfig {
     rareMergeMin: clampInt(record.rareMergeMin, 0, 40, DEFAULT_PERLER_CONFIG.rareMergeMin),
     showBeadHoles:
       typeof record.showBeadHoles === 'boolean' ? record.showBeadHoles : DEFAULT_PERLER_CONFIG.showBeadHoles,
+    // 旧作品没有取景字段时按整图读取，避免升级后图案突然变化
+    cropScale: clampFloat(record.cropScale, 0.4, 1, 1),
   }
 }

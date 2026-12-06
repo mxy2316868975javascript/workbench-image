@@ -62,7 +62,7 @@ export function UploadDropzone({ busy, onFile }: UploadDropzoneProps) {
           </span>
           <span className="text-[11px] text-ink-3">或直接按 Ctrl / ⌘ + V 粘贴</span>
         </span>
-        <span className="block text-[11px] text-ink-3">默认 64 × 64、36 色；生成后可以继续调网格和色板。</span>
+        <span className="block text-[11px] text-ink-3">默认按图片细节推荐尺寸；16–29 格只适合图标和简笔。</span>
       </button>
 
       <input

@@ -128,8 +128,9 @@ export function drawSourceCover(
   y: number,
   width: number,
   height: number,
+  cropScale = 1,
 ): void {
-  const side = Math.min(sourceWidth, sourceHeight)
+  const side = Math.min(sourceWidth, sourceHeight) * Math.min(1, Math.max(0.05, cropScale))
   const sx = (sourceWidth - side) / 2
   const sy = (sourceHeight - side) / 2
   context.drawImage(source, sx, sy, side, side, x, y, width, height)

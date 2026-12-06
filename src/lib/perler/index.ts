@@ -1,3 +1,4 @@
+export { analyzePerlerDetail, type PerlerDetail } from './analyze.ts'
 export {
   exportColorsCsv,
   exportPatternPng,
@@ -25,7 +26,7 @@ export {
   renderPatternSheet,
   renderThumbnail,
 } from './render.ts'
-export { buildColorCsv, buildPerlerResult } from './result.ts'
+export { buildColorCsv, buildPerlerResult, estimateWorkload } from './result.ts'
 export {
   decodePerlerBlob,
   type PerlerWorkImage,
@@ -37,7 +38,7 @@ export {
   normalizePerlerConfig,
   PERLER_GRID_MAX,
   PERLER_GRID_MIN,
-  PERLER_GRID_PRESETS,
+  PERLER_SIZE_PRESETS,
   type PerlerBeadSizeMm,
   type PerlerConfig,
   type PerlerPalette,
@@ -45,5 +46,6 @@ export {
   type PerlerProjectSummary,
   type PerlerResult,
   type PerlerView,
+  type PerlerWorkload,
   type UsedColor,
 } from './types.ts'

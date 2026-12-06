@@ -9,10 +9,11 @@ interface CompareStageProps {
   split: number
   view: 'compare' | 'beads'
   showHoles: boolean
+  cropScale: number
   onSplitChange: (value: number) => void
 }
 
-export function CompareStage({ source, result, split, view, showHoles, onSplitChange }: CompareStageProps) {
+export function CompareStage({ source, result, split, view, showHoles, cropScale, onSplitChange }: CompareStageProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const originalRef = useRef<HTMLCanvasElement | null>(null)
@@ -46,8 +47,8 @@ export function CompareStage({ source, result, split, view, showHoles, onSplitCh
     if (!context) return
     context.setTransform(dpr, 0, 0, dpr, 0, 0)
     context.clearRect(0, 0, size, size)
-    drawSourceCover(context, source.canvas, source.width, source.height, 0, 0, size, size)
-  }, [source, size, dpr])
+    drawSourceCover(context, source.canvas, source.width, source.height, 0, 0, size, size, cropScale)
+  }, [source, size, dpr, cropScale])
 
   useEffect(() => {
     const canvas = beadRef.current

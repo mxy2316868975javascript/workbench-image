@@ -11,9 +11,9 @@ export interface RgbaImage {
  * 把 RGBA 图居中裁成正方形，再缩放到 size×size，返回 RGB（每像素 3 字节）。
  * 用分数重叠权重做面积平均，比最近邻和浏览器 drawImage 更稳定。
  */
-export function resampleSquare(source: RgbaImage, size: number): Uint8ClampedArray {
+export function resampleSquare(source: RgbaImage, size: number, cropScale = 1): Uint8ClampedArray {
   const grid = Math.max(1, Math.round(size))
-  const side = Math.min(source.width, source.height)
+  const side = Math.min(source.width, source.height) * Math.min(1, Math.max(0.05, cropScale))
   const cropX = (source.width - side) / 2
   const cropY = (source.height - side) / 2
   const scale = side / grid
