@@ -50,7 +50,7 @@ export function SaveInspector({ onRequestReset }: { onRequestReset: () => void }
 
       <div className="flex flex-wrap gap-2">
         <Button variant="primary" onClick={() => navigate('/image')} leftIcon={<ArrowRight className="h-3.5 w-3.5" />}>
-          打开生图工作台
+          打开漫画工作台
         </Button>
         <Button variant="ghost" onClick={onRequestReset} leftIcon={<RotateCcw className="h-3.5 w-3.5" />}>
           重新开始

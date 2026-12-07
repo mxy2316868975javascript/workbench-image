@@ -2,6 +2,7 @@
 
 import type { ComicDraft } from '../comic'
 import type { AssetRef, ContentPost, ExportPackage, Template, WorkflowDefinition, WorkflowRun } from '../content/types'
+import type { DrawParams } from '../draw/types'
 import type { PerlerConfig, PerlerProjectSummary } from '../perler/types'
 
 export type { QARecord } from '../content/types'
@@ -176,4 +177,34 @@ export interface PerlerSourceRecord {
   height: number
   fileName: string
   updatedAt: number
+}
+
+export type DrawImageKind = 'result' | 'reference'
+
+/** 独立生图的一次生成：参数、封面缩略图和图片 id 进列表，原图 Blob 单独存。 */
+export interface DrawGenerationRecord {
+  id: string
+  model: string
+  prompt: string
+  negativePrompt: string
+  seed: number | null
+  params: DrawParams
+  /** 360px 左右的 JPEG data URL，历史列表直接显示 */
+  coverThumb: string | null
+  imageIds: string[]
+  referenceIds: string[]
+  elapsedMs: number | null
+  createdAt: number
+}
+
+/** 独立生图的图片 Blob：结果图和参考图共用一张表，用 kind 区分。 */
+export interface DrawImageRecord {
+  id: string
+  generationId: string
+  kind: DrawImageKind
+  blob: Blob
+  mime: string
+  width: number
+  height: number
+  createdAt: number
 }

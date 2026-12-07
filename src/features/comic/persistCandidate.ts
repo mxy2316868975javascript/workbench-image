@@ -5,8 +5,8 @@ import { isQuotaExceeded } from '../../lib/db/storage.ts'
 import type { ComicImageKind, ComicImageRecord } from '../../lib/db/types.ts'
 import { messageOf } from '../../lib/errors.ts'
 import { dataUrlToBlob } from '../../lib/image-data.ts'
+import { downloadImageBlob, readImageSize } from '../../lib/image-source.ts'
 
-const REMOTE_TIMEOUT_MS = 15_000
 const QUOTA_MESSAGE = '本机存储空间不足，图片未保存；请清理空间或导出项目备份后重试。'
 
 export type PersistComicImageFailureCode = 'quota' | 'download' | 'write' | 'invalid'
@@ -48,33 +48,6 @@ function mimeFromUrl(source: string): string {
   return 'image/png'
 }
 
-async function downloadImage(source: string): Promise<Blob> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS)
-  try {
-    const response = await fetch(source, { signal: controller.signal, credentials: 'omit' })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    const blob = await response.blob()
-    if (blob.size === 0) throw new Error('返回内容为空')
-    if (blob.type.startsWith('text/') || blob.type.includes('json')) {
-      throw new Error(`返回的不是图片（${blob.type || '未知类型'}）`)
-    }
-    return blob
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-async function imageSize(blob: Blob): Promise<{ width: number; height: number }> {
-  if (typeof createImageBitmap !== 'function') return { width: 0, height: 0 }
-  const bitmap = await createImageBitmap(blob)
-  try {
-    return { width: bitmap.width, height: bitmap.height }
-  } finally {
-    bitmap.close()
-  }
-}
-
 async function resolveBlob(
   source: string,
   download: (source: string) => Promise<Blob>,
@@ -107,7 +80,7 @@ export async function persistComicImage(
   input: PersistComicImageInput,
   deps: PersistComicImageDeps = {},
 ): Promise<PersistComicImageResult> {
-  const download = deps.download ?? downloadImage
+  const download = deps.download ?? downloadImageBlob
   const write = deps.write ?? putComicImage
   const resolved = await resolveBlob(input.source, download)
   if (!resolved.ok) return { ok: false, code: resolved.code, message: resolved.message }
@@ -118,7 +91,7 @@ export async function persistComicImage(
     let width = 0
     let height = 0
     try {
-      const size = await imageSize(blob)
+      const size = await readImageSize(blob)
       width = size.width
       height = size.height
     } catch {

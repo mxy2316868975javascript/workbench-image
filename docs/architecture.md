@@ -18,6 +18,7 @@ main.tsx
       └─ AppShell         AppRail + Outlet + ActivityPanel + StatusBar + ToastViewport
          ├─ HomePage
          ├─ CharactersPage    /characters
+         ├─ DrawPage          /draw
          ├─ ComicStudioPage   /image
          ├─ PerlerPage        /perler
          ├─ LabPage           /lab
@@ -91,7 +92,7 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 
 ## 数据层
 
-`lib/db/core.ts` 打开 IndexedDB，当前版本 7：
+`lib/db/core.ts` 打开 IndexedDB，当前版本 8：
 
 - `settings`：通用 KV store（无 keyPath，显式 key），保留主题等零散设置。
 - `characters`：角色卡主记录，keyPath `id`，按 `updatedAt` / `nameLower` / `archived` 建索引。
@@ -114,8 +115,10 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 - `qaRecords`：QA 记录，按 `postId` / `checkedAt` 建索引；未审核记录的 `checkedAt` 为 `null`，不进该索引。
 - `perlerProjects`：拼豆作品元数据、参数、摘要和缩略图，按 `updatedAt` 建索引。
 - `perlerSources`：拼豆原图 Blob（归一化到最长边 2048），按 `projectId` 主键。
+- `drawGenerations`：独立生图一次生成的模型、提示词、负向词、seed、参数、封面缩略图和图片 id，按 `createdAt` 建索引。
+- `drawImages`：独立生图的结果图和参考图 Blob，用 `kind` 区分，按 `generationId` 建索引。
 
-v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不需要数据搬运。v6 不新增业务表，按 `STORE_SPECS` 幂等补齐全部 store 和索引，专门修复"版本号已经是 v5、但表或索引不完整"的历史库，避免启动后查询 `contentPosts` 等表时报 object store not found。v7 只新增 `perlerProjects` 和 `perlerSources`，仍由 `ensureSchema` 幂等补齐。图文侧的仓储分散在 `lib/db/contentRepo.ts`、`contentImages.ts`、`workflowRepo.ts`、`exportPackages.ts` 和 `qaRepo.ts`，读取时统一做 sanitize（`sanitizeContentPost`、`sanitizeContentImageRecord`、`sanitizeWorkflowRun`、`sanitizeQARecord` 等），缺字段的旧记录补默认值，不阻塞启动。`contentTemplates` / `contentAssets` 目前只有表结构和类型，没有仓储实现。
+v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不需要数据搬运。v6 不新增业务表，按 `STORE_SPECS` 幂等补齐全部 store 和索引，专门修复"版本号已经是 v5、但表或索引不完整"的历史库，避免启动后查询 `contentPosts` 等表时报 object store not found。v7 只新增 `perlerProjects` 和 `perlerSources`，v8 只新增 `drawGenerations` 和 `drawImages`，仍由 `ensureSchema` 幂等补齐。图文侧的仓储分散在 `lib/db/contentRepo.ts`、`contentImages.ts`、`workflowRepo.ts`、`exportPackages.ts` 和 `qaRepo.ts`，读取时统一做 sanitize（`sanitizeContentPost`、`sanitizeContentImageRecord`、`sanitizeWorkflowRun`、`sanitizeQARecord` 等），缺字段的旧记录补默认值，不阻塞启动。`contentTemplates` / `contentAssets` 目前只有表结构和类型，没有仓储实现。
 
 端点配置不落库：端点和模型只从 env 读，API Key 由代理注入。角色卡仓储在 `lib/characters/repo.ts`，读取时用 `sanitizeCard` 修复旧记录，写入时卡片与图片在同一个事务提交，删除角色卡会一并清掉图片 Blob。
 
@@ -130,7 +133,7 @@ v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不�
 加新表时：
 
 1. 在 `core.ts` 的 `WorkbenchDB` 里声明 store 和索引。
-2. 提升 `DB_VERSION`，在 `upgrade` 里加 `if (oldVersion < N)` 分支。
+2. 提升 `DB_VERSION`；升级走 `ensureSchema` 幂等补齐，不要按版本分支创建表。
 3. 新建对应的 repository 文件，不要在其他地方直接调用 `getDB()`。
 4. 读取时做 sanitize，旧记录或缺字段不能阻塞启动。
 
@@ -144,6 +147,7 @@ v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不�
 | --- | --- |
 | `/` | `pages/HomePage.tsx` |
 | `/characters` | `features/characters/CharactersPage.tsx` |
+| `/draw` | `features/draw/DrawPage.tsx` |
 | `/image` | `features/comic/ComicStudioPage.tsx` |
 | `/perler` | `features/perler/PerlerPage.tsx` |
 | `/lab` | `features/lab/LabPage.tsx` |
@@ -219,6 +223,10 @@ v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不�
 - `pagesFromStoryboard` 按 pageId 保留已选图；草稿只存已选图，不存全部候选。
 - 画布一次渲染一页两格；页面条只切换已应用的分镜页，不做增删/排序/批量导出。`ComicDraft.pages` 是数组，后续加完整页面管理不需要迁移草稿。
 - 角色卡通过 `lib/characters` 的 `buildCharacterPrompt` 和 `getCharacterImage` 导入，不直接依赖 `features/characters`。
+
+### 独立生图（/draw）
+
+`features/draw` 是不依赖漫画/角色上下文的通用生图页。请求由 `lib/draw/request.ts` 的纯函数 `buildDrawRequest` 组装，页面用 `useImageStream` 消费 partial/completed；`features/draw/useDrawStore.ts` 管表单、参考图和历史。结果与参考图 Blob 存在 `drawGenerations` / `drawImages`，保存时生成 360px 封面缩略图并 prune 到最近 24 组；历史详情按需读 Blob 并创建 object URL，切换/卸载时回收。结果图支持“用作参考图”（data URL、blob URL、http URL 统一经 `imageSourceToBlob` 转 Blob），历史里的“基于此图”会取第一张结果作参考图并回填提示词和参数。字段使用 `lib/draw/types.ts` 的 `normalizeDrawForm` 归一化，透明背景配 JPEG 会自动改成 PNG。
 
 ### 创作工作流（/lab）
 

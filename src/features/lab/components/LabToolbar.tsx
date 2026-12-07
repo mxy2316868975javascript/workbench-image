@@ -122,7 +122,7 @@ export function LabToolbar({ onRequestReset, saveState, saveError }: LabToolbarP
               onClick={() => navigate('/image')}
               leftIcon={<ArrowRight className="h-3.5 w-3.5" />}
             >
-              打开生图
+              打开漫画
             </Button>
           ) : null}
 

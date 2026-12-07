@@ -7,6 +7,8 @@ import type {
   ContentImageRecord,
   ContentPostRecord,
   ContentTemplateRecord,
+  DrawGenerationRecord,
+  DrawImageRecord,
   ExportPackageRecord,
   GenerationRecord,
   JobRecord,
@@ -30,6 +32,7 @@ import type {
  * v5 加入图文内容工作台：图文、内容图片、工作流定义与运行、模板、素材、导出包和 QA 记录。
  * v6 起每次升级都幂等补齐对象表和索引；打开连接后自检 schema，版本号已到但缺表/索引时自动升一版修复。
  * v7 加入拼豆作品与拼豆原图两张表。
+ * v8 加入独立生图的生成记录与图片表。
  */
 export interface WorkbenchDB extends DBSchema {
   settings: {
@@ -179,10 +182,24 @@ export interface WorkbenchDB extends DBSchema {
     key: string
     value: PerlerSourceRecord
   }
+  drawGenerations: {
+    key: string
+    value: DrawGenerationRecord
+    indexes: {
+      'by-created': number
+    }
+  }
+  drawImages: {
+    key: string
+    value: DrawImageRecord
+    indexes: {
+      'by-generation': string
+    }
+  }
 }
 
 export const DB_NAME = 'workbench'
-export const DB_VERSION = 7
+export const DB_VERSION = 8
 
 type WorkbenchStoreName =
   | 'settings'
@@ -206,6 +223,8 @@ type WorkbenchStoreName =
   | 'qaRecords'
   | 'perlerProjects'
   | 'perlerSources'
+  | 'drawGenerations'
+  | 'drawImages'
 
 interface StoreSpec {
   name: WorkbenchStoreName
@@ -336,6 +355,16 @@ const STORE_SPECS: StoreSpec[] = [
     indexes: [['by-updated', 'updatedAt']],
   },
   { name: 'perlerSources', options: { keyPath: 'projectId' } },
+  {
+    name: 'drawGenerations',
+    options: { keyPath: 'id' },
+    indexes: [['by-created', 'createdAt']],
+  },
+  {
+    name: 'drawImages',
+    options: { keyPath: 'id' },
+    indexes: [['by-generation', 'generationId']],
+  },
 ]
 
 let dbPromise: Promise<IDBPDatabase<WorkbenchDB>> | null = null

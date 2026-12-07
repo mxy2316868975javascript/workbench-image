@@ -20,7 +20,7 @@ export function StatusBar() {
   const summary = latest ? describeActivity(latest) : null
 
   const isPerler = pathname.startsWith('/perler')
-  const showImageOnly = pathname.startsWith('/characters') || isPerler
+  const showImageOnly = pathname.startsWith('/characters') || pathname.startsWith('/draw') || isPerler
 
   return (
     <footer className="flex h-8 shrink-0 items-center justify-between gap-3 border-t border-line bg-panel/95 px-3 text-[11px] text-ink-3">

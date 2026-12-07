@@ -48,5 +48,7 @@ test('空库直接返回全部表，且不创建空事务', () => {
   assert.equal(calls.transactions, 0)
   assert.equal(gaps.includes('contentPosts'), true)
   assert.equal(gaps.includes('settings'), true)
+  assert.equal(gaps.includes('drawGenerations'), true)
+  assert.equal(gaps.includes('drawImages'), true)
   assert.ok(gaps.length > 10)
 })
