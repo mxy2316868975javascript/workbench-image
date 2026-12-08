@@ -28,23 +28,23 @@ interface SeedDefinition {
 }
 
 const SEEDS: SeedDefinition[] = [
-  { key: 'seed:character:twin-tails:v1', name: '双马尾', image: 'seed/twin-tails.png', build: buildTwinTailsDraft },
+  { key: 'seed:character:twin-tails:v1', name: '双马尾', image: 'seed/twin-tails.webp', build: buildTwinTailsDraft },
   {
     key: 'seed:character:professional-advisor:v1',
     name: '知性顾问',
-    image: 'seed/professional-advisor.png',
+    image: 'seed/professional-advisor.webp',
     build: buildProfessionalAdvisorDraft,
   },
   {
     key: 'seed:character:professional-lead:v1',
     name: '干练主理人',
-    image: 'seed/professional-lead.png',
+    image: 'seed/professional-lead.webp',
     build: buildProfessionalLeadDraft,
   },
   {
     key: 'seed:character:professional-specialist:v1',
     name: '温柔专家',
-    image: 'seed/professional-specialist.png',
+    image: 'seed/professional-specialist.webp',
     build: buildProfessionalSpecialistDraft,
   },
   {
