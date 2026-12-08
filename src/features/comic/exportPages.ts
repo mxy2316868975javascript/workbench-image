@@ -1,39 +1,19 @@
 /** 整册导出：逐页从 comicImages 取图、渲染 1080×1440，再打包成 ZIP。 */
-import type { ComicDraft, ComicPanelDraft, TitleFontConfig } from '@/lib/comic'
-import { titleFontFamily } from '@/lib/comic'
+import type { ComicDraft, TitleFontConfig } from '@/lib/comic'
+import { comicContentHash, isQaConfirmed, titleFontFamily } from '@/lib/comic'
 import { getComicImage } from '@/lib/db/comicImages'
 import { AppError } from '@/lib/errors'
-import { dataUrlToBlob, loadImage } from '@/lib/image-data'
+import { loadImage } from '@/lib/image-data'
 import { buildZip, downloadBlob, type ZipEntry } from '@/lib/zip'
 import { checkPublish, type PublishQaResult } from './publishQa'
 import { PAGE_HEIGHT, PAGE_WIDTH, renderComicCover, renderComicPage } from './render'
+import { canvasToPng, loadPanelImage, prepareTitleFont } from './renderPages'
 
-async function panelBlob(panel: ComicPanelDraft): Promise<Blob | null> {
-  if (panel.selectedImageId) {
-    const record = await getComicImage(panel.selectedImageId)
-    if (record) return record.blob
-  }
-  const source = panel.selectedImage
-  if (!source) return null
-  if (source.startsWith('data:')) {
-    try {
-      return dataUrlToBlob(source)
-    } catch {
-      return null
-    }
-  }
-  try {
-    const response = await fetch(source)
-    return response.ok ? await response.blob() : null
-  } catch {
-    return null
-  }
-}
-
-async function loadPanelImage(panel: ComicPanelDraft): Promise<HTMLImageElement | null> {
-  const blob = await panelBlob(panel)
-  if (!blob) return null
-  const url = URL.createObjectURL(blob)
+async function loadCoverImage(id: string | null): Promise<HTMLImageElement | null> {
+  if (!id) return null
+  const record = await getComicImage(id)
+  if (!record) return null
+  const url = URL.createObjectURL(record.blob)
   try {
     return await loadImage(url)
   } catch {
@@ -41,42 +21,6 @@ async function loadPanelImage(panel: ComicPanelDraft): Promise<HTMLImageElement 
   } finally {
     URL.revokeObjectURL(url)
   }
-}
-
-async function prepareFont(font: TitleFontConfig, text: string): Promise<() => void> {
-  const family = titleFontFamily(font)
-  let face: FontFace | null = null
-  if (font.family === 'custom' && font.customFamily && font.customDataUrl) {
-    try {
-      face = await new FontFace(font.customFamily, `url("${font.customDataUrl}")`).load()
-      document.fonts.add(face)
-    } catch {
-      face = null
-    }
-  }
-  try {
-    await document.fonts.load(`76px "${family}"`, text)
-  } catch {
-    /* 回退字体也能导出 */
-  }
-  return () => {
-    if (face) document.fonts.delete(face)
-  }
-}
-
-function canvasToPng(canvas: HTMLCanvasElement): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        reject(new Error('画布导出失败'))
-        return
-      }
-      blob
-        .arrayBuffer()
-        .then((buffer) => resolve(new Uint8Array(buffer)))
-        .catch(reject)
-    }, 'image/png')
-  })
 }
 
 export interface ExportPagesResult {
@@ -91,7 +35,7 @@ export async function exportComicPages(
   options: { onProgress?: (done: number, total: number) => void } = {},
 ): Promise<ExportPagesResult> {
   const titles = draft.pages.map((page) => `${page.panels[0].title}\n${page.panels[1].title}`).join('\n')
-  const cleanup = await prepareFont(titleFont, titles)
+  const cleanup = await prepareTitleFont(titleFont, titles)
   const entries: ZipEntry[] = []
   const missing: string[] = []
 
@@ -150,24 +94,11 @@ function packageFilename(title: string, date = new Date()): string {
   return `xhs-${slug}-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}.zip`
 }
 
-async function loadCoverImage(id: string | null): Promise<HTMLImageElement | null> {
-  if (!id) return null
-  const record = await getComicImage(id)
-  if (!record) return null
-  const url = URL.createObjectURL(record.blob)
-  try {
-    return await loadImage(url)
-  } catch {
-    return null
-  } finally {
-    URL.revokeObjectURL(url)
-  }
-}
-
 export interface ExportXhsResult {
   blob: Blob
   missing: string[]
   exported: number
+  exportedAt: number
   qa: PublishQaResult
 }
 
@@ -177,7 +108,7 @@ export async function exportXhsPackage(
   titleFont: TitleFontConfig,
   options: { onProgress?: (done: number, total: number) => void; exportedAt?: number } = {},
 ): Promise<ExportXhsResult> {
-  const qa = checkPublish(draft)
+  const qa = checkPublish(draft, { manualConfirmed: isQaConfirmed(draft) })
   if (qa.blockers.length > 0) {
     throw new AppError({
       kind: 'validation',
@@ -185,12 +116,18 @@ export async function exportXhsPackage(
       detail: '请先修复发布页的 QA 问题。',
     })
   }
+  if (!isQaConfirmed(draft)) {
+    throw new AppError({
+      kind: 'validation',
+      message: '发布检查还没有人工确认，先在 QA 节点确认',
+    })
+  }
 
   const total = draft.pages.length + 1
   const titles = [draft.publish.title, ...draft.pages.flatMap((page) => page.panels.map((panel) => panel.title))].join(
     '\n',
   )
-  const cleanup = await prepareFont(titleFont, titles)
+  const cleanup = await prepareTitleFont(titleFont, titles)
   const entries: ZipEntry[] = []
   const missing: string[] = []
 
@@ -236,6 +173,7 @@ export async function exportXhsPackage(
     pageCount: draft.pages.length,
     character: draft.cast[0]?.name ?? null,
     createdAt: exportedAt,
+    exportedAt,
   }
   const manifest = {
     format: 'workbench-xhs-package',
@@ -250,7 +188,16 @@ export async function exportXhsPackage(
       passed: qa.passed,
       blockers: qa.blockers.map((item) => item.id),
       warnings: qa.warnings.map((item) => item.id),
+      manualConfirmedAt: draft.publish.qaConfirmedAt,
+      contentHash: comicContentHash(draft),
     },
+    qaConfirmedAt: draft.publish.qaConfirmedAt,
+  }
+
+  const qaRecord = {
+    ...qa,
+    manualConfirmedAt: draft.publish.qaConfirmedAt,
+    contentHash: comicContentHash(draft),
   }
 
   entries.push(
@@ -258,7 +205,7 @@ export async function exportXhsPackage(
     { path: 'caption.txt', data: publish.caption },
     { path: 'tags.txt', data: publish.tags.map((tag) => `#${tag}`).join('\n') },
     { path: 'publish.json', data: JSON.stringify(publish, null, 2) },
-    { path: 'qa.json', data: JSON.stringify(qa, null, 2) },
+    { path: 'qa.json', data: JSON.stringify(qaRecord, null, 2) },
     { path: 'manifest.json', data: JSON.stringify(manifest, null, 2) },
   )
 
@@ -266,6 +213,7 @@ export async function exportXhsPackage(
     blob: buildZip(entries),
     missing,
     exported: draft.pages.length,
+    exportedAt,
     qa,
   }
 }

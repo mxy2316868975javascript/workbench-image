@@ -150,25 +150,20 @@ export function ComicStudioPage() {
         kind: 'selected',
         source: url,
       })
-      if (saved.ok) nextImageId = saved.record.id
-      else pushToast('error', `选用图保存失败：${saved.message}`)
+      if (!saved.ok) {
+        pushToast('error', `选用图保存失败：${saved.message}`)
+        return
+      }
+      nextImageId = saved.record.id
     }
 
     const previousId = targetPage.panels[slot].selectedImageId
-    updatePanelById(
-      targetPage.id,
-      slot,
-      nextImageId
-        ? { selectedImageId: nextImageId, selectedImage: null }
-        : { selectedImage: url, selectedImageId: null },
-    )
-    if (nextImageId) {
-      if (!imageId) {
-        candidateSession.getState().registerImage(`${projectId}:${targetPage.id}`, slot, url, nextImageId)
-      }
-      if (previousId && previousId !== nextImageId) void updateComicImageKind(previousId, 'candidate')
-      void updateComicImageKind(nextImageId, 'selected')
+    updatePanelById(targetPage.id, slot, { selectedImageId: nextImageId, selectedImage: null })
+    if (!imageId) {
+      candidateSession.getState().registerImage(`${projectId}:${targetPage.id}`, slot, url, nextImageId)
     }
+    if (previousId && previousId !== nextImageId) void updateComicImageKind(previousId, 'candidate')
+    void updateComicImageKind(nextImageId, 'selected')
   }
 
   const guardGeneration = (action: string) => {
@@ -873,8 +868,7 @@ export function ComicStudioPage() {
                   {draft.pages.map((item, index) => {
                     const plan = draft.script.pagePlan.find((entry) => entry.id === item.id)
                     const complete = Boolean(
-                      (item.panels[0].selectedImageId || item.panels[0].selectedImage) &&
-                        (item.panels[1].selectedImageId || item.panels[1].selectedImage),
+                      Boolean(item.panels[0].selectedImageId) && Boolean(item.panels[1].selectedImageId),
                     )
                     return (
                       <button

@@ -9,12 +9,15 @@ import { type CharacterCard, listCharacters } from '@/lib/characters'
 import {
   type ComicDraft,
   type ComicScript,
+  comicContentHash,
   createComicId,
+  isQaConfirmed,
   MAX_NOTE_CAPTION,
   MAX_NOTE_TAGS,
   MAX_NOTE_TITLE,
   MAX_SCRIPT_SOURCE,
   pagesFromStoryboard,
+  panelHasStoredImage,
   type StoryboardPage,
 } from '@/lib/comic'
 import { confirmScriptStep, patchComicScript, storyboardApplyDiff } from '@/lib/comicScriptState'
@@ -34,6 +37,7 @@ import { createPanelFeed } from '../generatePanel'
 import { describeFatalImageError, isFatalImageError } from '../imageError'
 import { generateCover } from '../publish'
 import { checkPublish, type PublishQaCheck } from '../publishQa'
+import { verifyComicPages } from '../renderPages'
 import { generateBeats, generateBrief, generatePagePlan, generatePublishMeta, generateStoryboard } from '../script'
 import {
   diffStoryboard,
@@ -52,6 +56,8 @@ import {
   type ComicNodeRun,
   type ComicRunMap,
   comicNodeHasData,
+  comicNodeNeedsReview,
+  comicNodeRunnable,
   comicNodeStale,
   deriveComicNodes,
   isReviewNode,
@@ -130,7 +136,7 @@ export interface ComicWorkflowPanelProps {
 }
 
 function emptyRun(): ComicNodeRun {
-  return { status: 'done', substep: null, done: null, total: null, error: null, startedAt: null }
+  return { status: 'done', substep: null, done: null, total: null, error: null, startedAt: null, hash: null }
 }
 
 function CoverPreview({ imageId }: { imageId: string | null }) {
@@ -213,7 +219,6 @@ export function ComicWorkflowPanel({
   const pushToast = useAppStore((state) => state.pushToast)
   const [selected, setSelected] = useState<ComicNodeId>('source')
   const [run, setRun] = useState<ComicRunMap>({})
-  const [confirmed, setConfirmed] = useState<Set<ComicNodeId>>(new Set())
   const [url, setUrl] = useState('')
   const [note, setNote] = useState<NoteMeta | null>(null)
   const [tone, setTone] = useState('保留原笔记的摆烂/丧萌感')
@@ -228,7 +233,6 @@ export function ComicWorkflowPanel({
 
   const latest = useRef(draft)
   const runRef = useRef(run)
-  const confirmedRef = useRef(confirmed)
   const abortRef = useRef<AbortController | null>(null)
   const reviewAbortRef = useRef<AbortController | null>(null)
 
@@ -249,9 +253,6 @@ export function ComicWorkflowPanel({
   useEffect(() => {
     runRef.current = run
   }, [run])
-  useEffect(() => {
-    confirmedRef.current = confirmed
-  }, [confirmed])
 
   useEffect(() => {
     if (focusNode) {
@@ -288,28 +289,17 @@ export function ComicWorkflowPanel({
     [apply],
   )
 
-  const nodes = useMemo(() => deriveComicNodes({ draft, run, confirmed }), [draft, run, confirmed])
+  const nodes = useMemo(() => deriveComicNodes({ draft, run }), [draft, run])
   const activeNode = (nodes.find((node) => node.id === selected) ?? nodes[0]) as (typeof nodes)[number]
   const running = nodes.some((node) => node.status === 'running')
   const textConfigured = isEndpointConfigured(ENDPOINTS.text)
   const imageConfigured = isEndpointConfigured(ENDPOINTS.image)
-  const qa = checkPublish(draft)
+  const qa = checkPublish(draft, { manualConfirmed: isQaConfirmed(draft) })
 
   const textCtx = (signal: AbortSignal) => {
     if (!textConfigured) throw new AppError({ kind: 'validation', message: '文本端点未配置，请检查 .env' })
     return { endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' }, model: ENDPOINTS.text.model, signal }
   }
-
-  const invalidateConfirmedReviews = useCallback(() => {
-    setConfirmed((previous) => {
-      if (!previous.has('storyboard') && !previous.has('qa') && !previous.has('export')) return previous
-      const next = new Set(previous)
-      next.delete('storyboard')
-      next.delete('qa')
-      next.delete('export')
-      return next
-    })
-  }, [])
 
   const handleManualReview = useCallback(async () => {
     if (!projectId || !loaded || storageBlocked || running || reviewStatus !== 'idle') return
@@ -360,7 +350,6 @@ export function ComicWorkflowPanel({
     const restored = currentReport?.preFixStoryboard
     if (!restored) return
     updateScript({ storyboard: restored }, 'edit')
-    invalidateConfirmedReviews()
     useStoryboardReviewStore.getState().setReport({
       ...currentReport,
       storyboardHash: storyboardHash(restored),
@@ -370,7 +359,7 @@ export function ComicWorkflowPanel({
     })
     setDiffOpen(false)
     pushToast('success', '已恢复自动修正前的分镜')
-  }, [updateScript, invalidateConfirmedReviews, pushToast])
+  }, [updateScript, pushToast])
 
   const reviewDiff = useMemo(
     () =>
@@ -384,7 +373,7 @@ export function ComicWorkflowPanel({
     const targets = current.pages.flatMap((page, pageIndex) =>
       page.panels
         .map((panel, slot) => ({ pageId: page.id, pageIndex, panel, slot: slot as 0 | 1 }))
-        .filter((item) => !item.panel.selectedImageId && !item.panel.selectedImage),
+        .filter((item) => !panelHasStoredImage(item.panel)),
     )
     const total = targets.length
     if (total === 0) return
@@ -392,7 +381,15 @@ export function ComicWorkflowPanel({
     const failures: string[] = []
     setRun((previous) => ({
       ...previous,
-      pages: { status: 'running', substep: 'generate', done: 0, total, error: null, startedAt: Date.now() },
+      pages: {
+        status: 'running',
+        substep: 'generate',
+        done: 0,
+        total,
+        error: null,
+        startedAt: Date.now(),
+        hash: null,
+      },
     }))
 
     for (const target of targets) {
@@ -494,7 +491,7 @@ export function ComicWorkflowPanel({
       const startedAt = Date.now()
       setRun((previous) => ({
         ...previous,
-        [id]: { status: 'running', substep: 'generate', done: null, total: null, error: null, startedAt },
+        [id]: { status: 'running', substep: 'generate', done: null, total: null, error: null, startedAt, hash: null },
       }))
 
       try {
@@ -544,7 +541,6 @@ export function ComicWorkflowPanel({
               current.cast.map((member) => member.name),
             )
             updateScript({ storyboard }, 'generated')
-            invalidateConfirmedReviews()
             const rawHash = storyboardHash(storyboard)
 
             setRun((previous) => ({
@@ -573,7 +569,6 @@ export function ComicWorkflowPanel({
               if (review.fixedCount > 0) {
                 if (storyboardHash(latest.current.script.storyboard) === rawHash) {
                   updateScript({ storyboard: review.storyboard }, 'generated')
-                  invalidateConfirmedReviews()
                 } else {
                   applied = {
                     ...review,
@@ -700,9 +695,33 @@ export function ComicWorkflowPanel({
               ...previous,
               layout: { ...(previous.layout ?? emptyRun()), status: 'running', substep: 'render' },
             }))
-            if (!current.pages.every((page) => page.panels.every((panel) => panel.selectedImageId))) {
+            if (!current.pages.every((page) => page.panels.every((panel) => panelHasStoredImage(panel)))) {
               throw new AppError({ kind: 'validation', message: '还有画格没有选图，先完成内页生成' })
             }
+            const verified = await verifyComicPages(current, current.titleFont, {
+              onProgress: (done, total) =>
+                setRun((previous) => ({
+                  ...previous,
+                  layout: { ...(previous.layout ?? emptyRun()), status: 'running', substep: 'render', done, total },
+                })),
+            })
+            if (verified.missing.length > 0) {
+              throw new AppError({
+                kind: 'validation',
+                message: `第 ${verified.missing.join('、')} 页缺图或图片无法读取`,
+              })
+            }
+            setRun((previous) => ({
+              ...previous,
+              layout: {
+                ...(previous.layout ?? emptyRun()),
+                status: 'running',
+                substep: 'render',
+                done: verified.rendered,
+                total: current.pages.length,
+                hash: comicContentHash(current),
+              },
+            }))
             break
           }
           case 'qa': {
@@ -710,7 +729,17 @@ export function ComicWorkflowPanel({
               ...previous,
               qa: { ...(previous.qa ?? emptyRun()), status: 'running', substep: 'rules' },
             }))
-            const result = checkPublish(current)
+            if (!current.pages.every((page) => page.panels.every((panel) => panelHasStoredImage(panel)))) {
+              throw new AppError({ kind: 'validation', message: '还有画格没有选图，先完成内页生成' })
+            }
+            const verified = await verifyComicPages(current, current.titleFont)
+            if (verified.missing.length > 0) {
+              throw new AppError({
+                kind: 'validation',
+                message: `第 ${verified.missing.join('、')} 页缺图或图片无法读取`,
+              })
+            }
+            const result = checkPublish(current, { manualConfirmed: isQaConfirmed(current) })
             if (result.blockers.length > 0) {
               throw new AppError({
                 kind: 'validation',
@@ -763,7 +792,6 @@ export function ComicWorkflowPanel({
       pushToast,
       textConfigured,
       updateScript,
-      invalidateConfirmedReviews,
     ],
   )
 
@@ -775,17 +803,21 @@ export function ComicWorkflowPanel({
         setSelected(id)
         return
       }
-      const hasData = comicNodeHasData(id, latest.current)
+      const hasData = comicNodeHasData(id, latest.current, runRef.current)
       if (hasData && comicNodeStale(id, latest.current)) {
         setSelected(id)
         return
       }
       if (hasData) {
-        if (isReviewNode(id) && !confirmedRef.current.has(id)) {
+        if (comicNodeNeedsReview(id, latest.current)) {
           setSelected(id)
           return
         }
         continue
+      }
+      if (!comicNodeRunnable(id, latest.current)) {
+        setSelected(id)
+        return
       }
       const result = await runNode(id)
       if (result !== 'done') {
@@ -817,7 +849,6 @@ export function ComicWorkflowPanel({
         script: { ...confirmScriptStep(current.script, 'storyboard'), storyboardReviewedHash: hash },
       }))
       setPendingStoryboard(null)
-      setConfirmed((previous) => new Set(previous).add('storyboard'))
       setSelected('storyboard')
     },
     [apply],
@@ -836,13 +867,24 @@ export function ComicWorkflowPanel({
         applyStoryboard(storyboard)
         return
       }
+      if (id === 'qa') {
+        apply((current) => ({
+          ...current,
+          publish: {
+            ...current.publish,
+            qaConfirmedAt: Date.now(),
+            qaConfirmedHash: comicContentHash(current),
+          },
+        }))
+        setSelected(id)
+        return
+      }
       if (comicNodeStale(id, latest.current)) {
         apply((current) => ({
           ...current,
           script: confirmScriptStep(current.script, id as 'brief' | 'beats' | 'pagePlan' | 'storyboard'),
         }))
       }
-      setConfirmed((previous) => new Set(previous).add(id))
       setSelected(id)
     },
     [apply, applyStoryboard],
@@ -858,7 +900,6 @@ export function ComicWorkflowPanel({
   const reset = useCallback(() => {
     abortRef.current?.abort()
     setRun({})
-    setConfirmed(new Set())
     setSelected('source')
   }, [])
 
@@ -900,10 +941,12 @@ export function ComicWorkflowPanel({
     if (!projectId || exporting) return
     setExporting(true)
     try {
-      const result = await downloadXhsPackage(latest.current, latest.current.titleFont)
-      setRun((previous) => ({
-        ...previous,
-        export: { status: 'done', substep: null, done: 1, total: 1, error: null, startedAt: Date.now() },
+      const exportedDraft = latest.current
+      const result = await downloadXhsPackage(exportedDraft, exportedDraft.titleFont)
+      const exportedHash = comicContentHash(exportedDraft)
+      apply((current) => ({
+        ...current,
+        publish: { ...current.publish, exportedAt: result.exportedAt, exportedHash },
       }))
       pushToast('success', `已导出 ${result.exported} 页小红书发布包`)
     } catch (error) {
@@ -911,9 +954,10 @@ export function ComicWorkflowPanel({
     } finally {
       setExporting(false)
     }
-  }, [exporting, projectId, pushToast])
+  }, [apply, exporting, projectId, pushToast])
 
-  const hasSelectedData = comicNodeHasData(selected, draft)
+  const hasSelectedData = comicNodeHasData(selected, draft, run)
+  const canConfirmSelected = comicNodeNeedsReview(selected, draft) || comicNodeStale(selected, draft)
   const canRunSelected =
     loaded &&
     !storageBlocked &&
@@ -1182,7 +1226,7 @@ export function ComicWorkflowPanel({
               variant="primary"
               loading={exporting}
               onClick={() => void handleExport()}
-              disabled={!qa.passed}
+              disabled={!qa.passed || !isQaConfirmed(draft)}
             >
               导出发布包
             </Button>
@@ -1434,14 +1478,14 @@ export function ComicWorkflowPanel({
                 {selected === 'source' ? '保存并检查' : hasSelectedData ? '重新生成' : '运行本步'}
               </Button>
             ) : null}
-            {isReviewNode(selected) && hasSelectedData && !confirmed.has(selected) ? (
+            {canConfirmSelected ? (
               <Button
                 size="sm"
                 variant="secondary"
                 onClick={() => confirmNode(selected)}
                 leftIcon={<Check className="h-3.5 w-3.5" />}
               >
-                确认并继续
+                {comicNodeNeedsReview(selected, draft) ? '确认并继续' : '确认保留现稿'}
               </Button>
             ) : null}
             {selected === 'export' ? (
@@ -1451,7 +1495,7 @@ export function ComicWorkflowPanel({
                 className="flex-1"
                 loading={exporting}
                 onClick={() => void handleExport()}
-                disabled={!qa.passed}
+                disabled={!qa.passed || !isQaConfirmed(draft)}
               >
                 导出发布包
               </Button>

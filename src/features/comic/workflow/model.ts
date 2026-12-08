@@ -17,7 +17,9 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import type { ComicDraft } from '@/lib/comic'
+import { comicContentHash, isExportCurrent, isQaConfirmed, panelHasStoredImage, publishMetaIssues } from '@/lib/comic'
 import { checkPublish, type PublishQaResult } from '../publishQa'
+import { storyboardHash } from '../storyboardQa'
 
 export const COMIC_NODE_IDS = [
   'source',
@@ -183,7 +185,7 @@ export const COMIC_NODE_DEFINITIONS: Record<ComicNodeId, ComicNodeDefinition> = 
     position: { x: 384, y: 600 },
     handles: { target: 'right', source: 'left' },
     substeps: [sub('package', '打包 ZIP'), sub('download', '下载发布包')],
-    review: true,
+    review: false,
   },
   done: {
     id: 'done',
@@ -237,6 +239,8 @@ export interface ComicNodeRun {
   total: number | null
   error: string | null
   startedAt: number | null
+  /** 本次运行校验过的内容版本；layout 用它判断草稿是否已变化。 */
+  hash: string | null
 }
 
 export interface ComicNodeSubstep extends ComicNodeSubstepDefinition {
@@ -258,7 +262,7 @@ export interface ComicNodeView {
 
 export type ComicRunMap = Partial<Record<ComicNodeId, ComicNodeRun>>
 
-const REVIEW_NODES = new Set<ComicNodeId>(['storyboard', 'qa', 'export'])
+const REVIEW_NODES = new Set<ComicNodeId>(['storyboard', 'qa'])
 
 export function isReviewNode(id: ComicNodeId): boolean {
   return REVIEW_NODES.has(id)
@@ -302,13 +306,13 @@ function hasStoryboard(draft: ComicDraft): boolean {
 }
 
 function hasPublishMeta(draft: ComicDraft): boolean {
-  return Boolean(draft.publish.title.trim() && draft.publish.caption.trim() && draft.publish.tags.length > 0)
+  return publishMetaIssues(draft.publish).length === 0
 }
 
 function pageProgress(draft: ComicDraft): { done: number; total: number } {
   const total = draft.pages.length * 2
   const done = draft.pages.reduce(
-    (sum, page) => sum + page.panels.filter((panel) => Boolean(panel.selectedImageId || panel.selectedImage)).length,
+    (sum, page) => sum + page.panels.filter((panel) => panelHasStoredImage(panel)).length,
     0,
   )
   return { done, total }
@@ -342,13 +346,13 @@ function canRun(id: ComicNodeId, draft: ComicDraft, qa: PublishQaResult): boolea
     case 'qa':
       return pagesDone(draft)
     case 'export':
-      return qa.passed
+      return qa.passed && isQaConfirmed(draft)
     case 'done':
-      return qa.passed
+      return isExportCurrent(draft)
   }
 }
 
-function dataDone(id: ComicNodeId, draft: ComicDraft, qa: PublishQaResult): boolean {
+function dataDone(id: ComicNodeId, draft: ComicDraft, qa: PublishQaResult, layoutDone: boolean): boolean {
   switch (id) {
     case 'source':
       return hasSource(draft) && hasCast(draft)
@@ -367,17 +371,17 @@ function dataDone(id: ComicNodeId, draft: ComicDraft, qa: PublishQaResult): bool
     case 'pages':
       return pagesDone(draft)
     case 'layout':
-      return pagesDone(draft)
+      return layoutDone
     case 'qa':
       return qa.passed
     case 'export':
-      return false
+      return isExportCurrent(draft)
     case 'done':
-      return false
+      return isExportCurrent(draft)
   }
 }
 
-function summaryOf(id: ComicNodeId, draft: ComicDraft, qa: PublishQaResult): string {
+function summaryOf(id: ComicNodeId, draft: ComicDraft, qa: PublishQaResult, layoutDone: boolean): string {
   const pages = pageProgress(draft)
   switch (id) {
     case 'source':
@@ -402,28 +406,26 @@ function summaryOf(id: ComicNodeId, draft: ComicDraft, qa: PublishQaResult): str
     case 'pages':
       return `${pages.done}/${pages.total} 格已选图`
     case 'layout':
-      return `${draft.pages.length} 页成页`
+      return layoutDone ? `${draft.pages.length} 页已校验` : `${draft.pages.length} 页待校验`
     case 'qa':
-      return qa.blockers.length
-        ? `${qa.blockers.length} 个阻断`
-        : qa.warnings.length
-          ? `${qa.warnings.length} 个提醒`
-          : '通过'
+      if (qa.blockers.length) return `${qa.blockers.length} 个阻断`
+      if (!isQaConfirmed(draft)) return '待人工确认'
+      return qa.warnings.length ? `${qa.warnings.length} 个提醒` : '通过'
     case 'export':
-      return draft.publish.title ? '等待导出' : '等待发布文案'
+      return isExportCurrent(draft) ? '已导出' : '等待导出'
     case 'done':
-      return '完成'
+      return isExportCurrent(draft) ? '完成' : '等待导出'
   }
 }
 
-function substepsOf(id: ComicNodeId, draft: ComicDraft, qa: PublishQaResult): ComicNodeSubstep[] {
+function substepsOf(id: ComicNodeId, draft: ComicDraft, qa: PublishQaResult, layoutDone: boolean): ComicNodeSubstep[] {
   const definition = COMIC_NODE_DEFINITIONS[id]
   const pages = pageProgress(draft)
   const mark = (done: boolean): ComicSubstepStatus => (done ? 'success' : 'pending')
   const statusFor = (substepId: string): ComicSubstepStatus => {
     switch (id) {
       case 'source':
-        if (substepId === 'character') return mark(hasCast(draft))
+        if (substepId === 'character') return mark(Boolean(draft.cast[0]?.cardId))
         if (substepId === 'source') return mark(hasSource(draft))
         return mark(hasCast(draft) && hasSource(draft))
       case 'brief':
@@ -443,13 +445,14 @@ function substepsOf(id: ComicNodeId, draft: ComicDraft, qa: PublishQaResult): Co
         if (substepId === 'generate') return mark(pages.done > 0)
         return mark(pages.done >= pages.total && pages.total > 0)
       case 'layout':
-        return mark(pages.done >= pages.total && pages.total > 0)
+        return mark(layoutDone)
       case 'qa':
-        return mark(qa.passed)
+        if (substepId === 'rules') return mark(qa.passed)
+        return mark(isQaConfirmed(draft))
       case 'export':
-        return 'pending'
+        return mark(isExportCurrent(draft))
       case 'done':
-        return 'pending'
+        return mark(isExportCurrent(draft))
     }
   }
   return definition.substeps.map((substep) => ({
@@ -468,30 +471,41 @@ export function comicNodeStale(id: ComicNodeId, draft: ComicDraft): boolean {
   return Boolean(draft.script.stale?.[id as 'brief' | 'beats' | 'pagePlan' | 'storyboard'])
 }
 
+/** 节点当前是否可以执行；一键运行用它阻止跳过发布文案等前置条件。 */
+export function comicNodeRunnable(id: ComicNodeId, draft: ComicDraft): boolean {
+  return canRun(id, draft, checkPublish(draft))
+}
+
+/** 已有产出但需要人工确认的节点；hash 不匹配时自动回到待确认。 */
+export function comicNodeNeedsReview(id: ComicNodeId, draft: ComicDraft, qa = checkPublish(draft)): boolean {
+  if (id === 'storyboard') {
+    return hasStoryboard(draft) && draft.script.storyboardReviewedHash !== storyboardHash(draft.script.storyboard)
+  }
+  if (id === 'qa') return qa.passed && !isQaConfirmed(draft)
+  return false
+}
+
 export interface DeriveComicNodesInput {
   draft: ComicDraft
   run: ComicRunMap
-  confirmed: ReadonlySet<ComicNodeId>
 }
 
 /** 从草稿 + 运行态推导节点视图；draft 数据是完成态，run 只覆盖进行中/失败。 */
-export function deriveComicNodes({ draft, run, confirmed }: DeriveComicNodesInput): ComicNodeView[] {
+export function deriveComicNodes({ draft, run }: DeriveComicNodesInput): ComicNodeView[] {
   const qa = checkPublish(draft)
+  const layoutDone = run.layout?.status === 'done' && run.layout.hash === comicContentHash(draft)
   return COMIC_NODE_IDS.map((id) => {
     const definition = COMIC_NODE_DEFINITIONS[id]
     const current = run[id]
-    const done = dataDone(id, draft, qa)
+    const done = dataDone(id, draft, qa, layoutDone)
     const runnable = canRun(id, draft, qa)
+    const needsReview = comicNodeNeedsReview(id, draft, qa)
     let status: ComicNodeStatus = 'idle'
 
     if (current?.status === 'running') status = 'running'
     else if (current?.status === 'error') status = 'error'
     else if (current?.status === 'aborted') status = 'warning'
-    else if (current?.status === 'done' && !done) status = 'success'
-    else if (id === 'qa' && !qa.passed) status = 'error'
-    else if (id === 'qa' && qa.warnings.length > 0)
-      status = done ? (confirmed.has('qa') ? 'warning' : 'ready') : 'ready'
-    else if (done && definition.review && !confirmed.has(id)) status = 'ready'
+    else if (done && needsReview) status = 'ready'
     else if (done) status = 'success'
     else if (runnable) status = 'ready'
 
@@ -501,8 +515,8 @@ export function deriveComicNodes({ draft, run, confirmed }: DeriveComicNodesInpu
       id,
       definition,
       status,
-      summary: summaryOf(id, draft, qa),
-      substeps: substepsOf(id, draft, qa).map((substep) =>
+      summary: summaryOf(id, draft, qa, layoutDone),
+      substeps: substepsOf(id, draft, qa, layoutDone).map((substep) =>
         current?.status === 'running' && current.substep === substep.id ? { ...substep, status: 'running' } : substep,
       ),
       error: current?.status === 'error' ? current.error : null,
@@ -516,6 +530,9 @@ export function deriveComicNodes({ draft, run, confirmed }: DeriveComicNodesInpu
 }
 
 /** 节点产出是否已经在草稿里；一键运行时用来跳过已完成节点。 */
-export function comicNodeHasData(id: ComicNodeId, draft: ComicDraft): boolean {
-  return dataDone(id, draft, checkPublish(draft))
+export function comicNodeHasData(id: ComicNodeId, draft: ComicDraft, run: ComicRunMap = {}): boolean {
+  if (id === 'layout') {
+    return run.layout?.status === 'done' && run.layout.hash === comicContentHash(draft)
+  }
+  return dataDone(id, draft, checkPublish(draft), false)
 }
