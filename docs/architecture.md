@@ -162,12 +162,7 @@ v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不�
 
 ## 网络与错误
 
-`lib/http.ts` 的 `fetchJson` 统一处理：
-
-- 15 秒超时（AbortController）
-- 非 2xx 抛 `AppError`，读取 `error.message` 或 HTML 错误页的标题
-- 非 JSON 响应给出明确提示
-- 网络失败与超时分别归类
+`lib/http.ts` 的 `readErrorDetail` 从非 2xx 响应里提取可读错误：优先取 OpenAI 兼容的 `error.message`，网关返回 HTML 错误页时只保留标题。请求本身的超时、非 JSON 响应和网络失败由 `lib/openai/transport.ts` 统一处理。
 
 `lib/errors.ts` 定义 `AppError`（kind: network / http / timeout / aborted / storage / validation / unknown）和 `messageOf`。
 
@@ -191,7 +186,7 @@ v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不�
 约定：
 
 - 端点显式传入 `{ baseUrl, apiKey, headers? }`，不读全局配置，也不依赖 store；应用里 `apiKey` 传空，由代理注入。
-- `fetchJson` 只用于短请求；长连接走 `postEventStream` 或 `postFormStream`，默认 30 秒连接超时、60 秒空闲超时。
+- 长连接走 `postEventStream` 或 `postFormStream`，默认 30 秒连接超时、60 秒空闲超时。
 - 用户取消与超时分开：取消抛 `aborted`，连接/空闲超时抛 `timeout`，非 2xx 抛 `http`。
 - 端点返回非 SSE（整段 JSON）时按单次结果处理；返回 HTML 网关错误页时只提取标题。
 - 值为 `undefined` 的字段不下发；`extra` 最后合并，可覆盖默认请求体。
@@ -285,7 +280,7 @@ v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不�
 - `PanelSpec` 存场景、角色 id、动作、表情、道具、背景、构图、文字区、负向词、尺寸，以及 `selectedImageId` / `candidateImageIds` / `status` / `error`。画面只画无字场景，文字由 `TextBlock` 在渲染层叠加。
 - `WorkflowDefinition` 是固定的 9 节点、8 条边：开始 → 剧本 → 页面规划 → 画面脚本 → 画面生成 → 排版 → QA → 导出 → 完成。`WorkflowRun` 存每个节点的 `status`、起止时间、摘要和错误，`currentNodeId` 指向当前节点。定义和运行分别落 `workflowDefinitions` / `workflowRuns`，同一篇图文复用一个当前版本的运行记录。
 
-`WorkbenchApi` 是 UI 与外部能力的唯一接口：列出/读取/保存/新建图文、角色选项、剧本/规划/脚本/单格图、选图、排版、QA、导出和 `runWorkflow`。`useWorkbenchStore` 的默认实现全部抛“尚未接入”，`main.tsx` 启动时调用 `installWorkbenchApi()` → `configureWorkbenchApi(workbenchApi)` 注入真实实现；组件不直接访问 IndexedDB、模型端点或导出模块。
+`WorkbenchApi` 是 UI 与外部能力的唯一接口：列出/读取/保存/新建图文、角色选项、剧本/规划/脚本/单格图、选图、排版、QA、导出和 `runWorkflow`。`useWorkbenchStore` 的默认实现全部抛“尚未接入”，`features/workbench/index.ts` 被 `/posts` 懒加载时调用 `installWorkbenchApi()` → `configureWorkbenchApi(workbenchApi)` 注入真实实现；组件不直接访问 IndexedDB、模型端点或导出模块。安装点放在路由边界而不是 `main.tsx`，是为了让内容生产引擎不进入首屏包。
 
 Runner 约定：
 
@@ -338,7 +333,7 @@ QA 与导出：
 | Zustand 而不是手写 store | 省掉 subscribe / selector / equality 样板，便于按领域拆分 |
 | createHashRouter | 静态部署零配置；以后需要干净 URL 再换 |
 | 端点只读 env | 端点、模型、Key 都由 `.env` 管理，避免页面状态和多来源；baseUrl/model 用 define 注入，Key 只在代理里注入 |
-| 暂不引入测试框架 | 本轮只验证工具链和壳；测试在第一个业务接入时补 |
+| 测试用 Node 内置 runner | 纯逻辑测试不需要浏览器环境，`pnpm test:workflows` 直接跑 `*.test.mjs` |
 | 不做生产 relay | 纯静态部署没有同源转发；开发/预览用 Vite proxy 按 `RELAY_TARGET*` 转发并注入 Key |
 | 标题在应用内排版 | 图片模型画中文不可控；文字层可以改字不改图，导出时再合成 |
 | 参考图默认走 `/images/edits` | 角色一致性靠参考图；只接受 JSON image 的中转用 `VITE_IMAGE_REF_MODE=generations` 兜底 |

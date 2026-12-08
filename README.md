@@ -229,7 +229,7 @@ const result = await chatText(
 src/
   app/          应用壳、路由、全局弹窗与 Provider
   components/   UI primitives
-  features/     业务模块：characters、comic、lab 和 workbench
+  features/     业务模块：characters、comic、draw、lab、perler、workbench
   hooks/        React 图片流消费 hook
   pages/        首页与 404
   store/        跨模块的 Zustand store：主题、弹窗、toast
@@ -247,9 +247,17 @@ src/
 
 ## 文档
 
+- [架构与扩展约定](docs/architecture.md)
 - [工作流实现方案与交互验收](docs/workflow-interactions.md)
 - [图文内容工作台 PRD](docs/prd-content-production.md)
-- [架构与扩展约定](docs/architecture.md)
+- [图片预览组件用法](docs/image-viewer-usage.md)
+
+### 归档
+
+已完成或仅作历史参考的设计稿：
+
+- [图片预览组件需求文档](docs/archive/image-viewer-requirements.md)（P0/P1 已实现）
+- [Dify 式工作流适配分析](docs/archive/workflow-dify-analysis.md)（v0.1 分析稿，工作流已上线）
 
 ## 许可
 
