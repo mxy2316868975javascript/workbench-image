@@ -3,6 +3,7 @@
  * 运行时只负责节点顺序与状态；模型调用由集成层注册的执行器完成。
  */
 
+import { AppError } from '../../errors.ts'
 import type {
   ContentPost,
   NodeResult,
@@ -94,6 +95,22 @@ function finiteOrNull(value: unknown): number | null {
 function errorMessage(cause: unknown): string {
   if (cause instanceof Error && cause.message) return cause.message
   return '节点执行失败'
+}
+
+/** 把异常整理成结构化错误结果，保证节点详情能展示具体字段而不是只有一行文案。 */
+function errorOutput(cause: unknown): Record<string, unknown> {
+  if (cause instanceof AppError) {
+    return {
+      kind: cause.kind,
+      ...(cause.status !== undefined ? { status: cause.status } : {}),
+      message: cause.message,
+      ...(cause.detail ? { detail: cause.detail } : {}),
+    }
+  }
+  if (cause instanceof Error) {
+    return { name: cause.name, message: cause.message }
+  }
+  return { message: String(cause) }
 }
 
 function createIdleNodeState(): WorkflowNodeState {
@@ -192,6 +209,7 @@ export function applyWorkflowEvent(run: WorkflowRun, event: WorkflowEvent): Work
           startedAt: at,
           finishedAt: null,
           error: null,
+          output: null,
           summary: event.summary ?? current?.summary ?? '',
         }),
       }
@@ -501,8 +519,9 @@ export async function runNextNode(input: RunNextNodeInput): Promise<RunNextNodeR
   if (!executor) {
     const message = missingExecutorMessage(node)
     emit({ type: 'node/start', nodeId: node.id, at: readClock(input.now) })
-    emit({ type: 'node/error', nodeId: node.id, message, at: readClock(input.now) })
-    return done(node.id, { status: 'error', error: message })
+    const output = { kind: 'missing_executor', message }
+    emit({ type: 'node/error', nodeId: node.id, message, output, at: readClock(input.now) })
+    return done(node.id, { status: 'error', error: message, output })
   }
 
   emit({ type: 'node/start', nodeId: node.id, at: readClock(input.now) })
@@ -529,7 +548,7 @@ export async function runNextNode(input: RunNextNodeInput): Promise<RunNextNodeR
     result = raw
   } catch (cause) {
     const message = input.signal?.aborted ? '运行已取消' : errorMessage(cause)
-    result = { status: 'error', error: message }
+    result = { status: 'error', error: message, output: errorOutput(cause) }
   }
 
   const finishedAt = readClock(input.now)
@@ -557,7 +576,14 @@ export async function runNextNode(input: RunNextNodeInput): Promise<RunNextNodeR
       return done(node.id, result)
     case 'error': {
       const message = result.error ?? result.summary ?? '节点运行失败'
-      emit({ type: 'node/error', nodeId: node.id, message, summary: result.summary, at: finishedAt })
+      emit({
+        type: 'node/error',
+        nodeId: node.id,
+        message,
+        summary: result.summary,
+        output: result.output,
+        at: finishedAt,
+      })
       return done(node.id, result)
     }
     case 'warning':

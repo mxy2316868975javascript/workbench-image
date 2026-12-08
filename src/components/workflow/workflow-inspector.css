@@ -1,0 +1,70 @@
+/* 检查器共享外壳：头部、分区和子步骤时间线。 */
+
+.wf-inspector-header {
+  position: relative;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  background: radial-gradient(120% 140% at 0% 0%, rgb(255 255 255 / 0.035), transparent 55%), var(--bg-panel);
+}
+
+.wf-inspector-section--bordered {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+/* ── 子步骤时间线 ─────────────────────────────────────────────
+   轴线固定在 20px 标记列的正中；线从标记底边落到下一行标记顶边。 */
+.wf-substeps {
+  display: flex;
+  flex-direction: column;
+}
+
+.wf-substep {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  column-gap: 12px;
+}
+
+.wf-substep__axis {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+.wf-substep__rail {
+  position: absolute;
+  top: 20px;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--border);
+  transform: translateX(-50%);
+}
+
+.wf-substep__rail.is-done {
+  background: color-mix(in srgb, var(--success) 45%, var(--border));
+}
+
+.wf-substep__rail.is-running {
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--info) 70%, transparent), var(--border));
+}
+
+.wf-substep__marker {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-width: 1px;
+  border-radius: 9999px;
+}
+
+.wf-substep__marker.is-running {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 10%, transparent);
+}
+
+.wf-substep__body {
+  min-width: 0;
+  padding-top: 2px;
+}

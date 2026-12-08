@@ -54,14 +54,14 @@ export async function createProject(
     name: name.trim().slice(0, 80) || '未命名项目',
     createdAt: now,
     updatedAt: now,
-    coverImageId: firstSelectedImageId(projectDraft),
+    coverImageId: projectDraft.publish.coverImageId ?? firstSelectedImageId(projectDraft),
     archived: 0,
     schemaVersion: PROJECT_SCHEMA_VERSION,
   }
   const record: ProjectDraftRecord = {
     projectId: id,
     draft: projectDraft,
-    position: position ?? { tab: 'script', pageId: firstPageId },
+    position: position ?? { tab: 'flow', pageId: firstPageId },
     updatedAt: now,
   }
 

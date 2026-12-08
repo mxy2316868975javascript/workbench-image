@@ -2,12 +2,12 @@ import { ArrowRight, Play, RotateCcw, Sparkles, Square } from 'lucide-react'
 import { motion } from 'motion/react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Badge, Button } from '@/components/ui'
+import { Elapsed } from '@/components/workflow/Elapsed'
 import { cn } from '@/lib/cn'
 import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
 import { canGenerateStoryboard, getContentPages, useLabFlowStore } from '../useLabFlowStore'
 import type { LabSessionSaveState } from '../useLabSession'
 import { LAB_NODE_DEFINITIONS } from '../workflow/definitions'
-import { Elapsed } from '../workflow/Elapsed'
 import { StatusDot } from '../workflow/StatusDot'
 
 interface LabToolbarProps {

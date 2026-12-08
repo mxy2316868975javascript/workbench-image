@@ -36,6 +36,7 @@ export function draftFromCard(card: CharacterCard): CharacterDraft {
     style: card.style,
     locks: [...card.locks],
     flexible: card.flexible || DEFAULT_FLEXIBLE,
+    acting: card.acting ?? '',
     notes: card.notes,
     tags: [...card.tags],
     shots: card.shots.map((shot) => ({ ...shot, referenceIds: [...shot.referenceIds] })),
@@ -157,6 +158,7 @@ export function normalizeDraft(draft: CharacterDraft): CharacterDraft {
     style: draft.style.trim(),
     locks: uniqueStrings(draft.locks.map((item) => item.trim()).filter(Boolean)),
     flexible: draft.flexible.trim(),
+    acting: (draft.acting ?? '').trim(),
     notes: draft.notes.trim(),
     tags: uniqueStrings(draft.tags.map((item) => item.trim()).filter(Boolean)),
     shots: draft.shots.map((shot) => ({

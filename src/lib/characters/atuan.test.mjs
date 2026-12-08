@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ATUAN_SHOT_IDS, ATUAN_SHOTS, buildAtuanDraft } from './atuan.ts'
+import { buildCharacterPrompt } from './prompt.ts'
 import { validateDraft } from './validate.ts'
 
 test('阿团内置角色带封面、三视图和全套设定镜头', () => {
@@ -11,6 +12,9 @@ test('阿团内置角色带封面、三视图和全套设定镜头', () => {
   assert.equal(draft.threeViewsInitialized, true)
   assert.equal(draft.palette.length, 6)
   assert.equal(draft.locks.length, 6)
+  assert.match(draft.acting, /手要露出来/)
+  assert.ok(draft.locks.some((lock) => lock.includes('身体可以夸张')))
+  assert.match(buildCharacterPrompt(draft), /表演：.*手要露出来/)
   assert.deepEqual(draft.tags, ['古风', 'Q版', '摆烂', '丧萌', '表情包', '双格漫画', '治愈', '日常'])
 
   const cover = draft.shots.filter((shot) => shot.role === 'cover')

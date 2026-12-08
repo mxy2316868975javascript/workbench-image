@@ -7,8 +7,6 @@ import {
   Background,
   BackgroundVariant,
   Controls,
-  MarkerType,
-  MiniMap,
   type NodeChangeset,
   ReactFlow,
   ReactFlowProvider,
@@ -17,6 +15,9 @@ import {
   type XYPosition,
 } from '@xyflow/react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { workflowEdgeMarker, workflowEdgeStyle } from '@/components/workflow/edgeVisual'
+import { WorkflowEdge } from '@/components/workflow/WorkflowEdge'
+import { WorkflowMiniMap } from '@/components/workflow/WorkflowMiniMap'
 import { cn } from '@/lib/cn'
 import type { WorkflowDefinition, WorkflowNode, WorkflowRun } from '@/lib/content/types'
 import { DEFAULT_CONTENT_WORKFLOW } from '@/lib/content/workflow/defaultWorkflow'
@@ -27,7 +28,7 @@ import {
   ContentWorkflowNode,
   type ContentWorkflowNodeData,
 } from './ContentWorkflowNode'
-import { CONTENT_NODE_MINI_COLOR, edgeVisual } from './status'
+import { edgeTone } from './status'
 
 export interface ContentWorkflowCanvasProps {
   /** 为空时回退到 DEFAULT_CONTENT_WORKFLOW。 */
@@ -40,6 +41,7 @@ export interface ContentWorkflowCanvasProps {
 }
 
 const NODE_TYPES = { content: ContentWorkflowNode }
+const EDGE_TYPES = { workflow: WorkflowEdge }
 
 interface NodeHandles {
   targets: ContentHandleSpec[]
@@ -178,22 +180,17 @@ function ContentWorkflowCanvasInner({
       activeDefinition.edges.map((edge) => {
         const sourceStatus = run?.nodeStates[edge.source]?.status ?? 'idle'
         const targetStatus = run?.nodeStates[edge.target]?.status ?? 'idle'
-        const visual = edgeVisual(sourceStatus, targetStatus)
+        const tone = edgeTone(sourceStatus, targetStatus)
         return {
           id: edge.id,
           source: edge.source,
           target: edge.target,
           sourceHandle: edge.sourceHandle,
           targetHandle: edge.targetHandle,
-          type: 'smoothstep',
-          animated: visual.animated,
-          style: { stroke: visual.stroke, strokeWidth: visual.width },
-          markerEnd: {
-            type: MarkerType.ArrowClosed,
-            width: 16,
-            height: 16,
-            color: visual.stroke,
-          },
+          type: 'workflow',
+          data: { tone, animated: tone === 'active' },
+          style: workflowEdgeStyle(tone),
+          markerEnd: workflowEdgeMarker(tone),
         }
       }),
     [activeDefinition, run],
@@ -201,14 +198,11 @@ function ContentWorkflowCanvasInner({
 
   return (
     <div className={cn('relative h-full w-full', className)}>
-      <div className="pointer-events-none absolute left-3 top-3 z-10 rounded-lg border border-line bg-panel/85 px-2 py-1 text-[10px] text-ink-3">
-        只读图 · 拖动节点可临时调整布局，不会保存
-      </div>
-
       <ReactFlow<ContentFlowNode>
         nodes={nodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
         onNodesChange={handleNodesChange}
         onNodeClick={(_, node) => onSelectNode(node.id)}
         nodesConnectable={false}
@@ -228,17 +222,7 @@ function ContentWorkflowCanvasInner({
           showInteractive={false}
           fitViewOptions={{ padding: 0.2, maxZoom: 1.1, minZoom: 0.28 }}
         />
-        <MiniMap
-          position="bottom-left"
-          pannable
-          zoomable
-          nodeColor={(node) =>
-            CONTENT_NODE_MINI_COLOR[(node.data as ContentWorkflowNodeData).status] ?? 'var(--text-3)'
-          }
-          nodeStrokeColor="var(--border)"
-          maskColor="color-mix(in srgb, var(--scrim) 65%, transparent)"
-          style={{ width: 160, height: 110, backgroundColor: 'var(--bg-panel)' }}
-        />
+        <WorkflowMiniMap statusOf={(node) => (node.data as ContentWorkflowNodeData).status} />
       </ReactFlow>
 
       {activeDefinition.nodes.length === 0 ? (

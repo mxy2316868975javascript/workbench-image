@@ -28,6 +28,7 @@ export function buildCharacterPrompt(card: CharacterDraft): string {
   if (locks.length > 0) lines.push(`禁改：${locks.join('、')}`)
 
   push('可变', card.flexible)
+  push('表演', card.acting ?? '')
 
   return lines.join('\n')
 }

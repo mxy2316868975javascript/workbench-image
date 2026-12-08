@@ -16,8 +16,8 @@ import {
 const board = (pageId) => ({
   pageId,
   panels: [
-    { headline: 'A', scene: 'garden' },
-    { headline: 'B', scene: 'window' },
+    { headline: 'A', action: '动作A', expression: '表情A', scene: 'garden', shot: '中景', composition: '偏左', props: '书' },
+    { headline: 'B', action: '动作B', expression: '表情B', scene: 'window', shot: '近景', composition: '居中', props: '窗' },
   ],
 })
 const script = () => ({
@@ -126,13 +126,7 @@ test('manual alignment follows new plan order without moving old text to a diffe
   const plan = [{ id: 'p2' }, { id: 'p3' }]
   const next = alignStoryboard(plan, old)
   assert.equal(next[0], old[1])
-  assert.deepEqual(next[1], {
-    pageId: 'p3',
-    panels: [
-      { headline: '', scene: '' },
-      { headline: '', scene: '' },
-    ],
-  })
+  assert.deepEqual(next[1], emptyStoryboardPage('p3'))
   assert.equal(old.length, 2)
   assert.equal(isScriptStepComplete({ ...script(), pagePlan: plan, storyboard: next }, 'storyboard'), false)
 })

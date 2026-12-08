@@ -44,6 +44,7 @@ export function buildPromptStudioDraft(input: PromptStudioCardInput): CharacterD
     style: '',
     locks: [],
     flexible: '',
+    acting: '',
     notes: '',
     tags: ['头像'],
     shots: [

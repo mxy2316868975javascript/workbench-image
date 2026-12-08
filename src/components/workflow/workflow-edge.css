@@ -1,0 +1,27 @@
+/* 共享连线：流动感只出现在运行中的边上，其余边保持静止。 */
+.workflow-edge-flow {
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-dasharray: 1.5 9;
+  opacity: 0.95;
+  pointer-events: none;
+  animation: workflow-edge-flow 1.4s linear infinite;
+}
+
+.workflow-edge-dot {
+  pointer-events: none;
+  filter: drop-shadow(0 0 3px var(--info));
+}
+
+@keyframes workflow-edge-flow {
+  to {
+    stroke-dashoffset: -21;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workflow-edge-flow {
+    display: none;
+  }
+}

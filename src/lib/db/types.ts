@@ -8,7 +8,7 @@ import type { PerlerConfig, PerlerProjectSummary } from '../perler/types'
 export type { QARecord } from '../content/types'
 
 export interface ComicPosition {
-  tab: 'script' | 'canvas'
+  tab: 'flow' | 'script' | 'canvas' | 'publish'
   pageId: string
 }
 
@@ -29,7 +29,7 @@ export interface ProjectDraftRecord {
   updatedAt: number
 }
 
-export type ComicImageKind = 'selected' | 'candidate' | 'reference' | 'mask' | 'export'
+export type ComicImageKind = 'selected' | 'candidate' | 'reference' | 'mask' | 'export' | 'cover'
 
 export interface ComicImageRecord {
   id: string

@@ -8,6 +8,7 @@ import type {
   CharacterShotView,
 } from './types'
 import {
+  ACTING_MAX_LENGTH,
   CARD_SCHEMA_VERSION,
   DEFAULT_SHOT_SIZE,
   MAX_LOCKS,
@@ -122,6 +123,7 @@ export function validateDraft(draft: CharacterDraft, referenceCount: number): st
 
   if (draft.palette.length > MAX_PALETTE) errors.push(`配色最多 ${MAX_PALETTE} 组`)
   if (draft.locks.length > MAX_LOCKS) errors.push(`禁改项最多 ${MAX_LOCKS} 条`)
+  if ((draft.acting ?? '').length > ACTING_MAX_LENGTH) errors.push(`表演规则最多 ${ACTING_MAX_LENGTH} 字`)
   if (draft.tags.length > MAX_TAGS) errors.push(`标签最多 ${MAX_TAGS} 个`)
   if (draft.style.length > STYLE_MAX_LENGTH) errors.push(`画风最多 ${STYLE_MAX_LENGTH} 字`)
   if (referenceCount > MAX_REFERENCES) errors.push(`参考图最多 ${MAX_REFERENCES} 张`)
@@ -234,6 +236,7 @@ export function sanitizeCard(value: unknown): CharacterCard | null {
     style: readString(value.style, STYLE_MAX_LENGTH),
     locks: readStringArray(value.locks, MAX_LOCKS, 40),
     flexible: readString(value.flexible, 120),
+    acting: readString(value.acting, ACTING_MAX_LENGTH),
     notes: readString(value.notes, 500),
     tags: readStringArray(value.tags, MAX_TAGS, 24),
     shots: readShots(value.shots),

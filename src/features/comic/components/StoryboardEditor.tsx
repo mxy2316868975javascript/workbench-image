@@ -36,8 +36,50 @@ function PanelFields({ pageIndex, panelIndex, panel, onPatch }: PanelFieldsProps
         maxLength={1200}
         value={panel.scene}
         onChange={(event) => onPatch({ scene: event.target.value })}
-        placeholder="主体 + 动作 + 构图 + 情绪；不要写文字、对话气泡、水印"
+        placeholder="环境 + 情境；动作和表情填在下面"
       />
+      <div className="mt-2 grid gap-2 md:grid-cols-2">
+        <Textarea
+          className="min-h-16 text-xs"
+          aria-label={`第 ${pageIndex + 1} 页第 ${panelIndex + 1} 格动作`}
+          maxLength={300}
+          value={panel.action}
+          onChange={(event) => onPatch({ action: event.target.value })}
+          placeholder="身体动作：重心、手、道具怎么互动"
+        />
+        <Input
+          className="min-h-11 text-xs"
+          aria-label={`第 ${pageIndex + 1} 页第 ${panelIndex + 1} 格表情`}
+          maxLength={200}
+          value={panel.expression}
+          onChange={(event) => onPatch({ expression: event.target.value })}
+          placeholder="表情：眼睛、眉毛、嘴"
+        />
+        <Input
+          className="min-h-11 text-xs"
+          aria-label={`第 ${pageIndex + 1} 页第 ${panelIndex + 1} 格景别`}
+          maxLength={200}
+          value={panel.shot}
+          onChange={(event) => onPatch({ shot: event.target.value })}
+          placeholder="景别/机位：3/4 侧中景"
+        />
+        <Input
+          className="min-h-11 text-xs"
+          aria-label={`第 ${pageIndex + 1} 页第 ${panelIndex + 1} 格构图`}
+          maxLength={300}
+          value={panel.composition}
+          onChange={(event) => onPatch({ composition: event.target.value })}
+          placeholder="构图：主体位置、顶部留白"
+        />
+        <Input
+          className="min-h-11 text-xs md:col-span-2"
+          aria-label={`第 ${pageIndex + 1} 页第 ${panelIndex + 1} 格道具`}
+          maxLength={200}
+          value={panel.props}
+          onChange={(event) => onPatch({ props: event.target.value })}
+          placeholder="本格道具：书、碗、扇子…"
+        />
+      </div>
     </div>
   )
 }

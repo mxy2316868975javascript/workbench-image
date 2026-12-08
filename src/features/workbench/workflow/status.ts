@@ -4,6 +4,7 @@
  */
 
 import type { BadgeTone } from '@/components/ui'
+import type { WorkflowEdgeTone } from '@/components/workflow/edgeVisual'
 import type { WorkflowNodeStatus, WorkflowNodeType, WorkflowRun } from '@/lib/content/types'
 
 export interface WorkflowStatusMeta {
@@ -55,12 +56,6 @@ export const CONTENT_NODE_MINI_COLOR: Record<WorkflowNodeStatus, string> = {
   skipped: 'var(--text-3)',
 }
 
-export interface WorkflowEdgeVisual {
-  stroke: string
-  width: number
-  animated: boolean
-}
-
 const PROGRESSED_STATUSES: ReadonlySet<WorkflowNodeStatus> = new Set<WorkflowNodeStatus>([
   'success',
   'warning',
@@ -71,15 +66,12 @@ const PROGRESSED_STATUSES: ReadonlySet<WorkflowNodeStatus> = new Set<WorkflowNod
  * 边主要跟随下游节点状态：进入 running 节点的边流动，进入失败节点的边标红。
  * 上游已完成且下游也已完成时，整段路径标绿，便于快速扫出已走过的链路。
  */
-export function edgeVisual(source: WorkflowNodeStatus, target: WorkflowNodeStatus): WorkflowEdgeVisual {
-  if (target === 'running') return { stroke: 'var(--accent)', width: 1.8, animated: true }
-  if (target === 'error') return { stroke: 'var(--danger)', width: 1.8, animated: false }
-  if (target === 'waiting_human') return { stroke: 'var(--warn)', width: 1.6, animated: false }
-  if (target === 'warning') return { stroke: 'var(--warn)', width: 1.5, animated: false }
-  if (PROGRESSED_STATUSES.has(source) && PROGRESSED_STATUSES.has(target)) {
-    return { stroke: 'var(--success)', width: 1.5, animated: false }
-  }
-  return { stroke: 'var(--border)', width: 1.2, animated: false }
+export function edgeTone(source: WorkflowNodeStatus, target: WorkflowNodeStatus): WorkflowEdgeTone {
+  if (target === 'running') return 'active'
+  if (target === 'error') return 'error'
+  if (target === 'waiting_human' || target === 'warning') return 'warn'
+  if (PROGRESSED_STATUSES.has(source) && PROGRESSED_STATUSES.has(target)) return 'done'
+  return 'idle'
 }
 
 export function isRetryableStatus(status: WorkflowNodeStatus): boolean {

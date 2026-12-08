@@ -1,0 +1,100 @@
+/* 缩略图：点阵底 + 微缩节点卡。状态色只出现在左侧 1.5px 轨和选中环上。 */
+.workflow-minimap {
+  background-image:
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--text-3) 16%, transparent) 1px, transparent 0),
+    linear-gradient(180deg, rgb(26 31 40 / 0.75), rgb(18 22 29 / 0.75));
+  background-size:
+    14px 14px,
+    100% 100%;
+}
+
+.wf-mini {
+  --wf-mini-tone: var(--text-3);
+  --wf-mini-fill: #242a34;
+  --wf-mini-stroke: #39424f;
+}
+
+.wf-mini--ready {
+  --wf-mini-tone: var(--accent);
+  --wf-mini-fill: color-mix(in srgb, var(--accent) 12%, #242a34);
+  --wf-mini-stroke: color-mix(in srgb, var(--accent) 36%, #39424f);
+}
+
+.wf-mini--running {
+  --wf-mini-tone: var(--info);
+  --wf-mini-fill: color-mix(in srgb, var(--info) 12%, #242a34);
+  --wf-mini-stroke: color-mix(in srgb, var(--info) 38%, #39424f);
+}
+
+.wf-mini--success {
+  --wf-mini-tone: var(--success);
+  --wf-mini-fill: color-mix(in srgb, var(--success) 10%, #242a34);
+  --wf-mini-stroke: color-mix(in srgb, var(--success) 32%, #39424f);
+}
+
+.wf-mini--warning,
+.wf-mini--waiting_human {
+  --wf-mini-tone: var(--warn);
+  --wf-mini-fill: color-mix(in srgb, var(--warn) 12%, #242a34);
+  --wf-mini-stroke: color-mix(in srgb, var(--warn) 36%, #39424f);
+}
+
+.wf-mini--error {
+  --wf-mini-tone: var(--danger);
+  --wf-mini-fill: color-mix(in srgb, var(--danger) 14%, #242a34);
+  --wf-mini-stroke: color-mix(in srgb, var(--danger) 42%, #39424f);
+}
+
+.wf-mini__card {
+  fill: var(--wf-mini-fill);
+  stroke: var(--wf-mini-stroke);
+}
+
+.wf-mini__rail {
+  fill: var(--wf-mini-tone);
+  opacity: 0.95;
+}
+
+.wf-mini__line {
+  fill: color-mix(in srgb, var(--text-2) 26%, transparent);
+}
+
+.wf-mini__line--short {
+  fill: color-mix(in srgb, var(--text-3) 22%, transparent);
+}
+
+.wf-mini--skipped .wf-mini__card,
+.wf-mini--canceled .wf-mini__card {
+  stroke-dasharray: 2 2;
+  opacity: 0.65;
+}
+
+.wf-mini.is-selected .wf-mini__card {
+  fill: color-mix(in srgb, var(--wf-mini-tone) 26%, #313846);
+  stroke: color-mix(in srgb, var(--text-1) 55%, var(--wf-mini-stroke));
+}
+
+.wf-mini.is-selected .wf-mini__line {
+  fill: color-mix(in srgb, var(--text-1) 44%, transparent);
+}
+
+.wf-mini.is-selected .wf-mini__line--short {
+  fill: color-mix(in srgb, var(--text-1) 26%, transparent);
+}
+
+.wf-mini__ring {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text-1) 45%, transparent);
+}
+
+.workflow-minimap .wf-mini {
+  transition: filter 120ms ease;
+}
+
+.workflow-minimap .wf-mini:hover {
+  filter: brightness(1.16);
+}
+
+.workflow-minimap .wf-mini.is-selected {
+  filter: drop-shadow(0 0 2px rgb(255 255 255 / 0.16));
+}

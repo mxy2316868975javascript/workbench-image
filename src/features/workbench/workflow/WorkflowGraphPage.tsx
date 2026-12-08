@@ -167,6 +167,7 @@ export function WorkflowGraphPage({ postId }: WorkflowGraphPageProps) {
           </span>
           {currentNode ? <span>当前：{currentNode.title}</span> : null}
           <span className="min-w-0 flex-1">{hint}</span>
+          <span className="shrink-0 text-ink-3/80">画布只读 · 拖动只调整布局</span>
         </div>
       </header>
 

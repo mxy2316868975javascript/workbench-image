@@ -3,7 +3,7 @@ import test from 'node:test'
 import {
   CONTENT_NODE_STATUS_META,
   CONTENT_RUN_STATUS_META,
-  edgeVisual,
+  edgeTone,
   formatDetail,
   formatDuration,
   isRetryableStatus,
@@ -34,23 +34,17 @@ test('run status meta labels the six run states', () => {
   assert.equal(CONTENT_RUN_STATUS_META.error.tone, 'danger')
 })
 
-test('edge into a running node is accent and animated', () => {
-  const visual = edgeVisual('success', 'running')
-  assert.equal(visual.stroke, 'var(--accent)')
-  assert.equal(visual.animated, true)
+test('edge tone follows the downstream node', () => {
+  assert.equal(edgeTone('success', 'running'), 'active')
+  assert.equal(edgeTone('success', 'error'), 'error')
+  assert.equal(edgeTone('success', 'waiting_human'), 'warn')
+  assert.equal(edgeTone('success', 'warning'), 'warn')
 })
 
-test('edge into an error node is danger and static', () => {
-  const visual = edgeVisual('success', 'error')
-  assert.equal(visual.stroke, 'var(--danger)')
-  assert.equal(visual.animated, false)
-})
-
-test('edge between progressed nodes is success', () => {
-  assert.equal(edgeVisual('success', 'success').stroke, 'var(--success)')
-  assert.equal(edgeVisual('warning', 'skipped').stroke, 'var(--success)')
-  assert.equal(edgeVisual('success', 'running').stroke, 'var(--accent)')
-  assert.equal(edgeVisual('idle', 'idle').stroke, 'var(--border)')
+test('edge between progressed nodes is done, otherwise idle', () => {
+  assert.equal(edgeTone('success', 'success'), 'done')
+  assert.equal(edgeTone('warning', 'skipped'), 'done')
+  assert.equal(edgeTone('idle', 'idle'), 'idle')
 })
 
 test('only failed and warning nodes are retryable', () => {

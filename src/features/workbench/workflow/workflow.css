@@ -1,7 +1,7 @@
 /* 图文工作流画布的 React Flow 暗色皮肤：只覆盖变量和少量控件。 */
 .content-flow {
-  --xy-background-color: var(--bg);
-  --xy-edge-stroke: var(--border);
+  --xy-background-color: transparent;
+  --xy-edge-stroke: #3d4757;
   --xy-edge-stroke-selected: var(--accent);
   --xy-connectionline-stroke: var(--accent);
   --xy-handle-background-color: var(--text-3);
@@ -18,22 +18,40 @@
   --xy-minimap-node-background-color: var(--bg-subtle);
   --xy-minimap-node-stroke-color: var(--border);
   --xy-attribution-background-color: transparent;
+  background: radial-gradient(120% 95% at 42% 22%, #161b24 0%, #11141a 48%, #0d0f14 100%);
 }
 
 .content-flow .react-flow__controls {
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-panel) 88%, transparent);
+  box-shadow: 0 10px 24px -16px rgb(0 0 0 / 0.9);
+  backdrop-filter: blur(8px);
 }
 
 .content-flow .react-flow__controls-button {
+  width: 30px;
+  height: 30px;
   border-bottom-color: var(--border);
+  background: transparent;
+  color: var(--text-3);
+}
+
+.content-flow .react-flow__controls-button:hover {
+  color: var(--text-1);
+}
+
+.content-flow .react-flow__controls-button svg {
+  max-width: 12px;
+  max-height: 12px;
 }
 
 .content-flow .react-flow__minimap {
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 10px;
+  box-shadow: 0 10px 24px -16px rgb(0 0 0 / 0.9);
 }
 
 .content-flow .react-flow__attribution {
@@ -55,15 +73,4 @@
 
 .content-flow .react-flow__node:focus-visible {
   outline: none;
-}
-
-.content-flow .content-handle {
-  width: 7px;
-  height: 7px;
-  border: 1px solid var(--bg-panel);
-  background: var(--text-3);
-}
-
-.content-flow .react-flow__node.selected .content-handle {
-  background: var(--accent);
 }

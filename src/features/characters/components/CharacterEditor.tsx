@@ -992,6 +992,18 @@ export function CharacterEditor(props: CharacterEditorProps) {
                   </Field>
 
                   <div className="sm:col-span-2">
+                    <Field label="表演规则" htmlFor="character-acting">
+                      <Textarea
+                        id="character-acting"
+                        value={draft.acting}
+                        onChange={(event) => patchDraft('acting', event.target.value)}
+                        placeholder="例如：脸保持丧萌；身体允许夸张；先定情境和道具，再定重心和手；手要露出并抓住道具；不要站桩"
+                        className="min-h-20"
+                      />
+                    </Field>
+                  </div>
+
+                  <div className="sm:col-span-2">
                     <Field label="备注" htmlFor="character-notes">
                       <Input
                         id="character-notes"

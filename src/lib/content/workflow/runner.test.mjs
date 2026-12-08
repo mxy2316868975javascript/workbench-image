@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { AppError } from '../../errors.ts'
 import { createContentPost } from '../domain/factory.ts'
 import { createDefaultNodeRegistry, startExecutor } from './executors/defaults.ts'
 import { createNodeRegistry, registerExecutor } from './registry.ts'
@@ -351,6 +352,71 @@ test('unregistered image executor returns an explicit error', async () => {
   const failed = await runNextNode({ definition, run: start.run, post: start.post, registry, now: () => 3 })
   assert.equal(failed.run.status, 'error')
   assert.match(failed.result.error, /IMAGE executor 未注册/)
+})
+
+test('node errors keep structured output for the inspector', async () => {
+  const definition = createDefinition()
+  const post = createPost()
+  const output = {
+    code: 'rate_limit',
+    status: 429,
+    message: '上游限流',
+    detail: 'retry later',
+    requestId: 'req-123',
+  }
+  const registry = createNodeRegistry([
+    startExecutor,
+    fakeExecutor('llm', { status: 'error', error: '模型调用失败', output }),
+    fakeExecutor('end'),
+  ])
+
+  const start = await runNextNode({
+    definition,
+    run: createWorkflowRun({ postId: post.id, definition, now: 1 }),
+    post,
+    registry,
+    now: () => 2,
+  })
+  const failed = await runNextNode({ definition, run: start.run, post: start.post, registry, now: () => 3 })
+
+  assert.equal(failed.run.nodeStates.script.status, 'error')
+  assert.deepEqual(failed.run.nodeStates.script.output, output)
+  const errorEvent = failed.events.find((event) => event.type === 'node/error')
+  assert.deepEqual(errorEvent?.output, output)
+})
+
+test('thrown AppError becomes structured node error output', async () => {
+  const definition = createDefinition()
+  const post = createPost()
+  const registry = createNodeRegistry([
+    startExecutor,
+    fakeExecutor('llm', () => {
+      throw new AppError({
+        kind: 'http',
+        status: 429,
+        message: '上游限流',
+        detail: 'request-id=req-456',
+      })
+    }),
+    fakeExecutor('end'),
+  ])
+
+  const start = await runNextNode({
+    definition,
+    run: createWorkflowRun({ postId: post.id, definition, now: 1 }),
+    post,
+    registry,
+    now: () => 2,
+  })
+  const failed = await runNextNode({ definition, run: start.run, post: start.post, registry, now: () => 3 })
+
+  assert.equal(failed.run.nodeStates.script.status, 'error')
+  assert.deepEqual(failed.run.nodeStates.script.output, {
+    kind: 'http',
+    status: 429,
+    message: '上游限流',
+    detail: 'request-id=req-456',
+  })
 })
 
 test('retryNode resets the failed node and downstream nodes', () => {

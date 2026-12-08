@@ -2,6 +2,7 @@
 
 import { AppError } from '../errors.ts'
 import { type ChatRequest, type ChatResult, chatText, type OpenAIEndpoint, type StreamOptions } from './index.ts'
+import { jsonAttemptPlans } from './jsonRetry.ts'
 
 export interface ChatJsonOptions<T> extends StreamOptions {
   /** 第一次请求的 max_tokens */
@@ -27,19 +28,16 @@ export interface ChatJsonResult<T> {
 const DEFAULT_MAX_TOKENS = 8000
 const MAX_ATTEMPTS = 2
 
-function isTruncated(reason: string | null): boolean {
-  return reason === 'length' || reason === 'max_tokens'
-}
-
-function diagnostics(result: ChatResult, attempts: number): AppError {
+function diagnostics(result: ChatResult, attempts: number, label?: string): AppError {
   const finish = result.finishReason ?? 'unknown'
   const reasoningTokens = result.usage?.reasoningTokens ?? 0
   const reasoningChars = result.reasoning.trim().length
+  const prefix = label?.trim() ? `${label.trim()}：` : ''
   const message = result.content.trim()
-    ? `模型返回的内容不是可解析的 JSON；finish=${finish}，reasoning=${reasoningTokens} tok`
+    ? `${prefix}模型返回的内容不是可解析的 JSON；finish=${finish}，reasoning=${reasoningTokens} tok`
     : reasoningChars > 0
-      ? `模型只返回了思考内容（${reasoningChars} 字），正文为空；finish=${finish}，reasoning=${reasoningTokens} tok`
-      : `模型没有返回内容；finish=${finish}，reasoning=${reasoningTokens} tok`
+      ? `${prefix}模型只返回了思考内容（${reasoningChars} 字），正文为空；finish=${finish}，reasoning=${reasoningTokens} tok`
+      : `${prefix}模型没有返回内容；finish=${finish}，reasoning=${reasoningTokens} tok`
   return new AppError({
     kind: 'validation',
     message,
@@ -58,10 +56,13 @@ export async function chatJson<T>(
   let last: ChatResult | null = null
   let lastParseError: unknown = null
   let attempts = 0
+  const plans = jsonAttemptPlans({ base, max, attempts: MAX_ATTEMPTS, extra: request.extra })
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     attempts = attempt
-    const maxTokens = attempt === 1 ? base : Math.min(max, Math.ceil(base * 1.5))
+    const plan = plans[attempt - 1]
+    const maxTokens = plan?.maxTokens ?? base
+    const extra = plan?.extra
     const messages =
       attempt === 1
         ? request.messages
@@ -78,6 +79,7 @@ export async function chatJson<T>(
         ...request,
         messages,
         maxTokens,
+        extra,
         // 默认非流式；长输出请显式传 stream: true，否则响应头要等整段生成完才返回，容易撞连接超时。
         stream: request.stream ?? false,
         includeUsage: request.stream === true ? true : request.includeUsage,
@@ -117,12 +119,8 @@ export async function chatJson<T>(
         // 继续按预算阶梯重试。
       }
     }
-
-    // 正文存在但格式不对，或正文为空，都值得再给一次更大预算。
-    if (attempt < MAX_ATTEMPTS && !isTruncated(result.finishReason) && !content && !result.reasoning.trim()) {
-    }
   }
 
   if (lastParseError && last?.content.trim()) throw lastParseError
-  throw diagnostics(last ?? { content: '', reasoning: '', usage: null, finishReason: null }, attempts)
+  throw diagnostics(last ?? { content: '', reasoning: '', usage: null, finishReason: null }, attempts, options.logLabel)
 }

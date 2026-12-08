@@ -289,6 +289,39 @@ export function renderComicPage(
   ctx.restore()
 }
 
+/** 小红书封面：全出血封面图 + 顶部纸色标题带，标题沿用页面字体。 */
+export function renderComicCover(
+  canvas: HTMLCanvasElement,
+  image: HTMLImageElement,
+  title: string,
+  fontFamily: string,
+  theme?: ComicRenderTheme,
+): void {
+  canvas.width = PAGE_WIDTH
+  canvas.height = PAGE_HEIGHT
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const palette = resolveTheme(theme)
+
+  ctx.fillStyle = palette.paper
+  ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT)
+  drawCover(ctx, image, 0, 0, PAGE_WIDTH, PAGE_HEIGHT)
+
+  const bandHeight = 430
+  ctx.save()
+  ctx.fillStyle = 'rgba(250, 246, 236, 0.93)'
+  ctx.fillRect(0, 0, PAGE_WIDTH, bandHeight)
+  drawTitle(ctx, 60, 40, PAGE_WIDTH - 120, 340, title, fontFamily, palette)
+  ctx.restore()
+
+  ctx.save()
+  roundRectPath(ctx, 14, 14, PAGE_WIDTH - 28, PAGE_HEIGHT - 28, 26)
+  ctx.lineWidth = OUTER_BORDER
+  ctx.strokeStyle = palette.outerBorder
+  ctx.stroke()
+  ctx.restore()
+}
+
 export function formatComicFilename(date = new Date(), pageNumber?: number): string {
   const pad = (value: number) => String(value).padStart(2, '0')
   const pagePart = pageNumber ? `-p${pad(pageNumber)}` : ''

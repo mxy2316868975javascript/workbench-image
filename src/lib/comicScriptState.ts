@@ -54,7 +54,14 @@ export function isScriptStepComplete(script: ComicScript, step: ScriptStage): bo
             script.pagePlan.every((page, index) => page.id === script.storyboard[index]?.pageId))) &&
         script.storyboard.every(
           (page) =>
-            page.panels.length === 2 && page.panels.every((panel) => panel.scene.trim() && panel.headline.trim()),
+            page.panels.length === 2 &&
+            page.panels.every(
+              (panel) =>
+                (panel.scene ?? '').trim() &&
+                (panel.headline ?? '').trim() &&
+                (panel.action ?? '').trim() &&
+                (panel.expression ?? '').trim(),
+            ),
         )
       )
   }
@@ -148,12 +155,10 @@ export function canApplyScript(script: ComicScript): boolean {
 }
 
 export function emptyStoryboardPage(pageId: string): StoryboardPage {
+  const empty = { headline: '', action: '', expression: '', scene: '', shot: '', composition: '', props: '' }
   return {
     pageId,
-    panels: [
-      { headline: '', scene: '' },
-      { headline: '', scene: '' },
-    ],
+    panels: [{ ...empty }, { ...empty }],
   }
 }
 
@@ -191,7 +196,7 @@ export function storyboardApplyDiff(board: StoryboardPage[], pages: ComicPageDra
         if (old.scene) replacedScenes++
         else filledScenes++
       }
-      if (old.selectedImage) keptImages++
+      if (old.selectedImageId || old.selectedImage) keptImages++
     })
   }
   const removedPages = pages.flatMap((page, index) =>
@@ -202,9 +207,17 @@ export function storyboardApplyDiff(board: StoryboardPage[], pages: ComicPageDra
             id: page.id,
             number: index + 1,
             edited: page.panels.some((panel) =>
-              Boolean(panel.title || panel.scene || panel.selectedImage || !panel.useReference),
+              Boolean(
+                panel.title ||
+                  panel.scene ||
+                  panel.action ||
+                  panel.expression ||
+                  panel.selectedImageId ||
+                  panel.selectedImage ||
+                  !panel.useReference,
+              ),
             ),
-            images: page.panels.filter((panel) => panel.selectedImage).length,
+            images: page.panels.filter((panel) => panel.selectedImageId || panel.selectedImage).length,
           },
         ],
   )

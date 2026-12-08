@@ -1,6 +1,6 @@
 import '@fontsource/zcool-kuaile/400.css'
 import '@fontsource/ma-shan-zheng/400.css'
-import { ChevronDown, ChevronUp, FileText, Image as ImageIcon, Settings2 } from 'lucide-react'
+import { ChevronDown, ChevronUp, Settings2, Workflow } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, Field, Input, Modal, Select, Textarea } from '@/components/ui'
 import { exportProject } from '@/lib/backup/project'
@@ -39,9 +39,12 @@ import { generateBeats, generateBrief, generatePagePlan, generateStoryboard, typ
 import { useComicWorkspace } from './useComicWorkspace'
 import { usePanelQueue } from './usePanelQueue'
 import { useProjects } from './useProjects'
+import { ComicWorkflowPanel } from './workflow/ComicWorkflowPanel'
+import type { ComicNodeId } from './workflow/model'
 
 export function ComicStudioPage() {
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [focusNode, setFocusNode] = useState<ComicNodeId | null>(null)
   const [exporting, setExporting] = useState(false)
   const [busyStep, setBusyStep] = useState<ScriptStepKey | null>(null)
   const [scriptErrors, setScriptErrors] = useState<Partial<Record<ScriptStepKey, string>>>({})
@@ -326,11 +329,20 @@ export function ComicStudioPage() {
     }
   }
 
+  const flowMode = tab === 'flow'
+
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-6 py-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
+    <div
+      className={cn('flex w-full flex-col', flowMode ? 'h-full min-h-0 gap-0' : 'mx-auto max-w-7xl gap-5 px-6 py-6')}
+    >
+      <header
+        className={cn(
+          'flex flex-wrap items-center justify-between gap-3',
+          flowMode && 'shrink-0 border-b border-line bg-panel/80 px-4 py-3',
+        )}
+      >
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-lg font-semibold text-ink">分镜生图台</h1>
+          <h1 className="text-lg font-semibold text-ink">漫画工作台</h1>
 
           <ProjectSwitcher
             items={projects.items}
@@ -347,62 +359,52 @@ export function ComicStudioPage() {
             <button
               type="button"
               disabled={!loaded}
-              aria-pressed={tab === 'script'}
-              onClick={() => setTab('script')}
+              aria-pressed={tab === 'flow'}
+              onClick={() => setTab('flow')}
               className={cn(
                 'inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 md:min-h-0 text-xs font-medium transition-colors',
-                tab === 'script' ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:bg-hover hover:text-ink',
+                tab === 'flow' ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:bg-hover hover:text-ink',
               )}
             >
-              <FileText className="h-3.5 w-3.5" />
-              1. 脚本拆解
-            </button>
-            <button
-              type="button"
-              disabled={!loaded}
-              aria-pressed={tab === 'canvas'}
-              onClick={() => setTab('canvas')}
-              className={cn(
-                'inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 md:min-h-0 text-xs font-medium transition-colors',
-                tab === 'canvas' ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:bg-hover hover:text-ink',
-              )}
-            >
-              <ImageIcon className="h-3.5 w-3.5" />
-              {tab === 'script' ? '跳到画布' : '查看画布'}
-              <Badge tone={tab === 'canvas' ? 'accent' : 'muted'}>{draft.pages.length} 页</Badge>
+              <Workflow className="h-3.5 w-3.5" />
+              {tab === 'flow' ? '工作流' : '返回工作流'}
             </button>
           </div>
 
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!loaded || queue.state.running || storageBlocked}
-            onClick={() => void queue.enqueueAll(draft)}
-          >
-            生成全部页面
-          </Button>
-          {queue.state.running ? (
-            <Button size="sm" variant="secondary" onClick={queue.stop}>
-              停止队列
-            </Button>
+          {tab !== 'flow' ? (
+            <>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!loaded || queue.state.running || storageBlocked}
+                onClick={() => void queue.enqueueAll(draft)}
+              >
+                生成全部页面
+              </Button>
+              {queue.state.running ? (
+                <Button size="sm" variant="secondary" onClick={queue.stop}>
+                  停止队列
+                </Button>
+              ) : null}
+              {queue.state.total > 0 ? (
+                <Badge tone={queue.state.running ? 'accent' : queue.state.error ? 'danger' : 'success'}>
+                  {queue.state.done}/{queue.state.total}
+                </Badge>
+              ) : null}
+              {queue.state.interrupted > 0 && !queue.state.running ? (
+                <span className="text-[11px] text-warn">有 {queue.state.interrupted} 个中断任务</span>
+              ) : null}
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={exporting}
+                disabled={!loaded || exporting}
+                onClick={() => void handleExportAll()}
+              >
+                导出整册 ZIP
+              </Button>
+            </>
           ) : null}
-          {queue.state.total > 0 ? (
-            <Badge tone={queue.state.running ? 'accent' : queue.state.error ? 'danger' : 'success'}>
-              {queue.state.done}/{queue.state.total}
-            </Badge>
-          ) : null}
-          {queue.state.interrupted > 0 && !queue.state.running ? (
-            <span className="text-[11px] text-warn">有 {queue.state.interrupted} 个中断任务</span>
-          ) : null}
-          <Button
-            size="sm"
-            variant="secondary"
-            loading={exporting}
-            disabled={!loaded || exporting}
-            onClick={() => void handleExportAll()}
-          >
-            导出整册 ZIP
-          </Button>
         </div>
 
         <div data-testid="comic-save-status" aria-live="polite" className="flex items-center gap-2 text-xs text-ink-3">
@@ -508,6 +510,34 @@ export function ComicStudioPage() {
         </div>
       ) : !loaded ? (
         <p className="py-8 text-xs text-ink-3">读取本地草稿…</p>
+      ) : tab === 'flow' ? (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <ComicWorkflowPanel
+            projectId={projects.activeId}
+            draft={draft}
+            loaded={loaded}
+            storageBlocked={storageBlocked}
+            setDraft={setDraft}
+            onFlush={workspace.flush}
+            onRenameProject={async (name) => {
+              if (projects.activeId) await projects.rename(projects.activeId, name)
+            }}
+            onOpenCanvas={(pageId) => {
+              setFocusNode(null)
+              setPosition({ tab: 'canvas', pageId: pageId ?? position.pageId })
+            }}
+            onOpenPublish={() => {
+              setTab('flow')
+              setFocusNode('publishMeta')
+            }}
+            onOpenScript={() => {
+              setFocusNode(null)
+              setTab('script')
+            }}
+            focusNode={focusNode}
+            onFocusHandled={() => setFocusNode(null)}
+          />
+        </div>
       ) : tab === 'script' ? (
         <ScriptWorkspace
           pages={draft.pages}

@@ -1,7 +1,7 @@
-/* React Flow 暗色主题：只覆盖变量和少量控件，节点本身用 Tailwind token。 */
+/* React Flow 暗色主题：只覆盖变量和少量控件，节点本身用共享的 .wf-node。 */
 .lab-flow {
-  --xy-background-color: var(--bg);
-  --xy-edge-stroke: var(--border);
+  --xy-background-color: transparent;
+  --xy-edge-stroke: #3d4757;
   --xy-edge-stroke-selected: var(--info);
   --xy-connectionline-stroke: var(--info);
   --xy-handle-background-color: var(--text-3);
@@ -18,22 +18,40 @@
   --xy-minimap-node-background-color: var(--bg-subtle);
   --xy-minimap-node-stroke-color: var(--border);
   --xy-attribution-background-color: transparent;
+  background: radial-gradient(120% 95% at 42% 22%, #161b24 0%, #11141a 48%, #0d0f14 100%);
 }
 
 .lab-flow .react-flow__controls {
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-panel) 88%, transparent);
+  box-shadow: 0 10px 24px -16px rgb(0 0 0 / 0.9);
+  backdrop-filter: blur(8px);
 }
 
 .lab-flow .react-flow__controls-button {
+  width: 30px;
+  height: 30px;
   border-bottom-color: var(--border);
+  background: transparent;
+  color: var(--text-3);
+}
+
+.lab-flow .react-flow__controls-button:hover {
+  color: var(--text-1);
+}
+
+.lab-flow .react-flow__controls-button svg {
+  max-width: 12px;
+  max-height: 12px;
 }
 
 .lab-flow .react-flow__minimap {
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 10px;
+  box-shadow: 0 10px 24px -16px rgb(0 0 0 / 0.9);
 }
 
 .lab-flow .react-flow__attribution {
@@ -57,42 +75,9 @@
   outline: none;
 }
 
-.lab-flow .lab-handle {
-  width: 7px;
-  height: 7px;
-  border: 1px solid var(--bg-panel);
-  background: var(--text-3);
-}
-
-.lab-flow .react-flow__node.selected .lab-handle {
-  background: var(--info);
-}
-
-/* 运行中的边用低速虚线表达流动，比 React Flow 默认的 0.5s 更克制。 */
-.lab-flow .lab-edge-running {
-  stroke-dasharray: 4 6;
-  animation: lab-edge-flow 1.6s linear infinite;
-}
-
-.lab-flow .lab-edge-dot {
-  pointer-events: none;
-  filter: drop-shadow(0 0 3px var(--info));
-}
-
-@keyframes lab-edge-flow {
-  to {
-    stroke-dashoffset: -20;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .lab-motion .animate-spin,
   .lab-motion .animate-pulse {
     animation: none;
-  }
-
-  .lab-flow .lab-edge-running {
-    animation: none;
-    stroke-dasharray: none;
   }
 }

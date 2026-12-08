@@ -113,7 +113,15 @@ export function PanelCard({
   const activeCastIds = panel.castIds.length > 0 ? panel.castIds : cast.map((member) => member.id)
   const prompt =
     panel.promptOverride?.trim() ||
-    buildCastPanelPrompt(castForPanel, style, panel.scene, { negativePrompt: imageOptions.negativePrompt })
+    buildCastPanelPrompt(castForPanel, style, panel.scene, {
+      caption: panel.title,
+      action: panel.action,
+      expression: panel.expression,
+      shot: panel.shot,
+      composition: panel.composition,
+      props: panel.props,
+      negativePrompt: imageOptions.negativePrompt,
+    })
 
   const handleGenerate = async () => {
     const scene = panel.scene.trim()

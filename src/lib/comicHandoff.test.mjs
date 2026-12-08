@@ -16,7 +16,12 @@ test('23 segments become 11 complete two-panel pages with a complete storyboard'
     pageId: page.id,
     panels: [0, 1].map((slot) => ({
       headline: page.units[slot]?.text ?? '',
+      action: page.units[slot] ? `动作 ${pageIndex + 1}-${slot + 1}` : '',
+      expression: page.units[slot] ? '表情' : '',
       scene: page.units[slot] ? `场景 ${pageIndex + 1}-${slot + 1}` : '',
+      shot: '中景',
+      composition: '偏左',
+      props: '道具',
     })),
   }))
   const pagePlan = pages.map((page, index) => ({

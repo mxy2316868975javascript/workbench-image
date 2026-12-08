@@ -7,10 +7,10 @@ export type { ComicPosition } from './types'
 
 function sanitizePosition(raw: unknown, fallbackPageId: string): ComicPosition {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    return { tab: 'script', pageId: fallbackPageId }
+    return { tab: 'flow', pageId: fallbackPageId }
   }
   const record = raw as Record<string, unknown>
-  const tab = record.tab === 'canvas' ? 'canvas' : 'script'
+  const tab = record.tab === 'flow' || record.tab === 'canvas' || record.tab === 'publish' ? record.tab : 'flow'
   const pageId = typeof record.pageId === 'string' && record.pageId ? record.pageId : fallbackPageId
   return { tab, pageId }
 }
@@ -60,7 +60,8 @@ export async function saveProjectDraft(projectId: string, draft: ComicDraft, pos
     ),
   )
   const coverImageId =
-    project.coverImageId && selectedIds.has(project.coverImageId) ? project.coverImageId : firstSelectedImageId(draft)
+    draft.publish.coverImageId ??
+    (project.coverImageId && selectedIds.has(project.coverImageId) ? project.coverImageId : firstSelectedImageId(draft))
 
   await projects.put({
     ...project,

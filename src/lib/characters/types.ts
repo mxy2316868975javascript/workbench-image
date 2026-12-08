@@ -61,6 +61,8 @@ export interface CharacterDraft {
   locks: string[]
   /** 可变项：表情、姿势、手里道具 */
   flexible: string
+  /** 表演规则：身体语言、表情、手部、道具互动；只进出图提示词 */
+  acting: string
   notes: string
   tags: string[]
   /** 出图镜头，跟角色卡一起保存，编辑时可重新生成 */
@@ -128,9 +130,10 @@ export interface SaveCharacterInput {
   removeReferenceIds: string[]
 }
 
-export const CARD_SCHEMA_VERSION = 6
+export const CARD_SCHEMA_VERSION = 7
 export const NAME_MAX_LENGTH = 40
 export const STYLE_MAX_LENGTH = 400
+export const ACTING_MAX_LENGTH = 600
 export const DEFAULT_SHOT_SIZE = '1024x1536'
 export const SHOT_PROMPT_MAX_LENGTH = 4000
 export const SHOT_NEGATIVE_MAX_LENGTH = 600

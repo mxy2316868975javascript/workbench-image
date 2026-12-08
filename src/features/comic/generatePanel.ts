@@ -37,7 +37,15 @@ export async function createPanelFeed(input: PanelGenerationInput): Promise<Pane
   const castForPanel = panel.castIds.length > 0 ? cast.filter((member) => panel.castIds.includes(member.id)) : cast
   const prompt =
     panel.promptOverride?.trim() ||
-    buildCastPanelPrompt(castForPanel, style, panel.scene, { negativePrompt: imageOptions.negativePrompt })
+    buildCastPanelPrompt(castForPanel, style, panel.scene, {
+      caption: panel.title,
+      action: panel.action,
+      expression: panel.expression,
+      shot: panel.shot,
+      composition: panel.composition,
+      props: panel.props,
+      negativePrompt: imageOptions.negativePrompt,
+    })
 
   const castReferences = await resolveCastReferences(castForPanel)
   const references = [

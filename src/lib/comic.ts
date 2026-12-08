@@ -3,7 +3,7 @@
 import { DEFAULT_GENERATION_OPTIONS, type GenerationOptions, sanitizeGenerationOptions } from './generation/types.ts'
 
 export type ComicQuality = 'low' | 'medium' | 'high' | 'auto'
-export type ComicCandidateCount = 2 | 4
+export type ComicCandidateCount = 1 | 2 | 4
 
 /** 旧版单角色结构，只用于读取 v1 草稿和兼容旧 UI；新代码使用 ComicCastMember。 */
 export interface ComicCharacter {
@@ -25,6 +25,16 @@ export interface ComicCastMember {
 export interface ComicPanelDraft {
   scene: string
   title: string
+  /** 本格动作/身体语言；只进生图 prompt，不画进图 */
+  action: string
+  /** 本格表情；只进生图 prompt，不画进图 */
+  expression: string
+  /** 景别与机位 */
+  shot: string
+  /** 构图与留白 */
+  composition: string
+  /** 本格道具 */
+  props: string
   /** 旧版参考图开关，新代码按 castIds + referenceIds 组装 */
   useReference: boolean
   /** 旧版内联图片；迁移完成后为空 */
@@ -111,7 +121,12 @@ export interface PagePlanItem {
 
 export interface StoryboardPanel {
   headline: string
+  action: string
+  expression: string
   scene: string
+  shot: string
+  composition: string
+  props: string
 }
 
 export interface StoryboardPage {
@@ -134,8 +149,17 @@ export interface ComicScript {
   storyboard: StoryboardPage[]
 }
 
+/** 小红书发布元数据；跟随项目草稿保存，不进图片表。 */
+export interface XhsPublishMeta {
+  title: string
+  caption: string
+  tags: string[]
+  coverImageId: string | null
+  generatedAt: number | null
+}
+
 export interface ComicDraft {
-  version: 2
+  version: 3
   /** 旧版单角色字段，迁移后保留快照，新 UI 不再直接修改 */
   character: ComicCharacter
   /** 项目统一画风 */
@@ -147,6 +171,8 @@ export interface ComicDraft {
   imageOptions: GenerationOptions
   titleFont: TitleFontConfig
   script: ComicScript
+  /** 小红书发布标题/正文/标签/封面 */
+  publish: XhsPublishMeta
   pages: ComicPageDraft[]
 }
 
@@ -165,13 +191,31 @@ export const DEFAULT_CHARACTER_STYLE =
 
 export const MAX_CANDIDATES = 8
 export const MAX_PAGES = 12
+export const MIN_PAGES = 3
 export const MAX_SCRIPT_SOURCE = 20_000
 export const MAX_CAST = 8
 export const MAX_PANEL_REFERENCES = 3
+export const MAX_NOTE_TITLE = 20
+export const MAX_NOTE_CAPTION = 1000
+export const MAX_NOTE_TAGS = 10
+export const MIN_NOTE_TAGS = 5
+
+const EMPTY_PUBLISH: XhsPublishMeta = {
+  title: '',
+  caption: '',
+  tags: [],
+  coverImageId: null,
+  generatedAt: null,
+}
 
 const EMPTY_PANEL: ComicPanelDraft = {
   scene: '',
   title: '',
+  action: '',
+  expression: '',
+  shot: '',
+  composition: '',
+  props: '',
   useReference: true,
   selectedImage: null,
   selectedImageId: null,
@@ -213,7 +257,7 @@ export function createDefaultComicDraft(): ComicDraft {
     referenceDataUrl: null,
   }
   return {
-    version: 2,
+    version: 3,
     character,
     style: DEFAULT_CHARACTER_STYLE,
     cast: castFromCharacter(character),
@@ -231,6 +275,7 @@ export function createDefaultComicDraft(): ComicDraft {
       pagePlan: [],
       storyboard: [],
     },
+    publish: { ...EMPTY_PUBLISH, tags: [] },
     pages: [createPageDraft('page-1')],
   }
 }
@@ -245,11 +290,22 @@ export function buildPanelPrompt(character: ComicCharacter, scene: string): stri
 }
 
 /** 多角色版本：每个角色一段，画风由项目统一锁定。 */
+export interface PanelPromptOptions {
+  /** 本格文案；只作为表演依据，不画进图里 */
+  caption?: string
+  action?: string
+  expression?: string
+  shot?: string
+  composition?: string
+  props?: string
+  negativePrompt?: string
+}
+
 export function buildCastPanelPrompt(
   cast: ComicCastMember[],
   style: string,
   scene: string,
-  options?: { negativePrompt?: string },
+  options?: PanelPromptOptions,
 ): string {
   const characters = cast
     .map((member, index) => {
@@ -264,10 +320,24 @@ export function buildCastPanelPrompt(
       ? '每个角色的外貌、配色和标志物分别与各自参考图一致；不要把角色特征融合或互换；画面只出现本格出场角色。'
       : '角色外貌与参考图一致；不要改变脸型、配色和标志物；不要增加其他角色。'
 
+  const performance = [
+    options?.action?.trim() ? `动作：${options.action.trim()}` : '',
+    options?.expression?.trim() ? `表情：${options.expression.trim()}` : '',
+    options?.props?.trim() ? `道具：${options.props.trim()}` : '',
+  ].filter(Boolean)
+
+  const camera = [
+    options?.shot?.trim() ? `景别：${options.shot.trim()}` : '',
+    options?.composition?.trim() ? `构图：${options.composition.trim()}` : '',
+  ].filter(Boolean)
+
   return [
     style.trim(),
     characters.length > 0 ? `[角色]\n${characters.join('\n')}` : '',
-    scene.trim(),
+    options?.caption?.trim() ? `[文案]\n本格文案：${options.caption.trim()}\n只作为表演依据，不要把文字画进图里。` : '',
+    scene.trim() ? `[画面]\n${scene.trim()}` : '',
+    `[表演]\n${performance.join('\n')}${performance.length > 0 ? '\n' : ''}动作要有明确重心和手部参与，关节弯曲，手不要缩在袖子里；不要对称站桩；用 3/4 侧或动作中段；表情要具体，不要只画半睁眼。`,
+    camera.length > 0 ? `[镜头]\n${camera.join('\n')}` : '',
     '画面中不要出现任何文字、字母、数字、对话气泡、水印。',
     '横构图，主体居中，顶部预留约 30% 的空白区域，用于后期标题排版。',
     consistency,
@@ -319,6 +389,11 @@ export function pagesFromStoryboard(storyboard: StoryboardPage[], existingPages:
       return {
         scene: storyboardPanel?.scene ?? '',
         title: storyboardPanel?.headline ?? '',
+        action: storyboardPanel?.action ?? '',
+        expression: storyboardPanel?.expression ?? '',
+        shot: storyboardPanel?.shot ?? '',
+        composition: storyboardPanel?.composition ?? '',
+        props: storyboardPanel?.props ?? '',
         useReference: previous?.useReference ?? true,
         selectedImage: previous?.selectedImage ?? null,
         selectedImageId: previous?.selectedImageId ?? null,
@@ -364,7 +439,7 @@ function readQuality(value: unknown): ComicQuality {
 }
 
 function readCandidateCount(value: unknown): ComicCandidateCount {
-  return value === 2 ? 2 : 4
+  return value === 1 || value === 2 ? value : 4
 }
 
 function readPurpose(value: unknown): BeatPurpose {
@@ -423,6 +498,11 @@ function sanitizePanel(raw: unknown): ComicPanelDraft {
   return {
     scene: readString(record?.scene).slice(0, 2000),
     title: readString(record?.title).slice(0, 400),
+    action: readString(record?.action).slice(0, 300),
+    expression: readString(record?.expression).slice(0, 200),
+    shot: readString(record?.shot).slice(0, 200),
+    composition: readString(record?.composition).slice(0, 300),
+    props: readString(record?.props).slice(0, 200),
     useReference: readBoolean(record?.useReference, true),
     selectedImage: readNullableString(record?.selectedImage),
     selectedImageId: readNullableString(record?.selectedImageId),
@@ -501,7 +581,12 @@ function sanitizeStoryboard(raw: unknown, pagePlan: PagePlanItem[]): StoryboardP
         const panel = asRecord(panelsRaw[panelIndex])
         return {
           headline: readString(panel?.headline).slice(0, 200),
+          action: readString(panel?.action).slice(0, 300),
+          expression: readString(panel?.expression).slice(0, 200),
           scene: readString(panel?.scene).slice(0, 1200),
+          shot: readString(panel?.shot).slice(0, 200),
+          composition: readString(panel?.composition).slice(0, 300),
+          props: readString(panel?.props).slice(0, 200),
         }
       })
       return {
@@ -558,11 +643,28 @@ export function firstSelectedImageId(draft: ComicDraft): string | null {
   return null
 }
 
+function sanitizePublish(raw: unknown): XhsPublishMeta {
+  const record = asRecord(raw)
+  const generatedAt =
+    typeof record?.generatedAt === 'number' && Number.isFinite(record.generatedAt) ? record.generatedAt : null
+  const tags = readStringArray(record?.tags, MAX_NOTE_TAGS)
+    .map((tag) => tag.replace(/^#+/, '').trim())
+    .filter(Boolean)
+
+  return {
+    title: readString(record?.title).slice(0, MAX_NOTE_TITLE),
+    caption: readString(record?.caption).slice(0, MAX_NOTE_CAPTION),
+    tags: [...new Set(tags)],
+    coverImageId: readNullableString(record?.coverImageId),
+    generatedAt,
+  }
+}
+
 /** 读取草稿时做一次宽松收窄；v1 旧稿补齐角色组和图片字段，结构坏掉返回 null。 */
 export function sanitizeComicDraft(raw: unknown): ComicDraft | null {
   const record = asRecord(raw)
   if (!record) return null
-  if (record.version !== 1 && record.version !== 2) return null
+  if (record.version !== 1 && record.version !== 2 && record.version !== 3) return null
 
   const pagesRaw = Array.isArray(record.pages) ? record.pages : []
   const pages = pagesRaw.map((page, index) => sanitizePage(page, index)).slice(0, MAX_PAGES)
@@ -570,7 +672,7 @@ export function sanitizeComicDraft(raw: unknown): ComicDraft | null {
 
   const character = sanitizeCharacter(record.character)
   return {
-    version: 2,
+    version: 3,
     character,
     style: readString(record.style, character.style).slice(0, 2000) || character.style,
     cast: sanitizeCast(record.cast, character),
@@ -579,6 +681,7 @@ export function sanitizeComicDraft(raw: unknown): ComicDraft | null {
     imageOptions: sanitizeGenerationOptions(record.imageOptions),
     titleFont: sanitizeTitleFont(record.titleFont),
     script: sanitizeScript(record.script),
+    publish: sanitizePublish(record.publish),
     pages,
   }
 }

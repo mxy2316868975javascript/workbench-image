@@ -1,5 +1,8 @@
 import { motion } from 'motion/react'
-import { Badge } from '@/components/ui'
+import { StructuredResult } from '@/components/ui'
+import { Elapsed } from '@/components/workflow/Elapsed'
+import { WorkflowInspectorHeader } from '@/components/workflow/WorkflowInspectorHeader'
+import { WorkflowInspectorSection } from '@/components/workflow/WorkflowInspectorSection'
 import { CharacterInspector } from '../components/CharacterInspector'
 import { ContentInspector } from '../components/ContentInspector'
 import { SaveInspector } from '../components/SaveInspector'
@@ -8,9 +11,7 @@ import { StoryboardInspector } from '../components/StoryboardInspector'
 import { VisionInspector } from '../components/VisionInspector'
 import { useLabFlowStore } from '../useLabFlowStore'
 import { LAB_NODE_DEFINITIONS } from './definitions'
-import { Elapsed } from './Elapsed'
 import { InspectorTimeline } from './InspectorTimeline'
-import { StatusDot } from './StatusDot'
 import { LAB_STATUS_META } from './status'
 
 function NodePanel({ onRequestReset }: { onRequestReset: () => void }) {
@@ -38,58 +39,62 @@ export function NodeInspector({ onRequestReset }: { onRequestReset: () => void }
   const node = useLabFlowStore((state) => state.flow.nodes[state.flow.selected])
   const definition = LAB_NODE_DEFINITIONS[selected]
   const meta = LAB_STATUS_META[node.status]
+  const failedSubsteps = node.substeps.filter((substep) => substep.status === 'error')
+  const completedSubsteps = node.substeps.filter(
+    (substep) => substep.status === 'success' || substep.status === 'skipped',
+  ).length
 
   return (
     <div>
-      <div className="z-10 border-b border-line bg-panel px-4 py-3 lg:sticky lg:top-0">
-        <div className="flex items-start gap-2.5">
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-subtle font-mono text-[12px] font-semibold tabular-nums text-ink-2">
-            {String(definition.index).padStart(2, '0')}
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-ink">{definition.title}</h2>
-              <Badge tone={meta.tone}>
-                <StatusDot status={node.status} className="mr-1" />
-                <motion.span
-                  key={meta.label}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ duration: 0.12 }}
-                >
-                  {meta.label}
-                </motion.span>
-              </Badge>
-            </div>
-            <p className="mt-0.5 text-[11px] text-ink-3">{definition.hint}</p>
-          </div>
-          {node.status === 'running' ? (
-            <Elapsed
-              startedAt={node.startedAt}
-              className="mt-1 shrink-0 font-mono tabular-nums text-[10px] text-info"
-            />
-          ) : null}
-        </div>
+      <div className="z-10 lg:sticky lg:top-0">
+        <WorkflowInspectorHeader
+          index={definition.index}
+          title={definition.title}
+          icon={definition.icon}
+          status={node.status}
+          statusLabel={meta.label}
+          hint={definition.hint}
+          meta={node.status === 'running' ? <Elapsed startedAt={node.startedAt} /> : null}
+        />
       </div>
 
       <motion.div
         key={selected}
-        className="space-y-4 p-4"
+        className="space-y-5 p-4"
         initial={{ opacity: 0, y: 4 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.15, ease: 'easeOut' }}
       >
-        <section aria-labelledby="inspector-timeline-title">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <h3 id="inspector-timeline-title" className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">
-              子步骤
-            </h3>
-            {node.error ? <span className="text-[10px] text-danger">执行失败</span> : null}
-          </div>
-          <InspectorTimeline node={node} />
-        </section>
+        {node.error || failedSubsteps.length > 0 ? (
+          <WorkflowInspectorSection title="错误详情">
+            <div className="space-y-2 rounded-xl border border-danger/30 bg-danger-soft/45 px-3 py-2.5">
+              {node.error ? (
+                <p className="whitespace-pre-wrap break-words text-[11px] leading-5 text-danger">{node.error}</p>
+              ) : null}
+              {failedSubsteps.length > 0 ? (
+                <StructuredResult
+                  tone="danger"
+                  value={failedSubsteps.map((substep) => ({
+                    子步骤: substep.label,
+                    详情: substep.detail ?? '未返回详情',
+                    ...(substep.done !== null && substep.total !== null
+                      ? { 进度: `${substep.done}/${substep.total}` }
+                      : {}),
+                  }))}
+                />
+              ) : null}
+            </div>
+          </WorkflowInspectorSection>
+        ) : null}
 
-        <section className="border-t border-line pt-3" aria-label={`${definition.title}编辑区`}>
+        <WorkflowInspectorSection
+          title="子步骤"
+          meta={node.substeps.length > 0 ? `${completedSubsteps}/${node.substeps.length}` : undefined}
+        >
+          <InspectorTimeline node={node} />
+        </WorkflowInspectorSection>
+
+        <section className="border-t border-line pt-4" aria-label={`${definition.title}编辑区`}>
           <NodePanel onRequestReset={onRequestReset} />
         </section>
       </motion.div>

@@ -15,7 +15,7 @@ function emptySnapshot(projectId: string): Snapshot {
   return {
     projectId,
     draft: createDefaultComicDraft(),
-    position: { tab: 'script', pageId: 'page-1' },
+    position: { tab: 'flow', pageId: 'page-1' },
   }
 }
 
@@ -56,7 +56,7 @@ export function useComicWorkspace(projectId: string | null, running: boolean, st
         const value: Snapshot = {
           projectId,
           draft: initial,
-          position: { tab: position?.tab ?? 'script', pageId },
+          position: { tab: position?.tab ?? 'flow', pageId },
         }
         latest.current = persisted.current = value
         setSnapshot(value)

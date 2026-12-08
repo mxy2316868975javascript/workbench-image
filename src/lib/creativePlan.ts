@@ -46,6 +46,8 @@ export interface CreativePlanVisual {
 export interface CreativePlanPanel {
   sourceText: string
   scene: string
+  action: string
+  expression: string
   cast: string
   shot: string
   composition: string
@@ -263,6 +265,8 @@ export interface PanelSceneTarget {
 
 export interface PanelScene {
   scene: string
+  action: string
+  expression: string
   shot: string
   composition: string
   cast: string
@@ -337,14 +341,23 @@ ${input.negativePrompt?.trim() ? `负向约束：${input.negativePrompt.trim()}`
     "negativePrompt": "不要出现的内容"
   },
   "panels": [
-    { "scene": "画面主体+动作+场景", "shot": "景别和机位", "composition": "构图和留白", "cast": "出场角色" }
+    {
+      "scene": "环境与情境",
+      "action": "身体动作：重心、手、道具怎么互动",
+      "expression": "脸部表情：眼睛、眉毛、嘴",
+      "shot": "景别和机位",
+      "composition": "构图和留白",
+      "cast": "出场角色"
+    }
   ]
 }
 
 要求：
 - panels 的顺序和数量必须与下面给定的格子完全一致，共 ${input.targets.length} 格；
-- scene 只写动作、场景、构图、情绪；不要写角色外貌、服装、颜色；角色外貌由角色设定提供；用“主角”指代；
-- scene 不写文字、对白、气泡、水印；
+- scene 只写环境与情境；动作写 action，表情写 expression，不要把三者混成一句；
+- action 和 expression 必须能回应这一格的原文情绪，不要写“站着”“看着镜头”这类通用动作；
+- 动作要有明确重心和手部参与，手不要缩在袖子里；用 3/4 侧或动作中段，避免对称站桩；
+- scene/action/expression 不写文字、对白、气泡、水印；
 - 每格顶部预留约 30% 空白，供后期叠字；
 - 同一个角色在全篇保持脸型、配色、服装和标志物一致；
 - 如果已给角色设定，visual.characterName 和 characterDescription 必须沿用，不要发明新角色。
@@ -386,6 +399,8 @@ ${sourceText}`
       const panel = asRecord(value, `panels[${index}]`)
       return {
         scene: asString(panel.scene, `第 ${index + 1} 格画面`, 800),
+        action: asOptionalString(panel.action, 300),
+        expression: asOptionalString(panel.expression, 200),
         shot: asOptionalString(panel.shot, 100),
         composition: asOptionalString(panel.composition, 240),
         cast: asCastText(panel.cast, 200),
@@ -480,6 +495,8 @@ export function buildPlanFromContent(options: BuildPlanFromContentOptions): Crea
         return {
           sourceText: unit?.text ?? '',
           scene: '',
+          action: '',
+          expression: '',
           cast: '',
           shot: '',
           composition: '',
@@ -505,6 +522,8 @@ export function applyPanelScenes(plan: CreativePlan, targets: PanelSceneTarget[]
           ? {
               ...panel,
               scene: scene.scene,
+              action: scene.action,
+              expression: scene.expression,
               shot: scene.shot,
               composition: scene.composition,
               cast: scene.cast,
@@ -550,7 +569,12 @@ export function creativePlanToComicDraft(plan: CreativePlan, options: CreativePl
     pageId: page.id,
     panels: page.panels.map((panel) => ({
       headline: panel.sourceText,
-      scene: [panel.scene, panel.cast, panel.shot, panel.composition].filter(Boolean).join('；'),
+      action: panel.action,
+      expression: panel.expression,
+      scene: [panel.scene, panel.cast ? `出场：${panel.cast}` : ''].filter(Boolean).join('；'),
+      shot: panel.shot,
+      composition: panel.composition,
+      props: plan.visual.props.join('、'),
     })) as [
       ComicDraft['script']['storyboard'][number]['panels'][number],
       ComicDraft['script']['storyboard'][number]['panels'][number],

@@ -4,8 +4,6 @@ import {
   Controls,
   type Edge,
   type EdgeTypes,
-  MarkerType,
-  MiniMap,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
@@ -13,9 +11,11 @@ import {
 } from '@xyflow/react'
 import { useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type WorkflowEdgeTone, workflowEdgeMarker, workflowEdgeStyle } from '@/components/workflow/edgeVisual'
+import { WorkflowEdge, type WorkflowEdgeData } from '@/components/workflow/WorkflowEdge'
+import { WorkflowMiniMap } from '@/components/workflow/WorkflowMiniMap'
 import { nodeSummary, useLabFlowStore } from '../useLabFlowStore'
 import { isLabNodeId, LAB_EDGES, LAB_NODE_DEFINITIONS, LAB_NODE_LIST } from './definitions'
-import { FlowEdge, type LabEdgeData } from './FlowEdge'
 import { LAB_NODE_IDS, type LabNodeId, type LabNodeStatus } from './model'
 import { MOTION, shouldPlayEntrance } from './motionModel'
 import type { LabFlowNode, LabNodeData } from './WorkflowNode'
@@ -36,7 +36,7 @@ const LEGACY_DEFAULT_POSITIONS: Record<LabNodeId, XYPosition> = {
 }
 
 const NODE_TYPES = { lab: WorkflowNode }
-const EDGE_TYPES: EdgeTypes = { lab: FlowEdge }
+const EDGE_TYPES: EdgeTypes = { workflow: WorkflowEdge }
 
 // 路由离开再回来时不重播入场；重新开始由 resetNonce 触发。
 let entrancePlayed = false
@@ -99,26 +99,15 @@ function savePositions(positions: Record<LabNodeId, XYPosition>): void {
   }
 }
 
-const STATUS_MINI_COLOR: Record<LabNodeStatus, string> = {
-  idle: 'var(--text-3)',
-  ready: 'var(--accent)',
-  running: 'var(--info)',
-  success: 'var(--success)',
-  warning: 'var(--warn)',
-  error: 'var(--danger)',
-  skipped: 'var(--text-3)',
-}
+const REACHED: ReadonlySet<LabNodeStatus> = new Set<LabNodeStatus>(['success', 'ready', 'skipped'])
 
-function edgeVisual(sourceStatus: LabNodeStatus, targetStatus: LabNodeStatus) {
-  if (targetStatus === 'running') return { stroke: 'var(--info)', width: 1.6 }
-  if (targetStatus === 'error') return { stroke: 'var(--danger)', width: 1.6 }
-  if (targetStatus === 'warning') return { stroke: 'var(--warn)', width: 1.5 }
-
-  const progressed = new Set<LabNodeStatus>(['success', 'ready', 'warning', 'skipped'])
-  if (progressed.has(sourceStatus) && progressed.has(targetStatus)) {
-    return { stroke: 'var(--success)', width: 1.5 }
-  }
-  return { stroke: 'var(--border)', width: 1.2 }
+/** 与漫画画布同一套连线语义：进入运行节点=蓝，进入错误=红，已走过=绿，其余=灰。 */
+function labEdgeTone(source: LabNodeStatus, target: LabNodeStatus): WorkflowEdgeTone {
+  if (target === 'running') return 'active'
+  if (target === 'error') return 'error'
+  if (target === 'warning') return 'warn'
+  if (REACHED.has(source) && REACHED.has(target)) return 'done'
+  return 'idle'
 }
 
 function FlowFocus({ nodeId }: { nodeId: LabNodeId | null }) {
@@ -332,40 +321,28 @@ function WorkflowCanvasInner({ restored }: { restored: boolean }) {
     })
   }, [nodeData, state.flow.selected, setNodes])
 
-  const edges = useMemo<Edge<LabEdgeData>[]>(
+  const edges = useMemo<Edge<WorkflowEdgeData>[]>(
     () =>
       LAB_EDGES.map((edge, index) => {
         const sourceStatus = state.flow.nodes[edge.source].status
         const targetStatus = state.flow.nodes[edge.target].status
-        const visual = edgeVisual(sourceStatus, targetStatus)
+        const tone = labEdgeTone(sourceStatus, targetStatus)
         return {
           id: edge.id,
           source: edge.source,
           target: edge.target,
           sourceHandle: edge.sourceHandle,
           targetHandle: edge.targetHandle,
-          type: 'lab',
+          type: 'workflow',
           data: {
-            sourceStatus,
-            targetStatus,
-            index,
+            tone,
+            animated: tone === 'active',
             entranceKey,
             entranceDelay: 0.1 + index * MOTION.stagger,
             handoffAt: handoffAt[edge.id] ?? null,
-            stroke: visual.stroke,
-            width: visual.width,
           },
-          style: {
-            stroke: visual.stroke,
-            strokeWidth: visual.width,
-            transition: 'stroke 200ms ease, stroke-width 200ms ease',
-          },
-          markerEnd: {
-            type: MarkerType.ArrowClosed,
-            width: 16,
-            height: 16,
-            color: visual.stroke,
-          },
+          style: workflowEdgeStyle(tone),
+          markerEnd: workflowEdgeMarker(tone),
         }
       }),
     [state.flow.nodes, entranceKey, handoffAt],
@@ -373,7 +350,7 @@ function WorkflowCanvasInner({ restored }: { restored: boolean }) {
 
   return (
     <div ref={containerRef} className="h-full w-full">
-      <ReactFlow<LabFlowNode, Edge<LabEdgeData>>
+      <ReactFlow<LabFlowNode, Edge<WorkflowEdgeData>>
         defaultNodes={initialNodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
@@ -398,15 +375,7 @@ function WorkflowCanvasInner({ restored }: { restored: boolean }) {
           showInteractive={false}
           fitViewOptions={{ padding: 24, maxZoom: 1.1, minZoom: 0.3, duration: reduced ? 0 : 320 }}
         />
-        <MiniMap
-          position="bottom-left"
-          pannable
-          zoomable
-          nodeColor={(node) => STATUS_MINI_COLOR[(node.data as LabNodeData).status] ?? 'var(--text-3)'}
-          nodeStrokeColor="var(--border)"
-          maskColor="color-mix(in srgb, var(--scrim) 65%, transparent)"
-          style={{ width: 160, height: 110, backgroundColor: 'var(--bg-panel)' }}
-        />
+        <WorkflowMiniMap statusOf={(node) => (node.data as LabNodeData).status} />
       </ReactFlow>
     </div>
   )
