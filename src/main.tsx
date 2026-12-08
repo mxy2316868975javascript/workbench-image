@@ -1,10 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './app/App'
-import { installWorkbenchApi } from './features/workbench/workbenchApi'
 import './styles/index.css'
-
-installWorkbenchApi()
 
 const container = document.getElementById('root')
 
