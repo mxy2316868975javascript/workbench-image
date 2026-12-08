@@ -1,5 +1,5 @@
 import { DEFAULT_GENERATION_OPTIONS } from '../generation/types.ts'
-import type { CharacterColor, CharacterDraft, CharacterShot } from './types.ts'
+import type { CharacterAsset, CharacterColor, CharacterDraft, CharacterPersona, CharacterShot } from './types.ts'
 
 /** 阿团内置角色的稳定镜头 id；seed 用它把生成图挂回对应镜头。 */
 export const ATUAN_SHOT_IDS = {
@@ -28,12 +28,120 @@ function panel(...parts: string[]): string {
 }
 
 const ATUAN_PALETTE: CharacterColor[] = [
-  { id: 'atuan-hair', name: '墨发', hex: '#33251f' },
-  { id: 'atuan-skin', name: '暖肤', hex: '#f7dcc6' },
-  { id: 'atuan-green', name: '灰绿', hex: '#7e9789' },
-  { id: 'atuan-red', name: '砖红', hex: '#a8543f' },
-  { id: 'atuan-pink', name: '藕粉', hex: '#dca09b' },
-  { id: 'atuan-paper', name: '宣纸', hex: '#e8d6b6' },
+  { id: 'atuan-hair', name: '墨发', role: 'primary', hex: '#33251f' },
+  { id: 'atuan-skin', name: '暖肤', role: 'secondary', hex: '#f7dcc6' },
+  { id: 'atuan-green', name: '灰绿衣裙', role: 'primary', hex: '#7e9789' },
+  { id: 'atuan-red', name: '砖红点缀', role: 'accent', hex: '#a8543f' },
+  { id: 'atuan-pink', name: '藕粉点缀', role: 'accent', hex: '#dca09b' },
+  { id: 'atuan-paper', name: '宣纸底', role: 'secondary', hex: '#e8d6b6' },
+]
+
+export const ATUAN_PERSONA: CharacterPersona = {
+  personality: '懒散怕麻烦，嘴硬心软；平时能躺不坐，遇到正事会突然靠谱。',
+  voice: '短句，先叹气再开口；少用感叹号；口头禅是「算了」「麻烦」「再睡一会儿」。',
+  background: '古代小镇书塾里打杂的少女，靠抄书、跑腿和替人看摊换饭吃；低魔日常世界，没有金手指。',
+  boundaries: [
+    '不卖萌式大笑，不灌鸡汤',
+    '不主动热情，不突然变外向',
+    '不涉暴力、血腥和低俗暗示',
+    '不打破第四面墙，不出现现代网络梗',
+  ],
+}
+
+export const ATUAN_EXPRESSIONS: CharacterAsset[] = [
+  {
+    id: 'atuan-expr-sleepy',
+    name: '没睡醒',
+    description: '眼皮半垂，眼神散焦，嘴角自然下垂，整个人还没上线。',
+    imageId: null,
+  },
+  {
+    id: 'atuan-expr-deadpan',
+    name: '无语',
+    description: '半睁眼直视前方，眉毛不动，嘴角抿平，像在看一件很蠢的事。',
+    imageId: null,
+  },
+  {
+    id: 'atuan-expr-pout',
+    name: '生气鼓脸',
+    description: '脸颊鼓起，眉毛压低，眼睛瞪圆但仍带困意，嘴巴抿成一条线。',
+    imageId: null,
+  },
+  {
+    id: 'atuan-expr-hungry',
+    name: '饿',
+    description: '眼睛盯着食物发直，嘴巴微张，嘴角有一点口水，手不自觉往前伸。',
+    imageId: null,
+  },
+  {
+    id: 'atuan-expr-broke',
+    name: '穷哭',
+    description: '眼角挂泪，眉毛八字下垂，嘴巴扁着，像在算还剩几个铜板。',
+    imageId: null,
+  },
+  {
+    id: 'atuan-expr-shocked',
+    name: '震惊',
+    description: '眼睛突然睁大，瞳孔缩小，嘴巴张成小圆，呆毛竖起。',
+    imageId: null,
+  },
+  {
+    id: 'atuan-expr-wronged',
+    name: '委屈',
+    description: '眼角含泪，嘴角向下撇，脸颊微鼓，眼神向上瞟。',
+    imageId: null,
+  },
+  {
+    id: 'atuan-expr-hopeful',
+    name: '期待',
+    description: '眼睛发亮，双手在胸前合十，嘴角小幅上扬，身体微微前倾。',
+    imageId: null,
+  },
+  {
+    id: 'atuan-expr-smug',
+    name: '小得意',
+    description: '眼睛眯成一条缝，嘴角单边上挑，下巴微抬，肩膀放松。',
+    imageId: null,
+  },
+]
+
+export const ATUAN_POSES: CharacterAsset[] = [
+  {
+    id: 'atuan-pose-desk',
+    name: '趴桌',
+    description: '整个人趴在矮桌上，脸贴着手臂，另一只手还搭在书页上。',
+    imageId: null,
+  },
+  {
+    id: 'atuan-pose-hug-knees',
+    name: '抱膝坐',
+    description: '坐在地上抱住双膝，下巴搁在膝盖上，身体缩成一团。',
+    imageId: null,
+  },
+  {
+    id: 'atuan-pose-read',
+    name: '托腮看书',
+    description: '坐在矮桌前单手托腮，另一只手翻书，眼神没离开纸面。',
+    imageId: null,
+  },
+  {
+    id: 'atuan-pose-yawn',
+    name: '打哈欠',
+    description: '站着伸懒腰打哈欠，一手捂嘴，一手举过头顶，身体后仰。',
+    imageId: null,
+  },
+  {
+    id: 'atuan-pose-basket',
+    name: '抱篮子',
+    description: '双手抱着竹篮，身体微微后仰保持平衡，脚步有点晃。',
+    imageId: null,
+  },
+  {
+    id: 'atuan-pose-trip',
+    name: '绊倒',
+    description: '被石头绊到，身体前倾，双臂乱挥，布包飞在半空，表情惊慌。',
+    imageId: null,
+  },
 ]
 
 interface ShotInput {
@@ -229,6 +337,9 @@ export function buildAtuanDraft(): CharacterDraft {
     notes:
       '内置示例：同风格原创 Q 版古风角色；情绪基线是懒、丧、无语；动作可以夸张，但头身比不变；画面里不出现第二角色。',
     tags: ['古风', 'Q版', '摆烂', '丧萌', '表情包', '双格漫画', '治愈', '日常'],
+    persona: { ...ATUAN_PERSONA, boundaries: [...ATUAN_PERSONA.boundaries] },
+    expressions: ATUAN_EXPRESSIONS.map((item) => ({ ...item })),
+    poses: ATUAN_POSES.map((item) => ({ ...item })),
     shots: ATUAN_SHOTS.map((item) => ({ ...item, referenceIds: [] })),
     generation: {
       ...DEFAULT_GENERATION_OPTIONS,

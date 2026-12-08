@@ -1,4 +1,4 @@
-import type { CharacterDraft, CharacterShot } from './types'
+import { CHARACTER_COLOR_ROLE_LABELS, type CharacterDraft, type CharacterShot } from './types.ts'
 
 /** 角色卡文本块；顺序固定，字段为空时跳过。 */
 export function buildCharacterPrompt(card: CharacterDraft): string {
@@ -16,7 +16,13 @@ export function buildCharacterPrompt(card: CharacterDraft): string {
 
   const palette = card.palette
     .filter((color) => color.hex.trim())
-    .map((color) => `${color.name.trim() || '颜色'} ${color.hex.trim()}`)
+    .map((color) => {
+      const hex = color.hex.trim()
+      const name = color.name.trim() || '颜色'
+      const role = color.role ? CHARACTER_COLOR_ROLE_LABELS[color.role] : ''
+      if (!role || name === role) return `${name} ${hex}`
+      return `${role}·${name} ${hex}`
+    })
     .join('，')
   if (palette) lines.push(`配色：${palette}`)
 
@@ -31,6 +37,31 @@ export function buildCharacterPrompt(card: CharacterDraft): string {
   push('表演', card.acting ?? '')
 
   return lines.join('\n')
+}
+
+/** 人格块：只给文本模型，不进出图提示词。 */
+export function buildCharacterPersona(card: CharacterDraft): string {
+  const persona = card.persona
+  if (!persona) return ''
+
+  const lines: string[] = []
+  const push = (label: string, value: string) => {
+    const text = value.trim()
+    if (text) lines.push(`${label}：${text}`)
+  }
+
+  push('性格', persona.personality ?? '')
+  push('语气', persona.voice ?? '')
+  push('身份与世界观', persona.background ?? '')
+  const boundaries = (persona.boundaries ?? []).map((item) => item.trim()).filter(Boolean)
+  if (boundaries.length > 0) lines.push(`内容边界：${boundaries.join('；')}`)
+
+  return lines.join('\n')
+}
+
+/** 视觉设定 + 人格；用于剧本、文案等文本生成，图片提示词仍用 buildCharacterPrompt。 */
+export function buildCharacterTextProfile(card: CharacterDraft): string {
+  return [buildCharacterPrompt(card), buildCharacterPersona(card)].filter(Boolean).join('\n\n')
 }
 
 export const SHEET_REQUIREMENTS = '同一角色设定图；纯色浅背景；不要出现任何文字、水印、签名；避免多余肢体和重复人物。'

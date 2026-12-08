@@ -37,3 +37,31 @@ test('prompt mode, negative prompt, seed and candidate count are tracked as shot
   }
   assert.deepEqual(characterChanges(draft, next, images), ['镜头已修改'])
 })
+
+test('palette role and persona changes count as profile edits', () => {
+  const withRole = {
+    ...draft,
+    palette: [{ ...draft.palette[0], role: 'accent' }],
+  }
+  assert.deepEqual(characterChanges(draft, withRole, images), ['角色设定已修改'])
+
+  const withPersona = {
+    ...draft,
+    persona: { personality: '嘴硬心软', voice: '', background: '', boundaries: [] },
+  }
+  assert.deepEqual(characterChanges(draft, withPersona, images), ['角色设定已修改'])
+})
+
+test('expression/pose and image changes count as profile edits', () => {
+  const withAssets = {
+    ...draft,
+    expressions: [{ id: 'e1', name: '无语', description: '', imageId: null }],
+  }
+  assert.deepEqual(characterChanges(draft, withAssets, images), ['角色设定已修改'])
+
+  const withImage = {
+    ...withAssets,
+    expressions: [{ ...withAssets.expressions[0], imageId: 'img-1' }],
+  }
+  assert.deepEqual(characterChanges(withAssets, withImage, images), ['角色设定已修改'])
+})

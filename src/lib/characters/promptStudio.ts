@@ -1,4 +1,5 @@
 import type { GenerationOptions } from '../generation/types'
+import { createEmptyPersona } from './assets.ts'
 import { createCharacterShot, ensureThreeViewShots } from './draft.ts'
 import type { CharacterDraft } from './types'
 
@@ -47,6 +48,9 @@ export function buildPromptStudioDraft(input: PromptStudioCardInput): CharacterD
     acting: '',
     notes: '',
     tags: ['头像'],
+    persona: createEmptyPersona(),
+    expressions: [],
+    poses: [],
     shots: [
       {
         ...shot,

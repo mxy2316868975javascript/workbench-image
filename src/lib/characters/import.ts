@@ -2,8 +2,8 @@
  * 小红书分析结果的导入契约。
  * 链接由本地 dev/preview 服务读取并交给视觉模型，应用解析结果并入库。
  */
-import { AppError } from '../errors'
-import { draftFromCard } from './draft'
+import { AppError } from '../errors.ts'
+import { draftFromCard } from './draft.ts'
 import {
   type CharacterDraft,
   type CharacterShot,
@@ -14,8 +14,8 @@ import {
   SHOT_NEGATIVE_MAX_LENGTH,
   SHOT_PROMPT_MAX_LENGTH,
   STYLE_MAX_LENGTH,
-} from './types'
-import { sanitizeCard, validateDraft } from './validate'
+} from './types.ts'
+import { sanitizeCard, validateDraft } from './validate.ts'
 
 export type CharacterShotRole = CharacterShot['role']
 export type CharacterImportShot = CharacterShot
@@ -218,16 +218,23 @@ export const IMPORT_SAMPLE = JSON.stringify(
       proportion: '头身比 1:3.5，颈长约占身高 1/3，肩窄',
       face: '宽扁橙红喙，小圆眼半睁，头顶三撮乱呆毛，无眉',
       palette: [
-        { name: '羽毛', hex: '#F5F2EA' },
-        { name: '阴影', hex: '#D9D2C4' },
-        { name: '喙', hex: '#E8622C' },
-        { name: '指甲', hex: '#8B5FBF' },
+        { name: '羽毛', role: 'primary', hex: '#F5F2EA' },
+        { name: '阴影', role: 'secondary', hex: '#D9D2C4' },
+        { name: '喙', role: 'accent', hex: '#E8622C' },
+        { name: '指甲', role: 'accent', hex: '#8B5FBF' },
       ],
       outfit: '绿色衬衫 #3E8E7E，紫色斜纹领带 #6B4A9E，袖子常卷起',
       markers: '紫色指甲、乱呆毛',
       lineStyle: '断续墨线、边缘毛糙，马克笔平涂带纸纹',
       locks: ['颈长', '喙形', '眼大小', '紫指甲', '绿+紫配色'],
       flexible: '表情、姿势、手里道具',
+      acting: '脸保持无奈克制；身体可以僵住或后仰；手要露出并抓住领带或杯子；不要站桩。',
+      persona: {
+        personality: '嘴硬心软，习惯把关心说成抱怨；遇事先叹气再解决。',
+        voice: '短句，反问多，很少用感叹号；口头禅是「随你」。',
+        background: '在旧城开了一间只在傍晚营业的小店，见过太多来来往往的人。',
+        boundaries: ['不卖萌', '不灌鸡汤', '不主动说教'],
+      },
       notes: '表情基线是无奈和克制，笑也只动嘴角。',
       tags: ['拟人', '鹅', '情感漫画'],
     },

@@ -1,3 +1,10 @@
+export {
+  characterAssetImageRefs,
+  createCharacterAsset,
+  createEmptyPersona,
+  inferColorRole,
+  remapCharacterAssetImages,
+} from './assets'
 export { ATUAN_SHOT_IDS, ATUAN_SHOTS, ATUAN_STYLE, buildAtuanDraft } from './atuan'
 export {
   buildProfessionalAdvisorDraft,
@@ -32,7 +39,25 @@ export {
   MAX_IMPORT_SHOTS,
   parseCharacterImport,
 } from './import'
-export { buildCharacterPrompt, buildImagePrompt, buildShotPrompt, SHEET_REQUIREMENTS } from './prompt'
+export {
+  buildOptimizeCardPayload,
+  buildOptimizePatch,
+  buildOptimizePrompt,
+  type CharacterOptimizePatch,
+  type CharacterOptimizeResult,
+  type OptimizeCharacterInput,
+  type OptimizeCharacterOptions,
+  optimizeCharacter,
+  parseOptimizeResult,
+} from './optimize'
+export {
+  buildCharacterPersona,
+  buildCharacterPrompt,
+  buildCharacterTextProfile,
+  buildImagePrompt,
+  buildShotPrompt,
+  SHEET_REQUIREMENTS,
+} from './prompt'
 export {
   buildPromptStudioDraft,
   PROMPT_STUDIO_GENERATION,
@@ -51,26 +76,47 @@ export {
   setCharacterFlags,
 } from './repo'
 export type {
+  CharacterAsset,
+  CharacterAssetKind,
   CharacterCard,
   CharacterColor,
+  CharacterColorRole,
   CharacterDraft,
   CharacterImageRecord,
+  CharacterPersona,
   CharacterShot,
   CharacterShotPromptMode,
   CharacterShotView,
+  PreparedAssetImage,
   PreparedImage,
   SaveCharacterInput,
 } from './types'
 export {
+  ASSET_DESC_MAX,
+  ASSET_NAME_MAX,
+  BOUNDARY_MAX,
   CARD_SCHEMA_VERSION,
+  CHARACTER_COLOR_ROLE_LABELS,
+  MAX_BOUNDARIES,
+  MAX_EXPRESSIONS,
   MAX_LOCKS,
   MAX_PALETTE,
+  MAX_POSES,
   MAX_REFERENCES,
   MAX_SHOTS,
   MAX_TAGS,
   NAME_MAX_LENGTH,
+  PERSONA_BACKGROUND_MAX,
+  PERSONA_TEXT_MAX,
   SHOT_NEGATIVE_MAX_LENGTH,
   SHOT_PROMPT_MAX_LENGTH,
   STYLE_MAX_LENGTH,
 } from './types'
-export { isValidShotSize, sanitizeCard, validateDraft } from './validate'
+export {
+  isValidShotSize,
+  sanitizeAssets,
+  sanitizeCard,
+  sanitizePalette,
+  sanitizePersona,
+  validateDraft,
+} from './validate'

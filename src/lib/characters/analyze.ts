@@ -13,13 +13,19 @@ const SYSTEM_PROMPT = `你在为本地角色卡工具做分析。用户给了小
     "species": "物种和拟人度",
     "proportion": "头身比、颈长、体型",
     "face": "脸型、眼睛、喙或鼻子、发型或呆毛等辨识特征",
-    "palette": [{ "name": "用途", "hex": "#RRGGBB" }],
+    "palette": [{ "name": "部位，例如 头发 / 皮肤 / 上衣", "role": "primary | secondary | accent", "hex": "#RRGGBB" }],
     "outfit": "服装结构、颜色、材质",
     "markers": "一到两个一眼认出的标志物",
     "lineStyle": "线条和上色笔触",
     "locks": ["三到六条禁改项"],
     "flexible": "允许变化的部分",
     "acting": "表演规则：脸怎么演、身体怎么动、手和道具怎么配合、哪些套路不要用",
+    "persona": {
+      "personality": "性格，一到两句，写具体行为倾向",
+      "voice": "语气、句长、用词习惯、口头禅",
+      "background": "身份、职业、时代、世界观",
+      "boundaries": ["三到五条这个 IP 不会做的事"]
+    },
     "notes": "表情基线和注意事项",
     "tags": ["三到六个标签"]
   },
@@ -32,7 +38,9 @@ const SYSTEM_PROMPT = `你在为本地角色卡工具做分析。用户给了小
 }
 
 规则：
-- palette 最多四组，必须是 #RRGGBB；颜色从配图里取，不要写“绿色”这类模糊词。
+- palette 最多四组，必须是 #RRGGBB；颜色从配图里取，不要写“绿色”这类模糊词。name 写部位，role 标主色/辅色/点缀。
+- persona 从正文语气和配图气质推断：性格写具体行为倾向，语气写句长和口头禅，身份与世界观只写和笔记一致的部分，不要编造没出现的身世。
+- persona.boundaries 写这个 IP 不会做的事，用短句，三到五条。
 - locks 写改了就不像的设定；flexible 写表情、姿势、道具这类允许变化的。
 - acting 写“脸保持什么基线、身体可以怎么夸张、手要抓住什么道具、不要站桩/不要卖萌式大笑”这类可执行的表演规则。
 - style 写清楚线稿、上色、纸张和背景，供生图锁定。

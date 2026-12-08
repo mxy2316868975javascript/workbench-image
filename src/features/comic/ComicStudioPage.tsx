@@ -36,11 +36,14 @@ import { TitleFontPicker } from './components/TitleFontPicker'
 import { downloadComicPages } from './exportPages'
 import { persistComicImage } from './persistCandidate'
 import { generateBeats, generateBrief, generatePagePlan, generateStoryboard, type ScriptStepKey } from './script'
+import { storyboardHash } from './storyboardQa'
+import { reviewStoryboard } from './storyboardReview'
 import { useComicWorkspace } from './useComicWorkspace'
 import { usePanelQueue } from './usePanelQueue'
 import { useProjects } from './useProjects'
 import { ComicWorkflowPanel } from './workflow/ComicWorkflowPanel'
 import type { ComicNodeId } from './workflow/model'
+import { useStoryboardReviewStore } from './workflow/useStoryboardReviewStore'
 
 export function ComicStudioPage() {
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -284,15 +287,49 @@ export function ComicStudioPage() {
       } else if (step === 'pagePlan') {
         accept({ pagePlan: await generatePagePlan(context, script.beats) })
       } else {
-        accept({
-          storyboard: await generateStoryboard(
-            context,
-            script.source,
-            script.beats,
-            script.pagePlan,
-            draft.cast.map((member) => member.name),
-          ),
-        })
+        const storyboard = await generateStoryboard(
+          context,
+          script.source,
+          script.beats,
+          script.pagePlan,
+          draft.cast.map((member) => member.name),
+        )
+        accept({ storyboard })
+        const rawHash = storyboardHash(storyboard)
+        const review = await reviewStoryboard(
+          context,
+          { ...script, storyboard },
+          {
+            mode: 'auto',
+            textConfigured,
+            castNames: draft.cast.map((member) => member.name),
+          },
+        )
+        if (controller.signal.aborted || abortRef.current !== controller) return
+        if (review.fixedCount > 0) {
+          setDraft((current) => {
+            if (storyboardHash(current.script.storyboard) !== rawHash) return current
+            return {
+              ...current,
+              script: patchComicScript(current.script, { storyboard: review.storyboard }, 'generated'),
+            }
+          })
+        }
+        if (projects.activeId) {
+          useStoryboardReviewStore.getState().setReport({
+            projectId: projects.activeId,
+            storyboardHash: review.storyboardHash,
+            issues: review.issues,
+            summary: review.summary,
+            fixedCount: review.fixedCount,
+            preFixStoryboard: review.preFixStoryboard,
+            scannedAt: Date.now(),
+            mode: 'auto',
+          })
+          useStoryboardReviewStore.getState().setError(review.error)
+        }
+        const toast = `分镜体检：${review.summary}${review.fixedCount > 0 ? ` · 已修正 ${review.fixedCount} 格` : ''}`
+        pushToast(review.error ? 'error' : 'success', toast.length > 160 ? `${toast.slice(0, 160)}…` : toast)
       }
     } catch (error) {
       if (error instanceof AppError && error.kind === 'aborted') return

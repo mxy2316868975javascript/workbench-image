@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ATUAN_SHOT_IDS, ATUAN_SHOTS, buildAtuanDraft } from './atuan.ts'
-import { buildCharacterPrompt } from './prompt.ts'
+import { buildCharacterPrompt, buildCharacterTextProfile } from './prompt.ts'
 import { validateDraft } from './validate.ts'
 
 test('阿团内置角色带封面、三视图和全套设定镜头', () => {
@@ -29,6 +29,13 @@ test('阿团内置角色带封面、三视图和全套设定镜头', () => {
     draft.shots.map((shot) => shot.id),
     Object.values(ATUAN_SHOT_IDS),
   )
+  assert.equal(draft.persona.personality.length > 0, true)
+  assert.equal(draft.persona.boundaries.length, 4)
+  assert.equal(draft.expressions.length, 9)
+  assert.equal(draft.poses.length, 6)
+  assert.equal(new Set([...draft.expressions, ...draft.poses].map((item) => item.id)).size, 15)
+  assert.ok(draft.palette.some((color) => color.role === 'accent'))
+  assert.match(buildCharacterTextProfile(draft), /性格：/)
   assert.deepEqual(validateDraft(draft, 8), [])
 })
 

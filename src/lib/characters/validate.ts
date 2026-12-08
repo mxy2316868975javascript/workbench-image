@@ -1,22 +1,35 @@
 import { sanitizeGenerationOptions } from '../generation/types.ts'
+import { createEmptyPersona, inferColorRole } from './assets.ts'
 import type {
+  CharacterAsset,
+  CharacterAssetKind,
   CharacterCard,
   CharacterColor,
+  CharacterColorRole,
   CharacterDraft,
+  CharacterPersona,
   CharacterShot,
   CharacterShotPromptMode,
   CharacterShotView,
 } from './types'
 import {
   ACTING_MAX_LENGTH,
+  ASSET_DESC_MAX,
+  ASSET_NAME_MAX,
+  BOUNDARY_MAX,
   CARD_SCHEMA_VERSION,
   DEFAULT_SHOT_SIZE,
+  MAX_BOUNDARIES,
+  MAX_EXPRESSIONS,
   MAX_LOCKS,
   MAX_PALETTE,
+  MAX_POSES,
   MAX_REFERENCES,
   MAX_SHOTS,
   MAX_TAGS,
   NAME_MAX_LENGTH,
+  PERSONA_BACKGROUND_MAX,
+  PERSONA_TEXT_MAX,
   SHOT_NEGATIVE_MAX_LENGTH,
   SHOT_PROMPT_MAX_LENGTH,
   STYLE_MAX_LENGTH,
@@ -90,7 +103,12 @@ function readHex(value: unknown): string | null {
   return HEX_PATTERN.test(withHash) ? withHash : null
 }
 
-function readPalette(value: unknown): CharacterColor[] {
+function readColorRole(value: unknown, name: string): CharacterColorRole {
+  return value === 'primary' || value === 'secondary' || value === 'accent' ? value : inferColorRole(name)
+}
+
+/** 读取色板；缺 role 的旧卡按部位名称推断，hex 非法直接丢弃。 */
+export function sanitizePalette(value: unknown): CharacterColor[] {
   if (!Array.isArray(value)) return []
 
   const palette: CharacterColor[] = []
@@ -100,15 +118,75 @@ function readPalette(value: unknown): CharacterColor[] {
     const hex = readHex(item.hex)
     if (!hex) continue
 
+    const name = readString(item.name, 24) || '颜色'
     palette.push({
       id: readString(item.id, 64) || crypto.randomUUID(),
-      name: readString(item.name, 24) || '颜色',
+      name,
+      role: readColorRole(item.role, name),
       hex,
     })
     if (palette.length >= MAX_PALETTE) break
   }
 
   return palette
+}
+
+export function sanitizePersona(value: unknown): CharacterPersona {
+  if (!isRecord(value)) return createEmptyPersona()
+
+  return {
+    personality: readString(value.personality, PERSONA_TEXT_MAX),
+    voice: readString(value.voice, PERSONA_TEXT_MAX),
+    background: readString(value.background, PERSONA_BACKGROUND_MAX),
+    boundaries: readStringArray(value.boundaries, MAX_BOUNDARIES, BOUNDARY_MAX),
+  }
+}
+
+/** 读取表情/动作槽位；缺 id 自动补，重名 id 丢弃，无法命名的条目跳过。 */
+export function sanitizeAssets(value: unknown, kind: CharacterAssetKind): CharacterAsset[] {
+  if (!Array.isArray(value)) return []
+
+  const max = kind === 'expression' ? MAX_EXPRESSIONS : MAX_POSES
+  const seen = new Set<string>()
+  const assets: CharacterAsset[] = []
+  for (const item of value) {
+    if (!isRecord(item)) continue
+
+    const name = readString(item.name, ASSET_NAME_MAX)
+    if (!name) continue
+
+    const id = readString(item.id, 64) || crypto.randomUUID()
+    if (seen.has(id)) continue
+    seen.add(id)
+
+    assets.push({
+      id,
+      name,
+      description: readString(item.description, ASSET_DESC_MAX),
+      imageId: readString(item.imageId, 64) || null,
+    })
+    if (assets.length >= max) break
+  }
+
+  return assets
+}
+
+/** 校验表情/动作槽位；名称必填、id 不重复、描述不超长。 */
+function validateAssets(assets: CharacterAsset[], kind: CharacterAssetKind, errors: string[]): void {
+  const label = kind === 'expression' ? '表情' : '动作'
+  const max = kind === 'expression' ? MAX_EXPRESSIONS : MAX_POSES
+  if (assets.length > max) errors.push(`${label}最多 ${max} 个`)
+
+  const seen = new Set<string>()
+  for (const [index, asset] of assets.entries()) {
+    if (!asset.id || seen.has(asset.id)) errors.push(`第 ${index + 1} 个${label} id 重复或为空`)
+    seen.add(asset.id)
+    if (!asset.name.trim()) errors.push(`第 ${index + 1} 个${label}缺少名称`)
+    if (asset.name.length > ASSET_NAME_MAX) errors.push(`第 ${index + 1} 个${label}名称最多 ${ASSET_NAME_MAX} 字`)
+    if (asset.description.length > ASSET_DESC_MAX) {
+      errors.push(`第 ${index + 1} 个${label}描述最多 ${ASSET_DESC_MAX} 字`)
+    }
+  }
 }
 
 /** 校验表单草稿；normalizeDraft 之后调用。 */
@@ -128,6 +206,20 @@ export function validateDraft(draft: CharacterDraft, referenceCount: number): st
   if (draft.style.length > STYLE_MAX_LENGTH) errors.push(`画风最多 ${STYLE_MAX_LENGTH} 字`)
   if (referenceCount > MAX_REFERENCES) errors.push(`参考图最多 ${MAX_REFERENCES} 张`)
   if (draft.shots.length > MAX_SHOTS) errors.push(`镜头最多 ${MAX_SHOTS} 个`)
+
+  const persona = draft.persona ?? createEmptyPersona()
+  if (persona.personality.length > PERSONA_TEXT_MAX) errors.push(`性格最多 ${PERSONA_TEXT_MAX} 字`)
+  if (persona.voice.length > PERSONA_TEXT_MAX) errors.push(`语气最多 ${PERSONA_TEXT_MAX} 字`)
+  if (persona.background.length > PERSONA_BACKGROUND_MAX) {
+    errors.push(`身份与世界观最多 ${PERSONA_BACKGROUND_MAX} 字`)
+  }
+  if (persona.boundaries.length > MAX_BOUNDARIES) errors.push(`内容边界最多 ${MAX_BOUNDARIES} 条`)
+  if (persona.boundaries.some((item) => item.length > BOUNDARY_MAX)) {
+    errors.push(`每条内容边界最多 ${BOUNDARY_MAX} 字`)
+  }
+
+  validateAssets(draft.expressions ?? [], 'expression', errors)
+  validateAssets(draft.poses ?? [], 'pose', errors)
 
   if (draft.shots.filter((shot) => shot.role === 'cover').length > 1) {
     errors.push('只能有一个封面镜头')
@@ -229,7 +321,7 @@ export function sanitizeCard(value: unknown): CharacterCard | null {
     species: readString(value.species, 80),
     proportion: readString(value.proportion, 120),
     face: readString(value.face, 200),
-    palette: readPalette(value.palette),
+    palette: sanitizePalette(value.palette),
     outfit: readString(value.outfit, 200),
     markers: readString(value.markers, 160),
     lineStyle: readString(value.lineStyle, 160),
@@ -239,6 +331,9 @@ export function sanitizeCard(value: unknown): CharacterCard | null {
     acting: readString(value.acting, ACTING_MAX_LENGTH),
     notes: readString(value.notes, 500),
     tags: readStringArray(value.tags, MAX_TAGS, 24),
+    persona: sanitizePersona(value.persona),
+    expressions: sanitizeAssets(value.expressions, 'expression'),
+    poses: sanitizeAssets(value.poses, 'pose'),
     shots: readShots(value.shots),
     generation: sanitizeGenerationOptions(value.generation),
     threeViewsInitialized: value.threeViewsInitialized === true,

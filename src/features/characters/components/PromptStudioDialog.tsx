@@ -234,6 +234,8 @@ export function PromptStudioDialog({ onClose, onSave, onSaved }: PromptStudioDia
         removeCover: false,
         addReferences: resultRequest.references.map((item) => item.prepared),
         removeReferenceIds: [],
+        addAssets: [],
+        removeAssetImageIds: [],
       })
       onSaved()
     } catch (cause) {

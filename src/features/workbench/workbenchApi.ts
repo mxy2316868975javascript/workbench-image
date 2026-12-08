@@ -3,7 +3,7 @@
  * 组件只通过 useWorkbenchStore 的 WorkbenchApi 调用这里，不直接碰 DB 或端点。
  */
 
-import { buildCharacterPrompt, getCharacter, listCharacters } from '@/lib/characters'
+import { buildCharacterTextProfile, getCharacter, listCharacters } from '@/lib/characters'
 import {
   DEFAULT_PANEL_SIZE,
   DEFAULT_TWO_PANEL_TEMPLATE,
@@ -82,7 +82,7 @@ async function scriptPromptContext(post: ContentPost) {
   const card = await characterFor(post)
   return {
     ipName: card?.name ?? null,
-    ipDescription: card ? buildCharacterPrompt(card) : null,
+    ipDescription: card ? buildCharacterTextProfile(card) : null,
     style: card?.style ?? null,
   }
 }
@@ -180,7 +180,7 @@ async function generateSpecsForPost(post: ContentPost, signal?: AbortSignal): Pr
         plan,
         ipName: context.ipName,
         style: context.style,
-        characters: card ? [{ id: card.id, name: card.name, description: buildCharacterPrompt(card) }] : [],
+        characters: card ? [{ id: card.id, name: card.name, description: buildCharacterTextProfile(card) }] : [],
       })
     : plan.map((item, index) => emptyPanelSpecs(item, index === plan.length - 1))
 

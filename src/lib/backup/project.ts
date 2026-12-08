@@ -1,6 +1,12 @@
 /** 项目 ZIP 备份：草稿只存 id，图片和角色卡作为二进制条目一起带走。 */
 import { strFromU8, unzipSync } from 'fflate'
-import { type CharacterCard, type CharacterImageRecord, sanitizeCard } from '@/lib/characters'
+import {
+  type CharacterCard,
+  type CharacterImageRecord,
+  characterAssetImageRefs,
+  remapCharacterAssetImages,
+  sanitizeCard,
+} from '@/lib/characters'
 import { type ComicDraft, firstSelectedImageId, sanitizeComicDraft } from '@/lib/comic'
 import { listComicImages } from '@/lib/db/comicImages'
 import { getDB } from '@/lib/db/core'
@@ -170,16 +176,19 @@ export async function importProject(file: Blob, nameSuffix = '（导入）'): Pr
     if (!card) continue
     const nextCardId = crypto.randomUUID()
     cardIdMap.set(card.id, nextCardId)
+    const assetRefs = characterAssetImageRefs(card)
     const images: CharacterImageRecord[] = []
     for (const image of item.images) {
       const data = files[image.path]
       if (!data) continue
       const id = crypto.randomUUID()
       characterImageMap.set(image.id, id)
+      const asset = assetRefs.get(image.id)
       images.push({
         id,
         characterId: nextCardId,
-        kind: image.id === card.coverImageId ? 'cover' : 'reference',
+        kind: image.id === card.coverImageId ? 'cover' : (asset?.kind ?? 'reference'),
+        assetId: asset?.assetId ?? null,
         blob: new Blob([data.buffer as ArrayBuffer], { type: image.mime }),
         mime: image.mime,
         width: image.width,
@@ -192,7 +201,20 @@ export async function importProject(file: Blob, nameSuffix = '（导入）'): Pr
       .map((id) => characterImageMap.get(id))
       .filter((id): id is string => Boolean(id))
     characterRecords.push({
-      card: { ...card, id: nextCardId, coverImageId, referenceImageIds },
+      card: {
+        ...card,
+        id: nextCardId,
+        coverImageId,
+        referenceImageIds,
+        expressions: remapCharacterAssetImages(card.expressions, characterImageMap),
+        poses: remapCharacterAssetImages(card.poses, characterImageMap),
+        shots: card.shots.map((shot) => ({
+          ...shot,
+          referenceIds: shot.referenceIds
+            .map((id) => characterImageMap.get(id))
+            .filter((id): id is string => Boolean(id)),
+        })),
+      },
       images,
     })
   }

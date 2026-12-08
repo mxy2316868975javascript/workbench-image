@@ -109,6 +109,8 @@ async function runSeed(): Promise<number> {
         removeCover: false,
         addReferences,
         removeReferenceIds: [],
+        addAssets: [],
+        removeAssetImageIds: [],
       })
       await db.put('settings', true, seed.key)
       names.add(seed.name)

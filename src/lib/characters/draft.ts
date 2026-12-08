@@ -2,6 +2,7 @@ import { DEFAULT_GENERATION_OPTIONS } from '../generation/types.ts'
 import { SHEET_REQUIREMENTS } from './prompt.ts'
 import {
   type CharacterCard,
+  type CharacterColorRole,
   type CharacterDraft,
   type CharacterShot,
   type CharacterShotPromptMode,
@@ -39,6 +40,14 @@ export function draftFromCard(card: CharacterCard): CharacterDraft {
     acting: card.acting ?? '',
     notes: card.notes,
     tags: [...card.tags],
+    persona: {
+      personality: card.persona?.personality ?? '',
+      voice: card.persona?.voice ?? '',
+      background: card.persona?.background ?? '',
+      boundaries: [...(card.persona?.boundaries ?? [])],
+    },
+    expressions: (card.expressions ?? []).map((item) => ({ ...item })),
+    poses: (card.poses ?? []).map((item) => ({ ...item })),
     shots: card.shots.map((shot) => ({ ...shot, referenceIds: [...shot.referenceIds] })),
     generation: cloneGeneration(card.generation),
     threeViewsInitialized: card.threeViewsInitialized,
@@ -140,17 +149,30 @@ export function ensureThreeViewShots(draft: CharacterDraft): CharacterDraft {
  * 超限交给 validateDraft 报错，避免用户输入被静默丢弃。
  */
 export function normalizeDraft(draft: CharacterDraft): CharacterDraft {
+  const persona = draft.persona ?? { personality: '', voice: '', background: '', boundaries: [] }
+  const normalizeAssets = (assets: CharacterDraft['expressions']) =>
+    (assets ?? []).map((asset) => ({
+      id: asset.id || crypto.randomUUID(),
+      name: asset.name.trim(),
+      description: asset.description.trim(),
+      imageId: asset.imageId?.trim() || null,
+    }))
+
   return {
     name: draft.name.trim(),
     species: draft.species.trim(),
     proportion: draft.proportion.trim(),
     face: draft.face.trim(),
     palette: draft.palette
-      .map((color) => ({
-        id: color.id || crypto.randomUUID(),
-        name: color.name.trim(),
-        hex: color.hex.trim().toLowerCase(),
-      }))
+      .map((color) => {
+        const role: CharacterColorRole = color.role === 'secondary' || color.role === 'accent' ? color.role : 'primary'
+        return {
+          id: color.id || crypto.randomUUID(),
+          name: color.name.trim(),
+          role,
+          hex: color.hex.trim().toLowerCase(),
+        }
+      })
       .filter((color) => color.name !== '' || color.hex !== ''),
     outfit: draft.outfit.trim(),
     markers: draft.markers.trim(),
@@ -161,6 +183,14 @@ export function normalizeDraft(draft: CharacterDraft): CharacterDraft {
     acting: (draft.acting ?? '').trim(),
     notes: draft.notes.trim(),
     tags: uniqueStrings(draft.tags.map((item) => item.trim()).filter(Boolean)),
+    persona: {
+      personality: (persona.personality ?? '').trim(),
+      voice: (persona.voice ?? '').trim(),
+      background: (persona.background ?? '').trim(),
+      boundaries: uniqueStrings((persona.boundaries ?? []).map((item) => item.trim()).filter(Boolean)),
+    },
+    expressions: normalizeAssets(draft.expressions),
+    poses: normalizeAssets(draft.poses),
     shots: draft.shots.map((shot) => ({
       id: shot.id || crypto.randomUUID(),
       purpose: shot.purpose.trim(),

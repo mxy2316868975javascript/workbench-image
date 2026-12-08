@@ -5,13 +5,43 @@
 
 import type { GenerationOptions } from '../generation/types.ts'
 
+export type CharacterColorRole = 'primary' | 'secondary' | 'accent'
+
+export const CHARACTER_COLOR_ROLE_LABELS: Record<CharacterColorRole, string> = {
+  primary: '主色',
+  secondary: '辅色',
+  accent: '点缀',
+}
+
 export interface CharacterColor {
   /** 稳定的行 id，只用于 UI 列表 */
   id: string
-  /** 用途，例如 主体 / 阴影 / 点缀 */
+  /** 部位，例如 头发 / 皮肤 / 上衣 */
   name: string
+  /** 主色 / 辅色 / 点缀 */
+  role: CharacterColorRole
   /** #RRGGBB */
   hex: string
+}
+
+/** 性格、语气、身份与世界观、内容边界；只给文本模型，不进图片提示词。 */
+export interface CharacterPersona {
+  personality: string
+  voice: string
+  background: string
+  boundaries: string[]
+}
+
+export type CharacterAssetKind = 'expression' | 'pose'
+
+/** 表情或动作槽位；id 稳定，后续剧本可按 id 引用。 */
+export interface CharacterAsset {
+  id: string
+  name: string
+  /** 一句可执行描述：脸或身体怎么做 */
+  description: string
+  /** characterImages 里的图片 id；null 表示只有文字描述 */
+  imageId: string | null
 }
 
 export type CharacterShotRole = 'cover' | 'reference'
@@ -65,6 +95,12 @@ export interface CharacterDraft {
   acting: string
   notes: string
   tags: string[]
+  /** 人格与内容边界，用于剧本、文案等文本生成 */
+  persona: CharacterPersona
+  /** 表情槽位：稳定 id + 一句描述 + 可选参考图 */
+  expressions: CharacterAsset[]
+  /** 动作槽位：稳定 id + 一句描述 + 可选参考图 */
+  poses: CharacterAsset[]
   /** 出图镜头，跟角色卡一起保存，编辑时可重新生成 */
   shots: CharacterShot[]
   /** 出图参数：负向词、固定 seed、一致性评分与自动重试 */
@@ -103,12 +139,21 @@ export interface PreparedImage {
   label?: string | null
 }
 
+/** 表情/动作槽位上传的图片；保存时写入 characterImages 并挂到 assetId。 */
+export interface PreparedAssetImage extends PreparedImage {
+  kind: CharacterAssetKind
+  /** 槽位 id，对应 expressions/poses 里的 CharacterAsset.id */
+  assetId: string
+}
+
 export interface CharacterImageRecord {
   id: string
   characterId: string
-  kind: 'cover' | 'reference' | 'generated'
+  kind: 'cover' | 'reference' | 'generated' | CharacterAssetKind
   /** 来源镜头；重新生成同一镜头时用于替换旧图 */
   shotId?: string | null
+  /** 表情/动作槽位 id */
+  assetId?: string | null
   label?: string | null
   /** 本次编辑会话；放弃编辑时只清理这一批生成图 */
   sessionId?: string | null
@@ -128,9 +173,13 @@ export interface SaveCharacterInput {
   removeCover: boolean
   addReferences: PreparedImage[]
   removeReferenceIds: string[]
+  /** 表情/动作槽位新增的上传图 */
+  addAssets?: PreparedAssetImage[]
+  /** 要删除的表情/动作上传图；被其他字段复用的图会被 repo 跳过 */
+  removeAssetImageIds?: string[]
 }
 
-export const CARD_SCHEMA_VERSION = 7
+export const CARD_SCHEMA_VERSION = 8
 export const NAME_MAX_LENGTH = 40
 export const STYLE_MAX_LENGTH = 400
 export const ACTING_MAX_LENGTH = 600
@@ -142,3 +191,11 @@ export const MAX_LOCKS = 8
 export const MAX_TAGS = 12
 export const MAX_REFERENCES = 8
 export const MAX_SHOTS = 12
+export const PERSONA_TEXT_MAX = 300
+export const PERSONA_BACKGROUND_MAX = 600
+export const MAX_BOUNDARIES = 6
+export const BOUNDARY_MAX = 60
+export const MAX_EXPRESSIONS = 10
+export const MAX_POSES = 8
+export const ASSET_NAME_MAX = 20
+export const ASSET_DESC_MAX = 120

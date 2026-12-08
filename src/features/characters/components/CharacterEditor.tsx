@@ -1,15 +1,33 @@
-import { Camera, Check, Copy, ImagePlus, Maximize2, Plus, SlidersHorizontal, Trash, Upload, X } from 'lucide-react'
+import {
+  Camera,
+  Check,
+  Copy,
+  ImagePlus,
+  Maximize2,
+  Plus,
+  SlidersHorizontal,
+  Smile,
+  Sparkles,
+  Trash,
+  Upload,
+  X,
+} from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useBlocker } from 'react-router-dom'
 import { useImageViewer, type ViewerImage } from '@/components/image-viewer'
-import { Badge, Button, Field, IconButton, Input, Modal, Spinner, Textarea } from '@/components/ui'
+import { Badge, Button, Field, IconButton, Input, Modal, Select, Spinner, Textarea } from '@/components/ui'
 import {
   appendSourceNote,
   buildShotPrompt,
+  CHARACTER_COLOR_ROLE_LABELS,
+  type CharacterAsset,
+  type CharacterAssetKind,
   type CharacterCard,
   type CharacterColor,
   type CharacterDraft,
   type CharacterImport,
+  type CharacterOptimizePatch,
+  type CharacterPersona,
   type CharacterShot,
   deleteGeneratedImages,
   draftFromCard,
@@ -27,17 +45,27 @@ import {
 } from '@/lib/characters'
 import { cn } from '@/lib/cn'
 import { addGeneration } from '@/lib/db/history'
+import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
 import { messageOf } from '@/lib/errors'
 import { blobToDataUrl, dataUrlToBlob } from '@/lib/image-data'
 import { prepareImageBlob, prepareImageFile, REFERENCE_MAX_EDGE } from '@/lib/image-file'
 import { useAppStore } from '@/store/appStore'
 import { characterChanges } from '../characterEditing'
 import type { ShotResult } from '../useShotGeneration'
+import { CharacterAssetEditor } from './CharacterAssetEditor'
 import { type AvailableReference, GenerationPanel } from './GenerationPanel'
+import { OptimizeCardDialog } from './OptimizeCardDialog'
 
 const HEX_PATTERN = /^#[0-9a-f]{6}$/i
 
-type EditorTab = 'profile' | 'shots'
+type EditorTab = 'profile' | 'assets' | 'shots'
+
+interface PendingAssetImage {
+  prepared: PreparedImage
+  kind: CharacterAssetKind
+  assetId: string
+  url: string
+}
 
 interface ReferenceItem {
   id: string
@@ -90,6 +118,10 @@ export function CharacterEditor(props: CharacterEditorProps) {
   const [pendingCover, setPendingCover] = useState<PreparedImage | null>(null)
   const [references, setReferences] = useState<ReferenceItem[]>([])
   const [removedReferenceIds, setRemovedReferenceIds] = useState<string[]>([])
+  const [pendingAssets, setPendingAssets] = useState<PendingAssetImage[]>([])
+  const [removedAssetImageIds, setRemovedAssetImageIds] = useState<string[]>([])
+  const [assetImageUrls, setAssetImageUrls] = useState<Record<string, string>>({})
+  const [optimizeOpen, setOptimizeOpen] = useState(false)
   const [loadingImages, setLoadingImages] = useState(Boolean(card?.coverImageId || card?.referenceImageIds.length))
   const [imageError, setImageError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -104,6 +136,7 @@ export function CharacterEditor(props: CharacterEditorProps) {
   const alive = useRef(true)
   const savingRef = useRef(false)
   const stopGeneration = useRef<(() => void) | null>(null)
+  const assetOwnedIds = useRef<Set<string>>(new Set())
   const viewerOpen = useRef(false)
   const markViewer = (open: boolean) => {
     viewerOpen.current = open
@@ -116,6 +149,7 @@ export function CharacterEditor(props: CharacterEditorProps) {
 
   const normalized = useMemo(() => normalizeDraft(draft), [draft])
   const errors = useMemo(() => validateDraft(normalized, references.length), [normalized, references.length])
+  const textConfigured = isEndpointConfigured(ENDPOINTS.text)
   const prompt = useMemo(() => {
     const shot = normalized.shots.find((item) => item.role === 'cover') ?? normalized.shots[0]
     return shot ? buildShotPrompt(normalized, shot) : ''
@@ -347,6 +381,102 @@ export function CharacterEditor(props: CharacterEditorProps) {
     }
   }, [card, importData])
 
+  // 已保存的表情/动作图片：加载预览，并记录哪些图是槽位私有图（可以随槽位删除）。
+  useEffect(() => {
+    if (!card) return
+    let cancelled = false
+    const ids = [...new Set([...card.expressions, ...card.poses].map((item) => item.imageId).filter(Boolean))]
+    void (async () => {
+      for (const id of ids) {
+        if (!id) continue
+        const record = await getCharacterImage(id)
+        if (!record || cancelled) continue
+        if (record.kind === 'expression' || record.kind === 'pose') assetOwnedIds.current.add(id)
+        const url = URL.createObjectURL(record.blob)
+        ownedUrlsRef.current.push(url)
+        if (!cancelled) setAssetImageUrls((previous) => ({ ...previous, [id]: url }))
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [card])
+
+  const assetReferences = useMemo(
+    () => availableReferences.map((item) => ({ id: item.id, label: item.label, url: item.dataUrl })),
+    [availableReferences],
+  )
+
+  const resolveAssetImage = (imageId: string): string | null => {
+    const pending = pendingAssets.find((item) => item.prepared.id === imageId)
+    if (pending) return pending.url
+    if (assetImageUrls[imageId]) return assetImageUrls[imageId]
+    if (coverPreview && (pendingCover?.id === imageId || card?.coverImageId === imageId)) return coverPreview
+    return references.find((item) => item.id === imageId)?.url ?? null
+  }
+
+  /** 槽位不再引用某张图时，清掉待上传项；已保存的槽位私有图标记删除，repo 会保护共享图。 */
+  const releaseAssetImage = (imageId: string | null, nextAssets: CharacterAsset[]) => {
+    if (!imageId) return
+    if (nextAssets.some((item) => item.imageId === imageId)) return
+
+    const pending = pendingAssets.find((item) => item.prepared.id === imageId)
+    if (pending) {
+      URL.revokeObjectURL(pending.url)
+      setPendingAssets((previous) => previous.filter((item) => item.prepared.id !== imageId))
+    }
+    if (assetOwnedIds.current.has(imageId)) {
+      setRemovedAssetImageIds((previous) => (previous.includes(imageId) ? previous : [...previous, imageId]))
+    }
+  }
+
+  const assetKey = (kind: CharacterAssetKind) => (kind === 'expression' ? 'expressions' : 'poses')
+
+  const handleAssetsChange = (kind: CharacterAssetKind, nextAssets: CharacterAsset[]) => {
+    const removed = draft[assetKey(kind)].filter((item) => !nextAssets.some((next) => next.id === item.id))
+    for (const item of removed) releaseAssetImage(item.imageId, nextAssets)
+    patchDraft(assetKey(kind), nextAssets)
+  }
+
+  const handleSetAssetImage = (kind: CharacterAssetKind, assetId: string, imageId: string | null) => {
+    const current = draft[assetKey(kind)]
+    const asset = current.find((item) => item.id === assetId)
+    const next = current.map((item) => (item.id === assetId ? { ...item, imageId } : item))
+    if (asset?.imageId && asset.imageId !== imageId) releaseAssetImage(asset.imageId, next)
+    patchDraft(assetKey(kind), next)
+  }
+
+  const handleAssetUpload = async (kind: CharacterAssetKind, assetId: string, file: File) => {
+    setImageError(null)
+    setPreparing(true)
+    try {
+      const prepared = await prepareImageFile(file, { maxEdge: REFERENCE_MAX_EDGE })
+      if (!alive.current) return
+      const url = URL.createObjectURL(prepared.blob)
+      ownedUrlsRef.current.push(url)
+
+      const current = draft[assetKey(kind)]
+      const asset = current.find((item) => item.id === assetId)
+      const next = current.map((item) => (item.id === assetId ? { ...item, imageId: prepared.id } : item))
+      if (asset?.imageId && asset.imageId !== prepared.id) releaseAssetImage(asset.imageId, next)
+
+      setPendingAssets((previous) => [
+        ...previous.filter((item) => item.assetId !== assetId),
+        { prepared, kind, assetId, url },
+      ])
+      setAssetImageUrls((previous) => ({ ...previous, [prepared.id]: url }))
+      patchDraft(assetKey(kind), next)
+    } catch (cause) {
+      if (alive.current) setImageError(messageOf(cause))
+    } finally {
+      if (alive.current) setPreparing(false)
+    }
+  }
+
+  const updatePersona = (patch: Partial<CharacterPersona>) => {
+    setDraft((previous) => ({ ...previous, persona: { ...previous.persona, ...patch } }))
+  }
+
   useEffect(() => {
     alive.current = true
     return () => {
@@ -371,7 +501,10 @@ export function CharacterEditor(props: CharacterEditorProps) {
     setDraft((previous) =>
       previous.palette.length >= MAX_PALETTE
         ? previous
-        : { ...previous, palette: [...previous.palette, { id: crypto.randomUUID(), name: '', hex: '#FFFFFF' }] },
+        : {
+            ...previous,
+            palette: [...previous.palette, { id: crypto.randomUUID(), name: '', role: 'primary', hex: '#FFFFFF' }],
+          },
     )
   }
 
@@ -559,7 +692,7 @@ export function CharacterEditor(props: CharacterEditorProps) {
     setShowErrors(true)
     setSaveError(null)
     if (errors.length > 0) {
-      setActiveTab('profile')
+      setActiveTab(errors.some((error) => /表情|动作/.test(error)) ? 'assets' : 'profile')
       return
     }
 
@@ -575,6 +708,8 @@ export function CharacterEditor(props: CharacterEditorProps) {
           item.prepared ? [{ ...item.prepared, shotId: item.shotId ?? null, label: item.label ?? null }] : [],
         ),
         removeReferenceIds: removedReferenceIds,
+        addAssets: pendingAssets.map(({ prepared, kind, assetId }) => ({ ...prepared, kind, assetId })),
+        removeAssetImageIds: removedAssetImageIds,
       })
       if (!card) await reassignCharacterImages(sessionId, saved.id)
       if (alive.current) onSaved(saved)
@@ -649,6 +784,18 @@ export function CharacterEditor(props: CharacterEditorProps) {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('assets')}
+              className={cn(
+                'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
+                activeTab === 'assets' ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:bg-hover hover:text-ink',
+              )}
+            >
+              <Smile className="h-3.5 w-3.5" />
+              表情与动作
+              <Badge tone="muted">{draft.expressions.length + draft.poses.length}</Badge>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('shots')}
               className={cn(
                 'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
@@ -661,15 +808,32 @@ export function CharacterEditor(props: CharacterEditorProps) {
             </button>
           </div>
 
-          {importData?.source.url ? (
-            <div className="flex items-center gap-2 text-xs text-ink-3">
-              <Badge>来源</Badge>
-              <span className="max-w-64 truncate text-ink-2">{importData.source.title || importData.source.url}</span>
-              <a href={importData.source.url} target="_blank" rel="noreferrer" className="text-accent hover:underline">
-                原链接
-              </a>
-            </div>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {importData?.source.url ? (
+              <div className="flex items-center gap-2 text-xs text-ink-3">
+                <Badge>来源</Badge>
+                <span className="max-w-64 truncate text-ink-2">{importData.source.title || importData.source.url}</span>
+                <a
+                  href={importData.source.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-accent hover:underline"
+                >
+                  原链接
+                </a>
+              </div>
+            ) : null}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setOptimizeOpen(true)}
+              disabled={saving || loadingImages || preparing || !textConfigured}
+              leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+              title={textConfigured ? '用文本模型补全角色设定' : '先在 .env 配置 VITE_TEXT_* 文本端点'}
+            >
+              AI 优化
+            </Button>
+          </div>
         </div>
 
         {saveError ? (
@@ -880,6 +1044,58 @@ export function CharacterEditor(props: CharacterEditorProps) {
               </div>
 
               <section className="space-y-2.5 rounded-xl border border-line bg-bg/40 p-3.5">
+                <div>
+                  <p className="text-xs font-medium text-ink">人格与内容边界</p>
+                  <p className="mt-0.5 text-[11px] text-ink-3">用于剧本、文案和画面脚本，不进入生图提示词。</p>
+                </div>
+                <div className="grid gap-3.5 sm:grid-cols-2">
+                  <Field label="性格" htmlFor="character-persona-personality">
+                    <Textarea
+                      id="character-persona-personality"
+                      value={draft.persona.personality}
+                      onChange={(event) => updatePersona({ personality: event.target.value })}
+                      placeholder="例如：嘴硬心软，遇事先叹气再解决"
+                      className="min-h-20"
+                    />
+                  </Field>
+
+                  <Field label="语气 / 说话方式" htmlFor="character-persona-voice">
+                    <Textarea
+                      id="character-persona-voice"
+                      value={draft.persona.voice}
+                      onChange={(event) => updatePersona({ voice: event.target.value })}
+                      placeholder="例如：短句，反问多，口头禅是「随你」"
+                      className="min-h-20"
+                    />
+                  </Field>
+
+                  <div className="sm:col-span-2">
+                    <Field label="身份与世界观" htmlFor="character-persona-background">
+                      <Textarea
+                        id="character-persona-background"
+                        value={draft.persona.background}
+                        onChange={(event) => updatePersona({ background: event.target.value })}
+                        placeholder="例如：在旧城开了一间只在傍晚营业的小店"
+                        className="min-h-20"
+                      />
+                    </Field>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <Field label="内容边界（一行一条）" htmlFor="character-persona-boundaries">
+                      <Textarea
+                        id="character-persona-boundaries"
+                        value={draft.persona.boundaries.join('\n')}
+                        onChange={(event) => updatePersona({ boundaries: event.target.value.split('\n') })}
+                        placeholder={'不卖萌\n不灌鸡汤\n不主动说教'}
+                        className="min-h-20"
+                      />
+                    </Field>
+                  </div>
+                </div>
+              </section>
+
+              <section className="space-y-2.5 rounded-xl border border-line bg-bg/40 p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <p className="text-xs font-medium text-ink">精确色板（Hex）</p>
@@ -900,7 +1116,21 @@ export function CharacterEditor(props: CharacterEditorProps) {
                 ) : (
                   <div className="grid gap-2 sm:grid-cols-2">
                     {draft.palette.map((color, index) => (
-                      <div key={color.id} className="flex items-center gap-2">
+                      <div key={color.id} className="flex flex-wrap items-center gap-2">
+                        <Select
+                          value={color.role}
+                          onChange={(event) =>
+                            updateColor(index, { role: event.target.value as CharacterColor['role'] })
+                          }
+                          aria-label={`${color.name || '配色'} 角色`}
+                          className="h-8 w-16 text-xs"
+                        >
+                          {Object.entries(CHARACTER_COLOR_ROLE_LABELS).map(([value, label]) => (
+                            <option key={value} value={value}>
+                              {label}
+                            </option>
+                          ))}
+                        </Select>
                         <input
                           type="color"
                           aria-label={`${color.name || '配色'} ${index + 1}`}
@@ -912,7 +1142,7 @@ export function CharacterEditor(props: CharacterEditorProps) {
                           value={color.name}
                           onChange={(event) => updateColor(index, { name: event.target.value })}
                           placeholder="部位"
-                          className="h-8 flex-1 text-xs"
+                          className="h-8 min-w-20 flex-1 text-xs"
                         />
                         <Input
                           value={color.hex}
@@ -1019,6 +1249,34 @@ export function CharacterEditor(props: CharacterEditorProps) {
             </div>
           </div>
 
+          <div className={cn(activeTab !== 'assets' && 'hidden')}>
+            <div className="space-y-4">
+              <p className="text-xs text-ink-3">
+                表情和动作都有稳定 id、一句描述和可选参考图。id 改名不变，后续剧本可以按 id 引用。
+              </p>
+              <CharacterAssetEditor
+                kind="expression"
+                assets={draft.expressions}
+                references={assetReferences}
+                resolveImage={resolveAssetImage}
+                disabled={saving || loadingImages || preparing}
+                onChange={(next) => handleAssetsChange('expression', next)}
+                onUpload={(assetId, file) => handleAssetUpload('expression', assetId, file)}
+                onSetImage={(assetId, imageId) => handleSetAssetImage('expression', assetId, imageId)}
+              />
+              <CharacterAssetEditor
+                kind="pose"
+                assets={draft.poses}
+                references={assetReferences}
+                resolveImage={resolveAssetImage}
+                disabled={saving || loadingImages || preparing}
+                onChange={(next) => handleAssetsChange('pose', next)}
+                onUpload={(assetId, file) => handleAssetUpload('pose', assetId, file)}
+                onSetImage={(assetId, imageId) => handleSetAssetImage('pose', assetId, imageId)}
+              />
+            </div>
+          </div>
+
           <div className={cn(activeTab !== 'shots' && 'hidden')}>
             <GenerationPanel
               draft={normalized}
@@ -1055,6 +1313,21 @@ export function CharacterEditor(props: CharacterEditorProps) {
           </aside>
         </div>
       </fieldset>
+
+      {optimizeOpen ? (
+        <OptimizeCardDialog
+          draft={normalized}
+          references={availableReferences.map((item) => ({
+            id: item.id,
+            label: item.label,
+            dataUrl: item.dataUrl,
+          }))}
+          onApply={(patch: CharacterOptimizePatch) => {
+            setDraft((previous) => ({ ...previous, ...patch }))
+          }}
+          onClose={() => setOptimizeOpen(false)}
+        />
+      ) : null}
     </Modal>
   )
 }

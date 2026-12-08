@@ -1,6 +1,12 @@
 /** 角色库 ZIP：所有角色卡与封面/参考图；导入时一律新建 id，重名加后缀。 */
 import { strFromU8, unzipSync } from 'fflate'
-import { type CharacterCard, type CharacterImageRecord, sanitizeCard } from '@/lib/characters'
+import {
+  type CharacterCard,
+  type CharacterImageRecord,
+  characterAssetImageRefs,
+  remapCharacterAssetImages,
+  sanitizeCard,
+} from '@/lib/characters'
 import { getDB } from '@/lib/db/core'
 import { buildZip, downloadBlob, type ZipEntry } from '@/lib/zip'
 
@@ -99,16 +105,19 @@ export async function importCharacterLibrary(file: Blob): Promise<number> {
     names.add(name)
 
     const imageIdMap = new Map<string, string>()
+    const assetRefs = characterAssetImageRefs(card)
     const images: CharacterImageRecord[] = []
     for (const image of item.images) {
       const bytes = files[image.path]
       if (!bytes) continue
       const id = crypto.randomUUID()
       imageIdMap.set(image.id, id)
+      const asset = assetRefs.get(image.id)
       images.push({
         id,
         characterId: nextId,
-        kind: image.id === card.coverImageId ? 'cover' : 'reference',
+        kind: image.id === card.coverImageId ? 'cover' : (asset?.kind ?? 'reference'),
+        assetId: asset?.assetId ?? null,
         blob: new Blob([bytes.buffer as ArrayBuffer], { type: image.mime }),
         mime: image.mime,
         width: image.width,
@@ -126,6 +135,12 @@ export async function importCharacterLibrary(file: Blob): Promise<number> {
       referenceImageIds: card.referenceImageIds
         .map((id) => imageIdMap.get(id))
         .filter((id): id is string => Boolean(id)),
+      expressions: remapCharacterAssetImages(card.expressions, imageIdMap),
+      poses: remapCharacterAssetImages(card.poses, imageIdMap),
+      shots: card.shots.map((shot) => ({
+        ...shot,
+        referenceIds: shot.referenceIds.map((id) => imageIdMap.get(id)).filter((id): id is string => Boolean(id)),
+      })),
       favorite: false,
       archived: 0,
       revision: 1,

@@ -1,5 +1,6 @@
 import { getDB } from '../db/core'
 import { AppError } from '../errors'
+import { remapCharacterAssetImages } from './assets'
 import { normalizeDraft } from './draft'
 import {
   CARD_SCHEMA_VERSION,
@@ -51,6 +52,9 @@ export async function saveCharacter(input: SaveCharacterInput): Promise<Characte
   const removedReferenceIds = new Set(input.removeReferenceIds)
   const keptReferenceIds = (existing?.referenceImageIds ?? []).filter((id) => !removedReferenceIds.has(id))
   const referenceImageIds = [...new Set([...keptReferenceIds, ...input.addReferences.map((image) => image.id)])]
+  const assetImageIds = new Set(
+    [...draft.expressions, ...draft.poses].map((item) => item.imageId).filter((id): id is string => Boolean(id)),
+  )
 
   const errors = validateDraft(draft, referenceImageIds.length)
   if (errors.length > 0) {
@@ -88,13 +92,32 @@ export async function saveCharacter(input: SaveCharacterInput): Promise<Characte
     })
   }
 
+  for (const image of input.addAssets ?? []) {
+    await images.put({
+      id: image.id,
+      characterId: cardId,
+      kind: image.kind,
+      assetId: image.assetId,
+      label: image.label ?? null,
+      blob: image.blob,
+      mime: image.mime,
+      width: image.width,
+      height: image.height,
+      createdAt: now,
+    })
+  }
+
   const removedImageIds = new Set<string>(removedReferenceIds)
+  for (const id of input.removeAssetImageIds ?? []) {
+    // 封面和参考图由各自字段管理；这里只删槽位私有图。
+    if (id !== coverImageId && !referenceImageIds.includes(id)) removedImageIds.add(id)
+  }
   if (existing?.coverImageId && (input.removeCover || input.cover)) {
     removedImageIds.add(existing.coverImageId)
   }
 
   for (const id of removedImageIds) {
-    if (id === coverImageId || referenceImageIds.includes(id)) continue
+    if (id === coverImageId || referenceImageIds.includes(id) || assetImageIds.has(id)) continue
     await images.delete(id)
   }
 
@@ -174,6 +197,12 @@ export async function duplicateCharacter(id: string): Promise<CharacterCard> {
     nameLower: name.toLowerCase(),
     coverImageId,
     referenceImageIds,
+    expressions: remapCharacterAssetImages(existing.expressions ?? [], imageIdMap),
+    poses: remapCharacterAssetImages(existing.poses ?? [], imageIdMap),
+    shots: (existing.shots ?? []).map((shot) => ({
+      ...shot,
+      referenceIds: shot.referenceIds.map((id) => imageIdMap.get(id)).filter((id): id is string => Boolean(id)),
+    })),
     favorite: false,
     archived: 0,
     revision: 1,

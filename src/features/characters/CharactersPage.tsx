@@ -69,9 +69,17 @@ export function CharactersPage() {
       if (filter === 'archived' && card.archived !== 1) return false
       if (!keyword) return true
 
-      return [card.name, card.species, card.markers, card.notes, ...card.tags].some((value) =>
-        value.toLowerCase().includes(keyword),
-      )
+      return [
+        card.name,
+        card.species,
+        card.markers,
+        card.notes,
+        card.persona.personality,
+        card.persona.voice,
+        card.persona.background,
+        ...card.persona.boundaries,
+        ...card.tags,
+      ].some((value) => value.toLowerCase().includes(keyword))
     })
   }, [characters.items, filter, query])
 

@@ -8,7 +8,7 @@ export function characterChanges(
 ): string[] {
   const profile = ({ shots: _shots, palette, ...fields }: CharacterDraft) => ({
     ...fields,
-    palette: palette.map(({ name, hex }) => [name, hex]),
+    palette: palette.map(({ name, role, hex }) => [name, role, hex]),
   })
   const shots = (draft: CharacterDraft) =>
     draft.shots.map(

@@ -146,3 +146,48 @@ test('校验会拦住超长提示词、超长负向词、非法 seed 和候选�
   assert.ok(errors.some((item) => item.includes('seed 需要非负整数')))
   assert.ok(errors.some((item) => item.includes('候选数需要是 1、2 或 4')))
 })
+
+test('旧卡补齐 persona、配色角色和表情动作默认值', () => {
+  const card = sanitizeCard({
+    ...oldCard(),
+    palette: [{ id: 'p1', name: '点缀', hex: '#A8543F' }],
+  })
+  assert.ok(card)
+
+  assert.deepEqual(card.persona, { personality: '', voice: '', background: '', boundaries: [] })
+  assert.equal(card.palette[0].role, 'accent')
+  assert.deepEqual(card.expressions, [])
+  assert.deepEqual(card.poses, [])
+
+  const draft = normalizeDraft(draftFromCard(card))
+  assert.deepEqual(draft.persona, { personality: '', voice: '', background: '', boundaries: [] })
+  assert.deepEqual(draft.expressions, [])
+  assert.deepEqual(validateDraft(draft, 0), [])
+})
+
+test('persona、配色角色和表情动作能读回并规范化', () => {
+  const card = sanitizeCard({
+    ...oldCard(),
+    palette: [{ id: 'p1', name: '头发', role: 'primary', hex: '#33251F' }],
+    persona: {
+      personality: '  嘴硬心软  ',
+      voice: '短句',
+      background: '旧城小店',
+      boundaries: ['不卖萌', '不卖萌', '不灌鸡汤'],
+    },
+    expressions: [{ id: 'expr-1', name: '无语', description: '半睁眼', imageId: 'img-1' }],
+    poses: [{ id: 'pose-1', name: '趴桌', description: '脸贴手臂', imageId: null }],
+  })
+  assert.ok(card)
+
+  assert.equal(card.palette[0].hex, '#33251f')
+  assert.equal(card.persona.personality, '嘴硬心软')
+  assert.deepEqual(card.persona.boundaries, ['不卖萌', '不灌鸡汤'])
+  assert.equal(card.expressions[0].imageId, 'img-1')
+  assert.equal(card.poses[0].imageId, null)
+
+  const draft = normalizeDraft(draftFromCard(card))
+  assert.equal(draft.persona.personality, '嘴硬心软')
+  assert.equal(draft.expressions[0].description, '半睁眼')
+  assert.deepEqual(validateDraft(draft, 0), [])
+})

@@ -1,6 +1,6 @@
-import { AlertTriangle, Check, ExternalLink, Play, RotateCcw, Square, Wand2 } from 'lucide-react'
+import { AlertTriangle, Check, ExternalLink, Play, RefreshCw, RotateCcw, Square, Wand2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Badge, Button, Field, Input, Select, Textarea } from '@/components/ui'
+import { Badge, Button, Field, Input, Modal, Select, Textarea } from '@/components/ui'
 import { Elapsed } from '@/components/workflow/Elapsed'
 import { SubstepTimeline } from '@/components/workflow/SubstepTimeline'
 import { WorkflowInspectorHeader } from '@/components/workflow/WorkflowInspectorHeader'
@@ -33,6 +33,14 @@ import { describeFatalImageError, isFatalImageError } from '../imageError'
 import { generateCover } from '../publish'
 import { checkPublish, type PublishQaCheck } from '../publishQa'
 import { generateBeats, generateBrief, generatePagePlan, generatePublishMeta, generateStoryboard } from '../script'
+import {
+  diffStoryboard,
+  type StoryboardIssue,
+  type StoryboardIssueField,
+  storyboardHash,
+  summarizeScan,
+} from '../storyboardQa'
+import { reviewStoryboard } from '../storyboardReview'
 import { useComicImage } from '../useComicImage'
 import { ComicWorkflowCanvas } from './ComicWorkflowCanvas'
 import {
@@ -46,8 +54,39 @@ import {
   deriveComicNodes,
   isReviewNode,
 } from './model'
+import { useStoryboardReviewStore } from './useStoryboardReviewStore'
 
 const SLOT_KEYS = ['top', 'bottom'] as const
+
+const REVIEW_FIELD_LABEL: Record<StoryboardIssueField, string> = {
+  headline: '标题',
+  scene: '场景',
+  action: '动作',
+  expression: '表情',
+  shot: '景别',
+  composition: '构图',
+  props: '道具',
+}
+
+const REVIEW_SEVERITY = {
+  error: { label: '阻断', tone: 'danger' as const },
+  fix: { label: '可修正', tone: 'accent' as const },
+  warn: { label: '提醒', tone: 'warn' as const },
+}
+
+function panelLocation(pageId: string, slot: 0 | 1 | null, storyboard: ComicDraft['script']['storyboard']): string {
+  const index = storyboard.findIndex((page) => page.pageId === pageId)
+  if (index < 0) return pageId
+  return `第 ${index + 1} 页${slot === 0 ? '上格' : slot === 1 ? '下格' : ''}`
+}
+
+function issueLocation(issue: StoryboardIssue, storyboard: ComicDraft['script']['storyboard']): string {
+  return panelLocation(issue.pageId, issue.slot, storyboard)
+}
+
+function issueMessage(issue: StoryboardIssue): string {
+  return issue.message.replace(/^第 \d+ 页(?:[上下]格)?：/, '')
+}
 
 /** 节点详情正文的分区标题；按节点类型归并，避免每个节点换一个说法。 */
 const BODY_TITLE: Record<ComicNodeId, string> = {
@@ -175,11 +214,19 @@ export function ComicWorkflowPanel({
   const [characters, setCharacters] = useState<CharacterCard[]>([])
   const [reading, setReading] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [diffOpen, setDiffOpen] = useState(false)
+  const report = useStoryboardReviewStore((state) => state.report)
+  const reviewStatus = useStoryboardReviewStore((state) => state.status)
+  const reviewError = useStoryboardReviewStore((state) => state.error)
 
   const latest = useRef(draft)
   const runRef = useRef(run)
   const confirmedRef = useRef(confirmed)
   const abortRef = useRef<AbortController | null>(null)
+  const reviewAbortRef = useRef<AbortController | null>(null)
+
+  const activeReport = report && report.projectId === projectId ? report : null
+  const reportStale = activeReport ? activeReport.storyboardHash !== storyboardHash(draft.script.storyboard) : false
 
   useEffect(() => {
     latest.current = draft
@@ -237,6 +284,85 @@ export function ComicWorkflowPanel({
     if (!textConfigured) throw new AppError({ kind: 'validation', message: '文本端点未配置，请检查 .env' })
     return { endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' }, model: ENDPOINTS.text.model, signal }
   }
+
+  const invalidateConfirmedReviews = useCallback(() => {
+    setConfirmed((previous) => {
+      if (!previous.has('storyboard') && !previous.has('qa') && !previous.has('export')) return previous
+      const next = new Set(previous)
+      next.delete('storyboard')
+      next.delete('qa')
+      next.delete('export')
+      return next
+    })
+  }, [])
+
+  const handleManualReview = useCallback(async () => {
+    if (!projectId || !loaded || storageBlocked || running || reviewStatus !== 'idle') return
+    const controller = new AbortController()
+    reviewAbortRef.current = controller
+    const store = useStoryboardReviewStore.getState()
+    store.setStatus('scanning')
+    store.setError(null)
+    try {
+      const script = latest.current.script
+      const ctx = textConfigured
+        ? {
+            endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+            model: ENDPOINTS.text.model,
+            signal: controller.signal,
+          }
+        : null
+      const result = await reviewStoryboard(ctx, script, {
+        mode: 'manual',
+        textConfigured,
+        castNames: latest.current.cast.map((member) => member.name),
+      })
+      useStoryboardReviewStore.getState().setReport({
+        projectId,
+        storyboardHash: result.storyboardHash,
+        issues: result.issues,
+        summary: result.summary,
+        fixedCount: 0,
+        preFixStoryboard: null,
+        scannedAt: Date.now(),
+        mode: 'manual',
+      })
+      useStoryboardReviewStore.getState().setError(result.error)
+      pushToast(result.error ? 'error' : 'success', `分镜体检：${result.summary}`)
+    } catch (cause) {
+      if (cause instanceof AppError && cause.kind === 'aborted') return
+      const message = messageOf(cause)
+      useStoryboardReviewStore.getState().setError(message)
+      pushToast('error', message)
+    } finally {
+      if (reviewAbortRef.current === controller) reviewAbortRef.current = null
+      useStoryboardReviewStore.getState().setStatus('idle')
+    }
+  }, [projectId, loaded, storageBlocked, running, reviewStatus, textConfigured, pushToast])
+
+  const handleRestoreAutoFix = useCallback(() => {
+    const currentReport = useStoryboardReviewStore.getState().report
+    const restored = currentReport?.preFixStoryboard
+    if (!restored) return
+    updateScript({ storyboard: restored }, 'edit')
+    invalidateConfirmedReviews()
+    useStoryboardReviewStore.getState().setReport({
+      ...currentReport,
+      storyboardHash: storyboardHash(restored),
+      fixedCount: 0,
+      preFixStoryboard: null,
+      summary: '已恢复自动修正前的版本',
+    })
+    setDiffOpen(false)
+    pushToast('success', '已恢复自动修正前的分镜')
+  }, [updateScript, invalidateConfirmedReviews, pushToast])
+
+  const reviewDiff = useMemo(
+    () =>
+      activeReport?.preFixStoryboard ? diffStoryboard(activeReport.preFixStoryboard, draft.script.storyboard) : [],
+    [activeReport, draft.script.storyboard],
+  )
+  const reviewSummary = activeReport ? summarizeScan(activeReport.issues) : null
 
   const runPages = async (signal: AbortSignal, activeProjectId: string) => {
     const current = latest.current
@@ -403,6 +529,68 @@ export function ComicWorkflowPanel({
               current.cast.map((member) => member.name),
             )
             updateScript({ storyboard }, 'generated')
+            invalidateConfirmedReviews()
+            const rawHash = storyboardHash(storyboard)
+
+            setRun((previous) => ({
+              ...previous,
+              storyboard: {
+                ...(previous.storyboard ?? emptyRun()),
+                status: 'running',
+                substep: 'review',
+                startedAt,
+              },
+            }))
+            const reviewStore = useStoryboardReviewStore.getState()
+            reviewStore.setStatus('scanning')
+            reviewStore.setError(null)
+            try {
+              const review = await reviewStoryboard(
+                textConfigured ? textCtx(signal) : null,
+                { ...current.script, storyboard },
+                {
+                  mode: 'auto',
+                  textConfigured,
+                  castNames: current.cast.map((member) => member.name),
+                },
+              )
+              let applied = review
+              if (review.fixedCount > 0) {
+                if (storyboardHash(latest.current.script.storyboard) === rawHash) {
+                  updateScript({ storyboard: review.storyboard }, 'generated')
+                  invalidateConfirmedReviews()
+                } else {
+                  applied = {
+                    ...review,
+                    storyboard,
+                    fixedCount: 0,
+                    preFixStoryboard: null,
+                    storyboardHash: rawHash,
+                    error: review.error ?? '分镜已改动，已跳过自动修正',
+                  }
+                }
+              }
+              useStoryboardReviewStore.getState().setReport({
+                projectId,
+                storyboardHash: applied.storyboardHash,
+                issues: applied.issues,
+                summary: applied.summary,
+                fixedCount: applied.fixedCount,
+                preFixStoryboard: applied.preFixStoryboard,
+                scannedAt: Date.now(),
+                mode: 'auto',
+              })
+              useStoryboardReviewStore.getState().setError(applied.error)
+              const toast = `分镜体检：${applied.summary}${
+                applied.fixedCount > 0 ? ` · 已修正 ${applied.fixedCount} 格` : ''
+              }`
+              pushToast(applied.error ? 'error' : 'success', toast.length > 160 ? `${toast.slice(0, 160)}…` : toast)
+            } catch (cause) {
+              if (cause instanceof AppError && cause.kind === 'aborted') throw cause
+              useStoryboardReviewStore.getState().setError(messageOf(cause))
+            } finally {
+              useStoryboardReviewStore.getState().setStatus('idle')
+            }
             break
           }
           case 'publishMeta': {
@@ -436,6 +624,40 @@ export function ComicWorkflowPanel({
           case 'pages': {
             if (!imageConfigured) throw new AppError({ kind: 'validation', message: '图片端点未配置' })
             if (current.script.storyboard.length > 0) {
+              const currentReport = useStoryboardReviewStore.getState().report
+              const hash = storyboardHash(current.script.storyboard)
+              if (!currentReport || currentReport.projectId !== projectId || currentReport.storyboardHash !== hash) {
+                setRun((previous) => ({
+                  ...previous,
+                  pages: { ...(previous.pages ?? emptyRun()), status: 'running', substep: 'plan', startedAt },
+                }))
+                useStoryboardReviewStore.getState().setStatus('scanning')
+                try {
+                  const review = await reviewStoryboard(textConfigured ? textCtx(signal) : null, current.script, {
+                    mode: 'pre-page',
+                    textConfigured,
+                    castNames: current.cast.map((member) => member.name),
+                  })
+                  if (projectId) {
+                    useStoryboardReviewStore.getState().setReport({
+                      projectId,
+                      storyboardHash: review.storyboardHash,
+                      issues: review.issues,
+                      summary: review.summary,
+                      fixedCount: 0,
+                      preFixStoryboard: null,
+                      scannedAt: Date.now(),
+                      mode: 'pre-page',
+                    })
+                  }
+                  useStoryboardReviewStore.getState().setError(review.error)
+                } catch (cause) {
+                  if (cause instanceof AppError && cause.kind === 'aborted') throw cause
+                  // 体检失败不拦生图，保留规则扫描结果给下次手动体检。
+                } finally {
+                  useStoryboardReviewStore.getState().setStatus('idle')
+                }
+              }
               const pages = pagesFromStoryboard(current.script.storyboard, current.pages)
               apply((currentDraft) => ({ ...currentDraft, pages }))
             }
@@ -510,6 +732,7 @@ export function ComicWorkflowPanel({
       pushToast,
       textConfigured,
       updateScript,
+      invalidateConfirmedReviews,
     ],
   )
 
@@ -547,6 +770,7 @@ export function ComicWorkflowPanel({
 
   const stop = useCallback(() => {
     abortRef.current?.abort()
+    reviewAbortRef.current?.abort()
   }, [])
 
   const confirmNode = useCallback(
@@ -816,6 +1040,18 @@ export function ComicWorkflowPanel({
       case 'pages':
         return (
           <div className="space-y-3">
+            {activeReport && !reportStale && activeReport.issues.length > 0 ? (
+              <div className="rounded-lg border border-warn/30 bg-warn-soft/35 px-2.5 py-2 text-[11px] leading-4 text-ink-2">
+                分镜体检：{reviewSummary?.text ?? activeReport.summary}，不影响生图。
+                <button
+                  type="button"
+                  className="ml-1 cursor-pointer text-accent hover:underline"
+                  onClick={() => setSelected('storyboard')}
+                >
+                  查看体检
+                </button>
+              </div>
+            ) : null}
             {draft.pages.map((page, pageIndex) => (
               <div key={page.id} className="rounded-lg border border-line bg-panel p-2">
                 <div className="mb-1.5 flex items-center justify-between">
@@ -1006,6 +1242,123 @@ export function ComicWorkflowPanel({
               </WorkflowInspectorSection>
             ) : null}
 
+            {selected === 'storyboard' ? (
+              <WorkflowInspectorSection
+                title="自动体检"
+                action={
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    loading={reviewStatus === 'scanning'}
+                    disabled={
+                      !loaded ||
+                      storageBlocked ||
+                      running ||
+                      reviewStatus !== 'idle' ||
+                      draft.script.storyboard.length === 0
+                    }
+                    onClick={() => void handleManualReview()}
+                    leftIcon={<RefreshCw className="h-3 w-3" />}
+                  >
+                    {activeReport ? '重新体检' : '开始体检'}
+                  </Button>
+                }
+              >
+                {!textConfigured ? (
+                  <p className="text-[10px] leading-4 text-ink-3">文本端点未配置，只做规则检查。</p>
+                ) : null}
+
+                {!activeReport ? (
+                  <p className="text-[11px] leading-5 text-ink-3">
+                    生成分镜后会自动体检并修正一次表演字段；也可以现在按规则检查一次。
+                  </p>
+                ) : reportStale ? (
+                  <div className="rounded-lg border border-warn/30 bg-warn-soft/40 px-3 py-2 text-[11px] leading-4 text-ink-2">
+                    分镜已修改，上次体检结果已过期，建议重新体检。
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-[11px] leading-5 text-ink-2">{activeReport.summary}</p>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {activeReport.fixedCount > 0 ? (
+                        <Badge tone="success">已修正 {activeReport.fixedCount} 格</Badge>
+                      ) : null}
+                      {reviewSummary && reviewSummary.errors > 0 ? (
+                        <Badge tone="danger">{reviewSummary.errors} 个阻断</Badge>
+                      ) : null}
+                      {reviewSummary && reviewSummary.fixes > 0 ? (
+                        <Badge tone="accent">
+                          {activeReport.fixedCount > 0
+                            ? `修正前 ${reviewSummary.fixes} 项`
+                            : `${reviewSummary.fixes} 项可修正`}
+                        </Badge>
+                      ) : null}
+                      {reviewSummary && reviewSummary.warnings > 0 ? (
+                        <Badge tone="warn">{reviewSummary.warnings} 项提醒</Badge>
+                      ) : null}
+                      {activeReport.mode === 'pre-page' ? <Badge tone="muted">生图前检查</Badge> : null}
+                    </div>
+
+                    {activeReport.fixedCount > 0 ? (
+                      <p className="rounded-lg border border-success/20 bg-success-soft/25 px-2.5 py-2 text-[10px] leading-4 text-ink-2">
+                        已自动修正 {activeReport.fixedCount} 格；下面是修正前发现的问题，可查看差异或重新体检复核。
+                      </p>
+                    ) : null}
+
+                    {activeReport.preFixStoryboard || activeReport.fixedCount > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        <Button size="sm" variant="secondary" onClick={() => setDiffOpen(true)}>
+                          查看差异
+                        </Button>
+                        {activeReport.preFixStoryboard ? (
+                          <Button size="sm" variant="ghost" onClick={handleRestoreAutoFix}>
+                            恢复自动修正
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {reviewError ? (
+                      <p className="rounded-lg border border-danger/30 bg-danger-soft/45 px-2.5 py-2 text-[10px] leading-4 text-danger">
+                        {reviewError}
+                      </p>
+                    ) : null}
+
+                    {activeReport.issues.length > 0 ? (
+                      <ul className="space-y-1.5">
+                        {activeReport.issues.slice(0, 8).map((issue) => {
+                          const severity = REVIEW_SEVERITY[issue.severity]
+                          return (
+                            <li key={issue.id} className="rounded-lg border border-line bg-subtle/35 px-2.5 py-2">
+                              <div className="flex items-center gap-1.5">
+                                <Badge tone={severity.tone}>{severity.label}</Badge>
+                                <span className="text-[10px] text-ink-3">
+                                  {issueLocation(issue, draft.script.storyboard)}
+                                </span>
+                                {issue.field ? (
+                                  <span className="text-[10px] text-ink-3">· {REVIEW_FIELD_LABEL[issue.field]}</span>
+                                ) : null}
+                              </div>
+                              <p className="mt-1 text-[11px] leading-4 text-ink-2">{issueMessage(issue)}</p>
+                              {issue.suggestion ? (
+                                <p className="mt-0.5 text-[10px] leading-4 text-ink-3">建议：{issue.suggestion}</p>
+                              ) : null}
+                            </li>
+                          )
+                        })}
+                        {activeReport.issues.length > 8 ? (
+                          <li className="text-[10px] text-ink-3">还有 {activeReport.issues.length - 8} 项…</li>
+                        ) : null}
+                      </ul>
+                    ) : (
+                      <p className="text-[11px] text-success">未发现问题。</p>
+                    )}
+                  </div>
+                )}
+              </WorkflowInspectorSection>
+            ) : null}
+
             <WorkflowInspectorSection title={BODY_TITLE[selected]} bordered>
               {renderBody()}
             </WorkflowInspectorSection>
@@ -1060,6 +1413,33 @@ export function ComicWorkflowPanel({
           </div>
         </aside>
       </div>
+
+      <Modal
+        open={diffOpen}
+        onClose={() => setDiffOpen(false)}
+        title="自动修正差异"
+        description="只显示自动修正前后不同的字段；标题和场景不会被自动修改。"
+      >
+        {reviewDiff.length === 0 ? (
+          <p className="text-xs text-ink-3">没有差异。</p>
+        ) : (
+          <div className="max-h-[60vh] space-y-2 overflow-y-auto">
+            {reviewDiff.map((item) => (
+              <div
+                key={`${item.pageId}-${item.slot}-${item.field}`}
+                className="rounded-lg border border-line bg-subtle/35 px-2.5 py-2"
+              >
+                <div className="flex items-center gap-1.5 text-[10px] text-ink-3">
+                  <span>{panelLocation(item.pageId, item.slot, draft.script.storyboard)}</span>
+                  <span>· {REVIEW_FIELD_LABEL[item.field]}</span>
+                </div>
+                <p className="mt-1 text-[11px] leading-4 text-ink-3 line-through">{item.before || '（空）'}</p>
+                <p className="text-[11px] leading-4 text-success">{item.after || '（空）'}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
     </div>
   )
 }
