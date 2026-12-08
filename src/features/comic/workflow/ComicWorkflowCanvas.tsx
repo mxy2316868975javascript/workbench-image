@@ -25,6 +25,7 @@ interface ComicWorkflowCanvasProps {
   nodes: ComicNodeView[]
   selectedId: ComicNodeId
   onSelect: (id: ComicNodeId) => void
+  active: boolean
 }
 
 const REACHED: ReadonlySet<ComicNodeStatus> = new Set<ComicNodeStatus>(['success', 'ready', 'skipped'])
@@ -38,7 +39,7 @@ function edgeTone(source: ComicNodeStatus, target: ComicNodeStatus): WorkflowEdg
   return 'idle'
 }
 
-function CanvasInner({ nodes, selectedId, onSelect }: ComicWorkflowCanvasProps) {
+function CanvasInner({ nodes, selectedId, onSelect, active }: ComicWorkflowCanvasProps) {
   const { fitView } = useReactFlow()
   const nodesInitialized = useNodesInitialized()
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -100,11 +101,21 @@ function CanvasInner({ nodes, selectedId, onSelect }: ComicWorkflowCanvasProps) 
     const element = wrapperRef.current
     if (!element) return
     const observer = new ResizeObserver(() => {
+      const { width, height } = element.getBoundingClientRect()
+      if (width <= 0 || height <= 0) return
       void fitView({ padding: 28, duration: 0, maxZoom: 1 })
     })
     observer.observe(element)
     return () => observer.disconnect()
   }, [fitView])
+
+  useEffect(() => {
+    if (!active) return
+    const timer = window.setTimeout(() => {
+      void fitView({ padding: 28, duration: 0, maxZoom: 1 })
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [active, fitView])
 
   useEffect(() => {
     if (!nodesInitialized) return

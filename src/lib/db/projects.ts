@@ -1,5 +1,5 @@
 /** 项目元数据与项目草稿的仓储；删除项目时级联清掉图片、历史和任务。 */
-import { type ComicDraft, createDefaultComicDraft, firstSelectedImageId } from '../comic'
+import { type ComicDraft, createDefaultComicDraft, firstSelectedImageId, remapComicDraftImageIds } from '../comic'
 import { getDB } from './core'
 import type { ComicImageRecord, ComicPosition, ProjectDraftRecord, ProjectRecord } from './types'
 
@@ -135,10 +135,10 @@ export async function duplicateProject(id: string): Promise<ProjectRecord> {
 
   const now = Date.now()
   const nextId = projectId()
-  const nextDraft: ComicDraft = structuredClone(record.draft)
+  const sourceDraft: ComicDraft = structuredClone(record.draft)
   const imageMap = new Map<string, string>()
   const sourceImages = (await images.index('by-project').getAll(id)).filter(
-    (image) => image.kind === 'selected' || image.kind === 'reference',
+    (image) => image.kind === 'selected' || image.kind === 'reference' || image.kind === 'cover',
   )
 
   for (const image of sourceImages) {
@@ -153,22 +153,14 @@ export async function duplicateProject(id: string): Promise<ProjectRecord> {
     await images.put(copy)
   }
 
-  const remap = (imageId: string | null): string | null => (imageId ? (imageMap.get(imageId) ?? imageId) : null)
-
-  for (const page of nextDraft.pages) {
-    for (const panel of page.panels) {
-      panel.selectedImageId = remap(panel.selectedImageId)
-      panel.referenceIds = panel.referenceIds.map((imageId) => remap(imageId) ?? imageId)
-    }
-  }
-
+  const nextDraft = remapComicDraftImageIds(sourceDraft, (imageId) => imageMap.get(imageId) ?? null)
   const project: ProjectRecord = {
     ...source,
     id: nextId,
     name: `${source.name} 副本`.slice(0, 80),
     createdAt: now,
     updatedAt: now,
-    coverImageId: remap(source.coverImageId),
+    coverImageId: nextDraft.publish.coverImageId ?? firstSelectedImageId(nextDraft),
     archived: 0,
   }
   const nextRecord: ProjectDraftRecord = {

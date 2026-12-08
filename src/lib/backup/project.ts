@@ -7,12 +7,12 @@ import {
   remapCharacterAssetImages,
   sanitizeCard,
 } from '@/lib/characters'
-import { type ComicDraft, firstSelectedImageId, sanitizeComicDraft } from '@/lib/comic'
+import { type ComicDraft, firstSelectedImageId, remapComicDraftImageIds, sanitizeComicDraft } from '@/lib/comic'
 import { listComicImages } from '@/lib/db/comicImages'
 import { getDB } from '@/lib/db/core'
 import { loadProjectDraft } from '@/lib/db/projectDraft'
 import { getProject } from '@/lib/db/projects'
-import type { ComicImageRecord, ProjectRecord } from '@/lib/db/types'
+import type { ComicImageKind, ComicImageRecord, ProjectRecord } from '@/lib/db/types'
 import { buildZip, downloadBlob, type ZipEntry } from '@/lib/zip'
 
 const FORMAT = 'workbench-project'
@@ -24,6 +24,7 @@ interface ManifestImage {
   mime: string
   width: number
   height: number
+  kind?: ComicImageKind
 }
 
 interface ManifestCharacter {
@@ -62,7 +63,7 @@ export async function exportProject(projectId: string): Promise<void> {
   if (!project || !draft) throw new Error('项目不存在或草稿未保存')
 
   const projectImages = (await listComicImages(projectId)).filter(
-    (image) => image.kind === 'selected' || image.kind === 'reference',
+    (image) => image.kind === 'selected' || image.kind === 'reference' || image.kind === 'cover',
   )
   const characterIds = [...new Set(draft.cast.map((member) => member.cardId).filter((id): id is string => Boolean(id)))]
 
@@ -76,6 +77,7 @@ export async function exportProject(projectId: string): Promise<void> {
       mime: image.mime,
       width: image.width,
       height: image.height,
+      kind: image.kind,
     })
     entries.push(entry)
   }
@@ -153,12 +155,14 @@ export async function importProject(file: Blob, nameSuffix = '（导入）'): Pr
     if (!data) continue
     const id = crypto.randomUUID()
     imageIdMap.set(item.id, id)
+    const kind: ComicImageKind =
+      item.kind === 'cover' || item.kind === 'reference' || item.kind === 'selected' ? item.kind : 'selected'
     projectImageRecords.push({
       id,
       projectId: '',
       pageId: null,
       slot: null,
-      kind: 'selected',
+      kind,
       blob: new Blob([data.buffer as ArrayBuffer], { type: item.mime }),
       mime: item.mime,
       width: item.width,
@@ -231,32 +235,24 @@ export async function importProject(file: Blob, nameSuffix = '（导入）'): Pr
     schemaVersion: 1,
   }
 
-  for (const image of projectImageRecords) image.projectId = projectId
-  const mapProjectImage = (id: string | null): string | null => (id ? (imageIdMap.get(id) ?? null) : null)
-  for (const page of draft.pages) {
-    for (const panel of page.panels) {
-      panel.selectedImageId = mapProjectImage(panel.selectedImageId)
-      panel.referenceIds = panel.referenceIds
-        .map((id) => imageIdMap.get(id) ?? characterImageMap.get(id))
-        .filter((id): id is string => Boolean(id))
-    }
-  }
-  for (const member of draft.cast) {
+  const remappedDraft = remapComicDraftImageIds(draft, (imageId) => imageIdMap.get(imageId) ?? null)
+  for (const member of remappedDraft.cast) {
     member.cardId = member.cardId ? (cardIdMap.get(member.cardId) ?? null) : null
     member.referenceIds = member.referenceIds
       .map((id) => characterImageMap.get(id) ?? imageIdMap.get(id))
       .filter((id): id is string => Boolean(id))
   }
 
-  project.coverImageId = firstSelectedImageId(draft)
+  project.coverImageId = remappedDraft.publish.coverImageId ?? firstSelectedImageId(remappedDraft)
 
+  for (const image of projectImageRecords) image.projectId = projectId
   const db = await getDB()
   const tx = db.transaction(['projects', 'projectDrafts', 'comicImages', 'characters', 'characterImages'], 'readwrite')
   await tx.objectStore('projects').put(project)
   await tx.objectStore('projectDrafts').put({
     projectId,
-    draft,
-    position: { tab: 'script', pageId: draft.pages[0]?.id ?? 'page-1' },
+    draft: remappedDraft,
+    position: { tab: 'script', pageId: remappedDraft.pages[0]?.id ?? 'page-1' },
     updatedAt: now,
   })
   for (const image of projectImageRecords) await tx.objectStore('comicImages').put(image)

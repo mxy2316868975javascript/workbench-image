@@ -15,8 +15,9 @@ import {
   MAX_NOTE_TITLE,
   MAX_SCRIPT_SOURCE,
   pagesFromStoryboard,
+  type StoryboardPage,
 } from '@/lib/comic'
-import { confirmScriptStep, patchComicScript } from '@/lib/comicScriptState'
+import { confirmScriptStep, patchComicScript, storyboardApplyDiff } from '@/lib/comicScriptState'
 import { castFromCharacterCard } from '@/lib/creativePlanCharacter'
 import { updateComicImageKind } from '@/lib/db/comicImages'
 import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
@@ -26,6 +27,7 @@ import { useAppStore } from '@/store/appStore'
 import { BeatsEditor } from '../components/BeatsEditor'
 import { BriefEditor } from '../components/BriefEditor'
 import { PagePlanEditor } from '../components/PagePlanEditor'
+import { StoryboardApplyDialog } from '../components/StoryboardApplyDialog'
 import { StoryboardEditor } from '../components/StoryboardEditor'
 import { downloadXhsPackage } from '../exportPages'
 import { createPanelFeed } from '../generatePanel'
@@ -114,6 +116,7 @@ export interface ComicWorkflowPanelProps {
   projectId: string | null
   draft: ComicDraft
   loaded: boolean
+  active: boolean
   storageBlocked: boolean
   setDraft: (recipe: (current: ComicDraft) => ComicDraft) => void
   onFlush: () => Promise<boolean>
@@ -121,6 +124,7 @@ export interface ComicWorkflowPanelProps {
   onOpenCanvas: (pageId?: string) => void
   onOpenPublish: () => void
   onOpenScript: () => void
+  onRunningChange?: (running: boolean, stop: () => void) => void
   focusNode?: ComicNodeId | null
   onFocusHandled?: () => void
 }
@@ -194,6 +198,7 @@ export function ComicWorkflowPanel({
   projectId,
   draft,
   loaded,
+  active,
   storageBlocked,
   setDraft,
   onFlush,
@@ -201,6 +206,7 @@ export function ComicWorkflowPanel({
   onOpenCanvas,
   onOpenPublish,
   onOpenScript,
+  onRunningChange,
   focusNode,
   onFocusHandled,
 }: ComicWorkflowPanelProps) {
@@ -215,6 +221,7 @@ export function ComicWorkflowPanel({
   const [reading, setReading] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [diffOpen, setDiffOpen] = useState(false)
+  const [pendingStoryboard, setPendingStoryboard] = useState<StoryboardPage[] | null>(null)
   const report = useStoryboardReviewStore((state) => state.report)
   const reviewStatus = useStoryboardReviewStore((state) => state.status)
   const reviewError = useStoryboardReviewStore((state) => state.error)
@@ -224,6 +231,14 @@ export function ComicWorkflowPanel({
   const confirmedRef = useRef(confirmed)
   const abortRef = useRef<AbortController | null>(null)
   const reviewAbortRef = useRef<AbortController | null>(null)
+
+  useEffect(
+    () => () => {
+      abortRef.current?.abort()
+      reviewAbortRef.current?.abort()
+    },
+    [],
+  )
 
   const activeReport = report && report.projectId === projectId ? report : null
   const reportStale = activeReport ? activeReport.storyboardHash !== storyboardHash(draft.script.storyboard) : false
@@ -623,7 +638,23 @@ export function ComicWorkflowPanel({
           }
           case 'pages': {
             if (!imageConfigured) throw new AppError({ kind: 'validation', message: '图片端点未配置' })
-            if (current.script.storyboard.length > 0) {
+            const storyboard = current.script.storyboard
+            if (storyboard.length === 0) {
+              throw new AppError({ kind: 'validation', message: '先生成分镜并确认' })
+            }
+            if (current.script.storyboardReviewedHash !== storyboardHash(storyboard)) {
+              setSelected('storyboard')
+              throw new AppError({ kind: 'validation', message: '分镜还没有确认，先在分镜节点确认' })
+            }
+            const applyDiff = storyboardApplyDiff(storyboard, current.pages)
+            if (applyDiff.removedPages.length > 0 || applyDiff.movedPages > 0) {
+              setSelected('storyboard')
+              throw new AppError({
+                kind: 'validation',
+                message: '分镜与画布不一致，先在分镜节点确认应用，避免移除已选图',
+              })
+            }
+            if (storyboard.length > 0) {
               const currentReport = useStoryboardReviewStore.getState().report
               const hash = storyboardHash(current.script.storyboard)
               if (!currentReport || currentReport.projectId !== projectId || currentReport.storyboardHash !== hash) {
@@ -773,11 +804,37 @@ export function ComicWorkflowPanel({
     reviewAbortRef.current?.abort()
   }, [])
 
+  useEffect(() => {
+    onRunningChange?.(running, stop)
+  }, [running, onRunningChange, stop])
+
+  const applyStoryboard = useCallback(
+    (storyboard: StoryboardPage[]) => {
+      const hash = storyboardHash(storyboard)
+      apply((current) => ({
+        ...current,
+        pages: pagesFromStoryboard(storyboard, current.pages),
+        script: { ...confirmScriptStep(current.script, 'storyboard'), storyboardReviewedHash: hash },
+      }))
+      setPendingStoryboard(null)
+      setConfirmed((previous) => new Set(previous).add('storyboard'))
+      setSelected('storyboard')
+    },
+    [apply],
+  )
+
   const confirmNode = useCallback(
     (id: ComicNodeId) => {
       if (id === 'storyboard' && latest.current.script.storyboard.length > 0) {
-        const pages = pagesFromStoryboard(latest.current.script.storyboard, latest.current.pages)
-        apply((current) => ({ ...current, pages }))
+        const storyboard = latest.current.script.storyboard
+        const diff = storyboardApplyDiff(storyboard, latest.current.pages)
+        if (diff.removedPages.length > 0 || diff.movedPages > 0) {
+          setPendingStoryboard(storyboard)
+          setSelected(id)
+          return
+        }
+        applyStoryboard(storyboard)
+        return
       }
       if (comicNodeStale(id, latest.current)) {
         apply((current) => ({
@@ -788,7 +845,7 @@ export function ComicWorkflowPanel({
       setConfirmed((previous) => new Set(previous).add(id))
       setSelected(id)
     },
-    [apply],
+    [apply, applyStoryboard],
   )
 
   const retryFailed = useCallback(() => {
@@ -1203,7 +1260,7 @@ export function ComicWorkflowPanel({
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
         <div className="relative h-[440px] min-h-0 min-w-0 shrink-0 border-b border-line lg:h-auto lg:flex-1 lg:border-b-0">
-          <ComicWorkflowCanvas nodes={nodes} selectedId={selected} onSelect={setSelected} />
+          <ComicWorkflowCanvas nodes={nodes} selectedId={selected} onSelect={setSelected} active={active} />
         </div>
         <aside className="min-h-0 bg-panel/60 lg:w-[390px] lg:shrink-0 lg:overflow-y-auto lg:border-l lg:border-line">
           <div className="sticky top-0 z-10">
@@ -1440,6 +1497,16 @@ export function ComicWorkflowPanel({
           </div>
         )}
       </Modal>
+
+      <StoryboardApplyDialog
+        open={pendingStoryboard !== null}
+        pages={draft.pages}
+        storyboard={pendingStoryboard ?? []}
+        onClose={() => setPendingStoryboard(null)}
+        onConfirm={() => {
+          if (pendingStoryboard) applyStoryboard(pendingStoryboard)
+        }}
+      />
     </div>
   )
 }

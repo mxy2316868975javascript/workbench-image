@@ -29,6 +29,8 @@ export function usePanelQueue(projectId: string | null) {
   const [state, setState] = useState<PanelQueueState>(EMPTY)
   const controller = useRef<AbortController | null>(null)
   const running = useRef(false)
+  const currentTarget = useRef<{ pageKey: string; slot: 0 | 1 } | null>(null)
+  const runToken = useRef(0)
 
   useEffect(() => {
     setState(EMPTY)
@@ -42,11 +44,21 @@ export function usePanelQueue(projectId: string | null) {
     void markInterruptedGenerations(projectId).catch((error) => console.warn('[队列] 收尾中断历史失败', error))
     return () => {
       active = false
+      runToken.current += 1
+      controller.current?.abort()
+      if (currentTarget.current) {
+        candidateSession.getState().stop(currentTarget.current.pageKey, currentTarget.current.slot)
+        currentTarget.current = null
+      }
+      running.current = false
     }
   }, [projectId])
 
   const stop = useCallback(() => {
     controller.current?.abort()
+    if (currentTarget.current) {
+      candidateSession.getState().stop(currentTarget.current.pageKey, currentTarget.current.slot)
+    }
   }, [])
 
   const enqueueAll = useCallback(
@@ -54,6 +66,7 @@ export function usePanelQueue(projectId: string | null) {
       if (!projectId || running.current) return
       // 在用户手势内请求持久化，降低浏览器在空间紧张时清理 IndexedDB 的概率。
       void requestPersistentStorage()
+      const token = ++runToken.current
       const targets = draft.pages.flatMap((page) =>
         page.panels
           .map((panel, slot) => ({ page, panel, slot: slot as 0 | 1 }))
@@ -81,8 +94,9 @@ export function usePanelQueue(projectId: string | null) {
       try {
         await setJobStatus(job.id, 'running')
         for (const [index, target] of targets.entries()) {
-          if (abort.signal.aborted) break
+          if (abort.signal.aborted || token !== runToken.current) break
           const pageKey = `${projectId}:${target.page.id}`
+          currentTarget.current = { pageKey, slot: target.slot }
           setState((previous) => ({
             ...previous,
             current: `P${draft.pages.indexOf(target.page) + 1} · 第 ${target.slot + 1} 格`,
@@ -99,6 +113,7 @@ export function usePanelQueue(projectId: string | null) {
             candidateCount: draft.candidateCount,
           })
           const started = await candidateSession.getState().generate(pageKey, target.slot, feed)
+          if (token !== runToken.current) break
           if (!started) throw new Error(`P${index + 1} 正在生成或试排，跳过`)
           setState((previous) => ({ ...previous, done: previous.done + 1 }))
           await updateJob(job.id, { payload: { done: index + 1, total: targets.length } })
@@ -106,12 +121,15 @@ export function usePanelQueue(projectId: string | null) {
         await setJobStatus(job.id, abort.signal.aborted ? 'canceled' : 'done')
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        setState((previous) => ({ ...previous, error: message }))
+        if (token === runToken.current) setState((previous) => ({ ...previous, error: message }))
         await setJobStatus(job.id, 'failed', message)
       } finally {
-        running.current = false
-        controller.current = null
-        setState((previous) => ({ ...previous, running: false, current: null }))
+        currentTarget.current = null
+        if (token === runToken.current) {
+          running.current = false
+          controller.current = null
+          setState((previous) => ({ ...previous, running: false, current: null }))
+        }
       }
     },
     [projectId],
