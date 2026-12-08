@@ -20,6 +20,10 @@ function completeDraft() {
     tags: ['古风', '摆烂', '治愈', '日常', '漫画'],
     coverImageId: 'cover-1',
     generatedAt: 1,
+    qaConfirmedHash: null,
+    qaConfirmedAt: null,
+    exportedHash: null,
+    exportedAt: null,
   }
   return draft
 }
@@ -54,4 +58,12 @@ test('页数越界会阻断导出', () => {
   const result = checkPublish(draft)
   assert.equal(result.passed, false)
   assert.ok(result.blockers.some((item) => item.id === 'note-pages'))
+})
+
+test('人工确认后 manual 检查变为通过', () => {
+  const result = checkPublish(completeDraft(), { manualConfirmed: true })
+  const manual = result.checks.filter((item) => item.id.startsWith('manual-'))
+  assert.equal(manual.length, 3)
+  assert.ok(manual.every((item) => item.status === 'passed'))
+  assert.equal(result.passed, true)
 })

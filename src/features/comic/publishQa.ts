@@ -8,6 +8,7 @@ import {
   MAX_PAGES,
   MIN_NOTE_TAGS,
   MIN_PAGES,
+  normalizeNoteTags,
 } from '../../lib/comic.ts'
 
 export type PublishQaLevel = 'error' | 'warn' | 'info'
@@ -38,18 +39,16 @@ function check(
   return { id, label, level, status: ok ? 'passed' : level === 'warn' ? 'warn' : 'failed', detail: ok ? null : detail }
 }
 
-function manual(id: string, label: string, level: PublishQaLevel): PublishQaCheck {
-  return { id, label, level, status: 'warn', detail: '需要人工确认' }
-}
-
-function normalizeTags(tags: string[]): string[] {
-  return [...new Set(tags.map((tag) => tag.trim().replace(/^#+/, '')).filter(Boolean))]
+function manual(id: string, label: string, level: PublishQaLevel, confirmed: boolean): PublishQaCheck {
+  return confirmed
+    ? { id, label, level, status: 'passed', detail: '已人工确认' }
+    : { id, label, level, status: 'warn', detail: '需要人工确认' }
 }
 
 /** 纯规则检查；不读图片 Blob，导出前再校验图片可读性。 */
-export function checkPublish(draft: ComicDraft): PublishQaResult {
+export function checkPublish(draft: ComicDraft, options: { manualConfirmed?: boolean } = {}): PublishQaResult {
   const { publish } = draft
-  const tags = normalizeTags(publish.tags)
+  const tags = normalizeNoteTags(publish.tags)
   const pages = draft.pages
   const checks: PublishQaCheck[] = []
 
@@ -109,9 +108,9 @@ export function checkPublish(draft: ComicDraft): PublishQaResult {
   )
 
   checks.push(
-    manual('manual-ip-consistency', 'IP 形象与角色卡一致', 'warn'),
-    manual('manual-no-text', '画面内没有乱码文字/水印', 'warn'),
-    manual('manual-platform', '文案、标签符合平台规范', 'warn'),
+    manual('manual-ip-consistency', 'IP 形象与角色卡一致', 'warn', Boolean(options.manualConfirmed)),
+    manual('manual-no-text', '画面内没有乱码文字/水印', 'warn', Boolean(options.manualConfirmed)),
+    manual('manual-platform', '文案、标签符合平台规范', 'warn', Boolean(options.manualConfirmed)),
   )
 
   const blockers = checks.filter((item) => item.status === 'failed' && item.level === 'error')

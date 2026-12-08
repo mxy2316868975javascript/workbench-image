@@ -593,6 +593,7 @@ export function creativePlanToComicDraft(plan: CreativePlan, options: CreativePl
     },
     cast: [cast],
     script: {
+      storyboardReviewedHash: null,
       source: plan.source,
       brief: {
         claim: plan.concept.theme || plan.concept.title || '未命名主题',

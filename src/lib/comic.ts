@@ -54,6 +54,14 @@ export interface ComicPageDraft {
   panels: [ComicPanelDraft, ComicPanelDraft]
 }
 
+/** 批量生图的目标格；pageIndex 用于 UI 标签，slot 是 0/1。 */
+export interface ComicPanelTarget {
+  pageId: string
+  pageIndex: number
+  slot: 0 | 1
+  panel: ComicPanelDraft
+}
+
 export type TitleFontFamily = 'zcool' | 'mashan' | 'custom'
 
 export interface TitleFontConfig {
@@ -142,6 +150,8 @@ export type ScriptReview = Partial<Record<ReviewableStep, ScriptStage>>
 export interface ComicScript {
   /** 仅记录待复核的步骤及原因，兼容没有该字段的 v1 草稿。 */
   stale?: ScriptReview
+  /** 用户确认过的分镜版本；与当前 storyboard 不一致时重新要求确认。 */
+  storyboardReviewedHash: string | null
   source: string
   brief: ContentBrief | null
   beats: StoryBeat[]
@@ -156,6 +166,19 @@ export interface XhsPublishMeta {
   tags: string[]
   coverImageId: string | null
   generatedAt: number | null
+  /** 人工确认过的 QA 版本；与 comicContentHash 不一致时自动失效。 */
+  qaConfirmedHash: string | null
+  qaConfirmedAt: number | null
+  /** 最近一次导出对应的内容版本；用于流程图的“已导出/完成”状态。 */
+  exportedHash: string | null
+  exportedAt: number | null
+}
+
+/** 小红书链接读取到的原笔记元数据；发布文案生成时合并其标签。 */
+export interface ComicNoteMeta {
+  title: string
+  desc: string
+  tags: string[]
 }
 
 export interface ComicDraft {
@@ -173,6 +196,8 @@ export interface ComicDraft {
   script: ComicScript
   /** 小红书发布标题/正文/标签/封面 */
   publish: XhsPublishMeta
+  /** 链接读取的原笔记元数据；手动粘贴文案时为 null */
+  note: ComicNoteMeta | null
   pages: ComicPageDraft[]
 }
 
@@ -206,6 +231,10 @@ const EMPTY_PUBLISH: XhsPublishMeta = {
   tags: [],
   coverImageId: null,
   generatedAt: null,
+  qaConfirmedHash: null,
+  qaConfirmedAt: null,
+  exportedHash: null,
+  exportedAt: null,
 }
 
 const EMPTY_PANEL: ComicPanelDraft = {
@@ -269,6 +298,7 @@ export function createDefaultComicDraft(): ComicDraft {
     },
     titleFont: { ...DEFAULT_TITLE_FONT },
     script: {
+      storyboardReviewedHash: null,
       source: '',
       brief: null,
       beats: [],
@@ -276,6 +306,7 @@ export function createDefaultComicDraft(): ComicDraft {
       storyboard: [],
     },
     publish: { ...EMPTY_PUBLISH, tags: [] },
+    note: null,
     pages: [createPageDraft('page-1')],
   }
 }
@@ -601,6 +632,7 @@ function sanitizeScript(raw: unknown): ComicScript {
   }
   return {
     ...(Object.keys(stale).length ? { stale } : {}),
+    storyboardReviewedHash: readNullableString(record?.storyboardReviewedHash),
     source: readString(record?.source).slice(0, MAX_SCRIPT_SOURCE),
     brief: sanitizeBrief(record?.brief),
     beats: sanitizeBeats(record?.beats),
@@ -634,10 +666,108 @@ export function firstSelectedImageId(draft: ComicDraft): string | null {
   return null
 }
 
+/** 用作流程完成与 QA 判定：只有落库后的 selectedImageId 才算已选图。 */
+export function panelHasStoredImage(panel: ComicPanelDraft): boolean {
+  return Boolean(panel.selectedImageId)
+}
+
+/** 批量生图统一拦截：场景为空时不发起请求，其余表演字段交给 QA 阻断。 */
+export function panelGenerationBlocker(panel: ComicPanelDraft): string | null {
+  return panel.scene.trim() ? null : '场景为空'
+}
+
+/** 按页顺序收集所有还没有落库选图的格子。 */
+export function collectPanelTargets(draft: ComicDraft): ComicPanelTarget[] {
+  return draft.pages.flatMap((page, pageIndex) =>
+    page.panels
+      .map((panel, slot) => ({ pageId: page.id, pageIndex, slot: slot as 0 | 1, panel }))
+      .filter((target) => !panelHasStoredImage(target.panel)),
+  )
+}
+
+/** 统一去掉 #、空白并去重；发布文案、QA 和节点完成判定共用。 */
+export function normalizeNoteTags(tags: string[]): string[] {
+  return [...new Set(tags.map((tag) => tag.trim().replace(/^#+/, '')).filter(Boolean))]
+}
+
+/** 发布文案节点何时算完成；与 publishQa 的 note-* 检查保持同一门槛。 */
+export function publishMetaIssues(publish: XhsPublishMeta): string[] {
+  const issues: string[] = []
+  const title = publish.title.trim()
+  const caption = publish.caption.trim()
+  const tags = normalizeNoteTags(publish.tags)
+  if (!title) issues.push('标题为空')
+  else if (title.length > MAX_NOTE_TITLE) issues.push(`标题超过 ${MAX_NOTE_TITLE} 字`)
+  if (!caption) issues.push('正文为空')
+  else if (caption.length > MAX_NOTE_CAPTION) issues.push(`正文超过 ${MAX_NOTE_CAPTION} 字`)
+  if (tags.length < MIN_NOTE_TAGS) issues.push(`标签少于 ${MIN_NOTE_TAGS} 个`)
+  else if (tags.length > MAX_NOTE_TAGS) issues.push(`标签超过 ${MAX_NOTE_TAGS} 个`)
+  return issues
+}
+
+/**
+ * 内容版本指纹：只包含会改变导出结果的字段。
+ * 不把 qaConfirmed 与 exported 字段算进去，否则写入确认状态会让它自己失效。
+ */
+export function comicContentHash(draft: ComicDraft): string {
+  return JSON.stringify({
+    title: draft.publish.title.trim(),
+    caption: draft.publish.caption.trim(),
+    tags: normalizeNoteTags(draft.publish.tags),
+    coverImageId: draft.publish.coverImageId,
+    pages: draft.pages,
+    storyboard: draft.script.storyboard,
+    titleFont: draft.titleFont,
+  })
+}
+
+export function isQaConfirmed(draft: ComicDraft): boolean {
+  return Boolean(draft.publish.qaConfirmedHash && draft.publish.qaConfirmedHash === comicContentHash(draft))
+}
+
+export function isExportCurrent(draft: ComicDraft): boolean {
+  return Boolean(draft.publish.exportedHash && draft.publish.exportedHash === comicContentHash(draft))
+}
+
+/**
+ * 重映射草稿里的项目图片 id。映射不到时置 null，绝不保留原 id，
+ * 避免复制/导入项目后继续引用源项目图片。
+ */
+export function remapComicDraftImageIds(draft: ComicDraft, map: (id: string) => string | null): ComicDraft {
+  return {
+    ...draft,
+    pages: draft.pages.map((page) => ({
+      ...page,
+      panels: page.panels.map((panel) => ({
+        ...panel,
+        selectedImageId: panel.selectedImageId ? map(panel.selectedImageId) : null,
+        referenceIds: panel.referenceIds.map(map).filter((id): id is string => Boolean(id)),
+      })) as [ComicPanelDraft, ComicPanelDraft],
+    })),
+    publish: {
+      ...draft.publish,
+      coverImageId: draft.publish.coverImageId ? map(draft.publish.coverImageId) : null,
+    },
+  }
+}
+
+function readNumberOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function sanitizeNote(raw: unknown): ComicNoteMeta | null {
+  const record = asRecord(raw)
+  if (!record) return null
+  return {
+    title: readString(record.title).slice(0, 200),
+    desc: readString(record.desc).slice(0, 12_000),
+    tags: readStringArray(record.tags, MAX_NOTE_TAGS * 2),
+  }
+}
+
 function sanitizePublish(raw: unknown): XhsPublishMeta {
   const record = asRecord(raw)
-  const generatedAt =
-    typeof record?.generatedAt === 'number' && Number.isFinite(record.generatedAt) ? record.generatedAt : null
+  const generatedAt = readNumberOrNull(record?.generatedAt)
   const tags = readStringArray(record?.tags, MAX_NOTE_TAGS)
     .map((tag) => tag.replace(/^#+/, '').trim())
     .filter(Boolean)
@@ -648,6 +778,10 @@ function sanitizePublish(raw: unknown): XhsPublishMeta {
     tags: [...new Set(tags)],
     coverImageId: readNullableString(record?.coverImageId),
     generatedAt,
+    qaConfirmedHash: readNullableString(record?.qaConfirmedHash),
+    qaConfirmedAt: readNumberOrNull(record?.qaConfirmedAt),
+    exportedHash: readNullableString(record?.exportedHash),
+    exportedAt: readNumberOrNull(record?.exportedAt),
   }
 }
 
@@ -673,6 +807,7 @@ export function sanitizeComicDraft(raw: unknown): ComicDraft | null {
     titleFont: sanitizeTitleFont(record.titleFont),
     script: sanitizeScript(record.script),
     publish: sanitizePublish(record.publish),
+    note: sanitizeNote(record.note),
     pages,
   }
 }

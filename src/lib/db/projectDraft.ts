@@ -10,7 +10,10 @@ function sanitizePosition(raw: unknown, fallbackPageId: string): ComicPosition {
     return { tab: 'flow', pageId: fallbackPageId }
   }
   const record = raw as Record<string, unknown>
-  const tab = record.tab === 'flow' || record.tab === 'canvas' || record.tab === 'publish' ? record.tab : 'flow'
+  const tab =
+    record.tab === 'flow' || record.tab === 'script' || record.tab === 'canvas' || record.tab === 'publish'
+      ? record.tab
+      : 'flow'
   const pageId = typeof record.pageId === 'string' && record.pageId ? record.pageId : fallbackPageId
   return { tab, pageId }
 }

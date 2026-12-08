@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildCastPanelPrompt, pagesFromStoryboard, sanitizeComicDraft } from './comic.ts'
+import {
+  buildCastPanelPrompt,
+  collectPanelTargets,
+  comicContentHash,
+  createDefaultComicDraft,
+  isExportCurrent,
+  isQaConfirmed,
+  pagesFromStoryboard,
+  panelGenerationBlocker,
+  publishMetaIssues,
+  remapComicDraftImageIds,
+  sanitizeComicDraft,
+} from './comic.ts'
 
 test('v1 draft gains a cast, project style, image options and panel ids', () => {
   const draft = sanitizeComicDraft({
@@ -43,7 +55,13 @@ test('v1 draft gains a cast, project style, image options and panel ids', () => 
     tags: [],
     coverImageId: null,
     generatedAt: null,
+    qaConfirmedHash: null,
+    qaConfirmedAt: null,
+    exportedHash: null,
+    exportedAt: null,
   })
+  assert.equal(draft.note, null)
+  assert.equal(draft.script.storyboardReviewedHash, null)
 })
 
 test('cast prompt keeps each character separate and appends negative words', () => {
@@ -172,4 +190,82 @@ test('pagesFromStoryboard maps performance fields', () => {
   assert.equal(pages[0].panels[0].composition, '偏左')
   assert.equal(pages[0].panels[0].props, '线装书')
   assert.equal(pages[0].panels[1].title, '下格')
+})
+
+test('publish meta requires the same five tags as QA', () => {
+  const draft = createDefaultComicDraft()
+  assert.deepEqual(publishMetaIssues(draft.publish), ['标题为空', '正文为空', '标签少于 5 个'])
+  draft.publish = {
+    ...draft.publish,
+    title: '标题',
+    caption: '正文',
+    tags: ['a', 'b', 'c', 'd', 'e'],
+  }
+  assert.deepEqual(publishMetaIssues(draft.publish), [])
+})
+
+test('content hash ignores confirmation fields and changes with exported content', () => {
+  const draft = createDefaultComicDraft()
+  draft.publish = { ...draft.publish, title: '标题', caption: '正文', tags: ['a', 'b', 'c', 'd', 'e'] }
+  const baseline = comicContentHash(draft)
+  draft.publish = {
+    ...draft.publish,
+    qaConfirmedHash: 'old-qa',
+    qaConfirmedAt: 1,
+    exportedHash: 'old-export',
+    exportedAt: 2,
+  }
+  assert.equal(comicContentHash(draft), baseline)
+
+  draft.publish.qaConfirmedHash = baseline
+  assert.equal(isQaConfirmed(draft), true)
+  draft.publish.exportedHash = baseline
+  assert.equal(isExportCurrent(draft), true)
+
+  draft.publish.title = '新标题'
+  assert.notEqual(comicContentHash(draft), baseline)
+  assert.equal(isQaConfirmed(draft), false)
+  assert.equal(isExportCurrent(draft), false)
+})
+
+test('remap drops missing project image ids instead of keeping source ids', () => {
+  const draft = createDefaultComicDraft()
+  draft.pages[0].panels[0].selectedImageId = 'page-image'
+  draft.pages[0].panels[0].referenceIds = ['ref-image', 'missing']
+  draft.publish.coverImageId = 'cover-image'
+
+  const remapped = remapComicDraftImageIds(draft, (id) => {
+    if (id === 'page-image') return 'new-page-image'
+    if (id === 'ref-image') return 'new-ref-image'
+    if (id === 'cover-image') return 'new-cover-image'
+    return null
+  })
+
+  assert.equal(remapped.pages[0].panels[0].selectedImageId, 'new-page-image')
+  assert.deepEqual(remapped.pages[0].panels[0].referenceIds, ['new-ref-image'])
+  assert.equal(remapped.publish.coverImageId, 'new-cover-image')
+  assert.equal(draft.pages[0].panels[0].selectedImageId, 'page-image')
+})
+
+test('batch targets only count stored selected images and block empty scenes', () => {
+  const draft = createDefaultComicDraft()
+  assert.deepEqual(
+    collectPanelTargets(draft).map((target) => target.slot),
+    [0, 1],
+  )
+
+  draft.pages[0].panels[0].selectedImageId = 'stored'
+  assert.deepEqual(
+    collectPanelTargets(draft).map((target) => target.slot),
+    [1],
+  )
+
+  draft.pages[0].panels[1].selectedImage = 'data:image/png;base64,xx'
+  assert.deepEqual(
+    collectPanelTargets(draft).map((target) => target.slot),
+    [1],
+  )
+  assert.equal(panelGenerationBlocker(draft.pages[0].panels[1]), '场景为空')
+  draft.pages[0].panels[1].scene = '书房'
+  assert.equal(panelGenerationBlocker(draft.pages[0].panels[1]), null)
 })

@@ -21,6 +21,7 @@ const board = (pageId) => ({
   ],
 })
 const script = () => ({
+  storyboardReviewedHash: null,
   source: 'article',
   brief: { claim: 'idea', audience: 'readers', emotion: 'hope', action: 'try', keywords: [] },
   beats: [{ id: 'b', summary: 'turn', emotion: 'joy', purpose: 'hook' }],
