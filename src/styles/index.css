@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /*
- * Dark Studio 暗房工作室配色：深炭底 + 悬浮墨灰层 + 暗房安全灯琥珀。
+ * Dark Studio 暗房工作室配色：深炭底 + 悬浮墨灰层 + 粉紫到青的双色光。
  * 漫画成片画布保留纸白（--canvas-paper），让作品成为视口唯一高光焦点。
  */
 :root {
@@ -13,10 +13,10 @@
   --text-1: #f3f5f8;
   --text-2: #b5bcc9;
   --text-3: #7d8696;
-  --accent: #f0883e;
-  --accent-strong: #ff9c57;
-  --accent-soft: rgb(240 136 62 / 0.16);
-  --on-accent: #111318;
+  --accent: #5fe8e0;
+  --accent-strong: #8cfbf5;
+  --accent-soft: rgb(95 232 224 / 0.16);
+  --on-accent: #07181a;
   --scrim: #06070a;
   --canvas-paper: #faf6ec;
   --paper-ink-1: #26221c;
@@ -82,7 +82,7 @@
   body {
     margin: 0;
     background-color: var(--bg);
-    background-image: radial-gradient(900px 420px at 50% -120px, rgb(240 136 62 / 0.07), transparent 70%);
+    background-image: radial-gradient(900px 420px at 50% -120px, rgb(95 232 224 / 0.06), transparent 70%);
     background-repeat: no-repeat;
     color: var(--text-1);
     font-family: var(--font-sans);
@@ -95,7 +95,7 @@
   }
 
   ::selection {
-    background: rgb(240 136 62 / 0.3);
+    background: rgb(95 232 224 / 0.3);
     color: var(--text-1);
   }
 

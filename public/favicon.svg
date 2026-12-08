@@ -1,15 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40">
   <defs>
-    <linearGradient id="brand" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#e87f30" />
-      <stop offset="0.55" stop-color="#f59a4a" />
-      <stop offset="1" stop-color="#ffb877" />
+    <!-- gradientTransform 抵消外层 rotate，保证渐变色向稳定 -->
+    <linearGradient id="brand" x1="5" y1="28" x2="35" y2="12" gradientUnits="userSpaceOnUse" gradientTransform="rotate(180 20 20)">
+      <stop offset="0" stop-color="#fca5fe"/>
+      <stop offset="0.28" stop-color="#dda0ff"/>
+      <stop offset="0.52" stop-color="#8ab2fe"/>
+      <stop offset="0.78" stop-color="#6cfcfe"/>
+      <stop offset="1" stop-color="#3cfcf4"/>
     </linearGradient>
   </defs>
-  <rect width="40" height="40" rx="12" fill="url(#brand)" />
-  <rect x="0.5" y="0.5" width="39" height="39" rx="11.5" fill="none" stroke="#fff" stroke-opacity="0.15" />
-  <g transform="rotate(180 20 20)" fill="none" stroke="#12151b" stroke-width="3.6" stroke-linecap="butt" stroke-linejoin="bevel">
-    <path d="M8.5 11L14.8 28.8L18.9 15.2" />
-    <path d="M21.3 13.7L25.2 28.8L31.5 11" />
+  <rect width="40" height="40" rx="12" fill="#12151b"/>
+  <rect x="0.5" y="0.5" width="39" height="39" rx="11.5" fill="none" stroke="#fff" stroke-opacity="0.12"/>
+  <g transform="rotate(180 20 20)" fill="none" stroke="url(#brand)" stroke-width="4.4" stroke-linecap="butt" stroke-linejoin="bevel">
+    <path d="M8.5 11L14.8 28.8L18.9 15.2"/>
+    <path d="M21.3 13.7L25.2 28.8L31.5 11"/>
   </g>
 </svg>

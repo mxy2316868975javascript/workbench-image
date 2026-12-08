@@ -16,9 +16,8 @@ const NAV_ITEMS = [
   { to: '/characters', label: '角色卡', icon: BookUser, end: false },
 ] as const
 
-/** 品牌琥珀渐变，与 public/favicon.svg 保持一致 */
-const BRAND_TILE =
-  'bg-[linear-gradient(135deg,#e87f30_0%,#f59a4a_55%,#ffb877_100%)] text-[#12151b] ring-1 ring-inset ring-white/15'
+/** 深色品牌砖：底色与导航一致，青绿微光衬托粉紫到青的渐变字标，与 public/favicon.svg 保持一致 */
+const BRAND_TILE = 'bg-[#12151b] ring-1 ring-inset ring-white/10 shadow-[0_0_20px_-6px_rgb(95_232_224/0.5)]'
 
 export function AppRail() {
   const openDialog = useAppStore((state) => state.openDialog)
