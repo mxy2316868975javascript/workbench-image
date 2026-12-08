@@ -13,16 +13,16 @@
   --text-1: #f3f5f8;
   --text-2: #b5bcc9;
   --text-3: #7d8696;
-  --accent: #5fe8e0;
-  --accent-strong: #8cfbf5;
-  --accent-soft: rgb(95 232 224 / 0.16);
-  --on-accent: #07181a;
+  --accent: #7ee787;
+  --accent-strong: #a5f3b0;
+  --accent-soft: rgb(126 231 135 / 0.16);
+  --on-accent: #07180d;
   --scrim: #06070a;
   --canvas-paper: #faf6ec;
   --paper-ink-1: #26221c;
   --paper-ink-2: #5c5449;
-  --success: #4cc38a;
-  --success-soft: rgb(76 195 138 / 0.15);
+  --success: #2dd4bf;
+  --success-soft: rgb(45 212 191 / 0.15);
   --warn: #f5b14c;
   --warn-soft: rgb(245 177 76 / 0.15);
   --danger: #f2645a;
@@ -82,7 +82,7 @@
   body {
     margin: 0;
     background-color: var(--bg);
-    background-image: radial-gradient(900px 420px at 50% -120px, rgb(95 232 224 / 0.06), transparent 70%);
+    background-image: radial-gradient(900px 420px at 50% -120px, rgb(126 231 135 / 0.06), transparent 70%);
     background-repeat: no-repeat;
     color: var(--text-1);
     font-family: var(--font-sans);
@@ -95,7 +95,7 @@
   }
 
   ::selection {
-    background: rgb(95 232 224 / 0.3);
+    background: rgb(126 231 135 / 0.3);
     color: var(--text-1);
   }
 
