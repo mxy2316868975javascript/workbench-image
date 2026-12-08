@@ -90,19 +90,6 @@ export async function renameProject(id: string, name: string): Promise<ProjectRe
   return next
 }
 
-export async function setProjectCover(id: string, coverImageId: string | null): Promise<void> {
-  const db = await getDB()
-  const tx = db.transaction('projects', 'readwrite')
-  const store = tx.objectStore('projects')
-  const existing = await store.get(id)
-  if (!existing) {
-    await tx.done
-    return
-  }
-  await store.put({ ...existing, coverImageId, updatedAt: Date.now() })
-  await tx.done
-}
-
 /** 删除项目及其图片、历史、任务；角色卡是全局资产，不在这里删。 */
 export async function deleteProject(id: string): Promise<void> {
   const db = await getDB()
@@ -193,18 +180,4 @@ export async function duplicateProject(id: string): Promise<ProjectRecord> {
 
   await Promise.all([projects.put(project), drafts.put(nextRecord), tx.done])
   return project
-}
-
-export async function touchProject(id: string, at = Date.now()): Promise<void> {
-  const db = await getDB()
-  const tx = db.transaction('projects', 'readwrite')
-  const store = tx.objectStore('projects')
-  const existing = await store.get(id)
-  if (existing) await store.put({ ...existing, updatedAt: at })
-  await tx.done
-}
-
-export async function loadProjectPosition(id: string): Promise<ComicPosition | null> {
-  const record = await (await getDB()).get('projectDrafts', id)
-  return record?.position ?? null
 }

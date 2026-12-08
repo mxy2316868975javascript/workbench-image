@@ -161,18 +161,3 @@ export interface ViewerHostHandle {
   goTo: (index: number) => void
   close: () => void
 }
-
-/** 受控组件 props，供不方便使用全局 Provider 的场景。 */
-export interface ImageViewerProps {
-  images: ViewerImage[]
-  open: boolean
-  index?: number
-  defaultIndex?: number
-  options?: ViewerOptionOverrides
-  actions?: ViewerAction[]
-  callbacks?: ViewerCallbacks
-  onOpenChange?: (open: boolean) => void
-  onIndexChange?: (index: number) => void
-  onClose?: () => void
-  className?: string
-}

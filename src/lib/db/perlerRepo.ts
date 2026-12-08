@@ -131,10 +131,6 @@ export async function getPerlerProject(id: string): Promise<PerlerProjectRecord 
   return sanitizePerlerProject(await (await getDB()).get('perlerProjects', id))
 }
 
-export async function getPerlerSource(id: string): Promise<PerlerSourceRecord | null> {
-  return sanitizePerlerSource(await (await getDB()).get('perlerSources', id))
-}
-
 export async function loadPerlerProject(
   id: string,
 ): Promise<{ project: PerlerProjectRecord; source: PerlerSourceRecord | null } | null> {

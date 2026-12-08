@@ -94,25 +94,10 @@ export async function saveQARecord(record: QARecord): Promise<QARecord> {
   return next
 }
 
-export async function getQARecord(id: string): Promise<QARecord | null> {
-  return sanitizeQARecord(await (await getDB()).get('qaRecords', id))
-}
-
 export async function listQARecordsByPost(postId: string): Promise<QARecord[]> {
   const rows = await (await getDB()).getAllFromIndex('qaRecords', 'by-post', postId)
   return rows
     .map(sanitizeQARecord)
     .filter((record): record is QARecord => record !== null)
     .sort((left, right) => (right.checkedAt ?? right.createdAt) - (left.checkedAt ?? left.createdAt))
-}
-
-export async function deleteQARecordsByPost(postId: string): Promise<void> {
-  const db = await getDB()
-  const tx = db.transaction('qaRecords', 'readwrite')
-  let cursor = await tx.store.index('by-post').openCursor(IDBKeyRange.only(postId))
-  while (cursor) {
-    await cursor.delete()
-    cursor = await cursor.continue()
-  }
-  await tx.done
 }

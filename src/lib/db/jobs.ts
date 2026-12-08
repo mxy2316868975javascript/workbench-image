@@ -28,10 +28,6 @@ export async function enqueueJob(input: NewJobInput): Promise<JobRecord> {
   return job
 }
 
-export async function getJob(id: string): Promise<JobRecord | null> {
-  return (await (await getDB()).get('jobs', id)) ?? null
-}
-
 export async function listJobs(projectId?: string): Promise<JobRecord[]> {
   const db = await getDB()
   const rows = projectId ? await db.getAllFromIndex('jobs', 'by-project', projectId) : await db.getAll('jobs')
@@ -62,9 +58,4 @@ export async function requeueInterruptedJobs(projectId?: string): Promise<number
   }
   await tx.done
   return jobs.length
-}
-
-export async function deleteJob(id: string): Promise<void> {
-  const db = await getDB()
-  await db.delete('jobs', id)
 }

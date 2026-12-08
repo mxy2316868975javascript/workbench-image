@@ -105,10 +105,6 @@ export function splitCopy(copy: string, options: { maxPages?: number; perPage?: 
   }
 }
 
-export function isCopyUsable(copy: string): boolean {
-  return effectiveLength(copy) >= 8 && splitSentences(copy).length >= 1
-}
-
 export function countCopy(copy: string, maxPages = 12): CopyCount {
   const sentences = splitSentences(copy)
   const effectiveChars = effectiveLength(copy)

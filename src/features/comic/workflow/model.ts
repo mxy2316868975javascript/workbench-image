@@ -198,8 +198,6 @@ export const COMIC_NODE_DEFINITIONS: Record<ComicNodeId, ComicNodeDefinition> = 
   },
 }
 
-export const COMIC_NODE_LIST = COMIC_NODE_IDS.map((id) => COMIC_NODE_DEFINITIONS[id])
-
 export interface ComicEdgeDefinition {
   id: string
   source: ComicNodeId

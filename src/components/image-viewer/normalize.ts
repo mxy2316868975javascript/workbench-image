@@ -33,10 +33,6 @@ export function resolveViewerSource(source: string): string {
   }
 }
 
-export function assertViewerSource(source: string): void {
-  resolveViewerSource(source)
-}
-
 function toUrl(source: ViewerImageSource, ownedUrls: string[]): string {
   if (typeof source === 'string') {
     return resolveViewerSource(source)

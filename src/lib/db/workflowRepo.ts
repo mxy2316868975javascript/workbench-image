@@ -236,14 +236,6 @@ export async function getWorkflowDefinition(id: string): Promise<WorkflowDefinit
   return sanitizeWorkflowDefinition(await (await getDB()).get('workflowDefinitions', id))
 }
 
-export async function listWorkflowDefinitions(): Promise<WorkflowDefinition[]> {
-  const rows = await (await getDB()).getAllFromIndex('workflowDefinitions', 'by-updated')
-  return rows
-    .map(sanitizeWorkflowDefinition)
-    .filter((definition): definition is WorkflowDefinition => definition !== null)
-    .reverse()
-}
-
 export async function saveWorkflowRun(run: WorkflowRun): Promise<WorkflowRun> {
   // 进行中的运行允许落库；只有读回时才把遗留的 running 视为中断。
   const clean = sanitizeWorkflowRun(run, { recoverInterrupted: false })
@@ -260,10 +252,6 @@ export async function saveWorkflowRun(run: WorkflowRun): Promise<WorkflowRun> {
   await store.put(next)
   await tx.done
   return next
-}
-
-export async function getWorkflowRun(id: string): Promise<WorkflowRun | null> {
-  return sanitizeWorkflowRun(await (await getDB()).get('workflowRuns', id))
 }
 
 export async function listWorkflowRunsByPost(postId: string): Promise<WorkflowRun[]> {

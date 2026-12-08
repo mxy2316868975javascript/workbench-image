@@ -45,17 +45,6 @@ export const CONTENT_NODE_TYPE_LABEL: Record<WorkflowNodeType, string> = {
   code: '代码',
 }
 
-/** MiniMap 只能吃颜色值，用语义 token 而不是 Tailwind class。 */
-export const CONTENT_NODE_MINI_COLOR: Record<WorkflowNodeStatus, string> = {
-  idle: 'var(--text-3)',
-  running: 'var(--accent)',
-  waiting_human: 'var(--warn)',
-  success: 'var(--success)',
-  warning: 'var(--warn)',
-  error: 'var(--danger)',
-  skipped: 'var(--text-3)',
-}
-
 const PROGRESSED_STATUSES: ReadonlySet<WorkflowNodeStatus> = new Set<WorkflowNodeStatus>([
   'success',
   'warning',

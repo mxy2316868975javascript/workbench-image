@@ -73,13 +73,6 @@ export function rgbToLab(rgb: Rgb): Lab {
   }
 }
 
-export function labDistanceSq(left: Lab, right: Lab): number {
-  const dl = left.l - right.l
-  const da = left.a - right.a
-  const db = left.b - right.b
-  return dl * dl + da * da + db * db
-}
-
 /** 色板 Lab 平铺成 Float32Array，量化时避免反复转换。 */
 export function paletteToLab(hexes: string[]): Float32Array {
   const data = new Float32Array(hexes.length * 3)

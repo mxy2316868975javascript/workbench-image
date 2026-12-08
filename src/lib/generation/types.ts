@@ -81,12 +81,6 @@ export function sanitizeGenerationOptions(raw: unknown): GenerationOptions {
   }
 }
 
-/** 本轮实际使用的 seed；random 或未设置时返回 undefined，表示交给端点随机。 */
-export function resolveSeed(options: GenerationOptions): number | undefined {
-  if (options.seedMode === 'fixed' && options.seed !== null) return options.seed
-  return undefined
-}
-
 /** 重试时换一个 seed，避免固定 seed 把同一张图反复生成。 */
 export function nextSeed(options: GenerationOptions): number | undefined {
   if (options.seedMode !== 'fixed') return undefined

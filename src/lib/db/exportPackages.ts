@@ -181,22 +181,3 @@ export async function saveExportPackage(pkg: ExportPackage): Promise<ExportPacka
   await tx.done
   return next
 }
-
-export async function getExportPackage(id: string): Promise<ExportPackage | null> {
-  return sanitizeExportPackage(await (await getDB()).get('exportPackages', id))
-}
-
-export async function listExportPackages(postId?: string): Promise<ExportPackage[]> {
-  const db = await getDB()
-  const rows = postId
-    ? await db.getAllFromIndex('exportPackages', 'by-post', postId)
-    : await db.getAllFromIndex('exportPackages', 'by-created')
-  return rows
-    .map(sanitizeExportPackage)
-    .filter((pkg): pkg is ExportPackage => pkg !== null)
-    .sort((left, right) => right.createdAt - left.createdAt)
-}
-
-export async function deleteExportPackage(id: string): Promise<void> {
-  await (await getDB()).delete('exportPackages', id)
-}

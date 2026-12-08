@@ -65,9 +65,3 @@ export function useComicImage(imageId: string | null | undefined): string | null
 
   return url
 }
-
-/** 非 Hook 场景（批量导出、重绘底图）直接取一个临时 URL，调用方负责 revoke。 */
-export async function createComicImageUrl(imageId: string): Promise<string | null> {
-  const record = await getComicImage(imageId)
-  return record ? URL.createObjectURL(record.blob) : null
-}

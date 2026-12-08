@@ -62,22 +62,3 @@ export async function putContentImage(record: ContentImageRecord): Promise<Conte
 export async function getContentImage(id: string): Promise<ContentImageRecord | null> {
   return sanitizeContentImageRecord(await (await getDB()).get('contentImages', id))
 }
-
-export async function listContentImages(postId: string): Promise<ContentImageRecord[]> {
-  const rows = await (await getDB()).getAllFromIndex('contentImages', 'by-post', postId)
-  return rows
-    .map(sanitizeContentImageRecord)
-    .filter((image): image is ContentImageRecord => image !== null)
-    .sort((left, right) => left.createdAt - right.createdAt)
-}
-
-export async function deleteContentImagesByPost(postId: string): Promise<void> {
-  const db = await getDB()
-  const tx = db.transaction('contentImages', 'readwrite')
-  let cursor = await tx.store.index('by-post').openCursor(IDBKeyRange.only(postId))
-  while (cursor) {
-    await cursor.delete()
-    cursor = await cursor.continue()
-  }
-  await tx.done
-}

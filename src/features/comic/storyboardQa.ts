@@ -502,7 +502,3 @@ export function summarizeScan(issues: StoryboardIssue[]): StoryboardScanSummary 
 export function storyboardHash(storyboard: StoryboardPage[]): string {
   return JSON.stringify(storyboard)
 }
-
-export function fixedIssueCount(issues: StoryboardIssue[]): number {
-  return issues.filter((item) => item.severity === 'fix').length
-}

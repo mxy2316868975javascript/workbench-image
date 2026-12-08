@@ -70,10 +70,3 @@ export async function saveProjectDraft(projectId: string, draft: ComicDraft, pos
   })
   await tx.done
 }
-
-export async function clearProjectDraft(projectId: string): Promise<void> {
-  const db = await getDB()
-  const tx = db.transaction('projectDrafts', 'readwrite')
-  await tx.store.delete(projectId)
-  await tx.done
-}

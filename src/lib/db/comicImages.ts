@@ -57,27 +57,6 @@ export async function listComicImages(projectId: string): Promise<ComicImageReco
   return rows.filter((row) => row.blob instanceof Blob)
 }
 
-export async function listSelectedComicImages(projectId: string): Promise<ComicImageRecord[]> {
-  return (await listComicImages(projectId)).filter((image) => image.kind === 'selected')
-}
-
-export async function deleteComicImage(id: string): Promise<void> {
-  const db = await getDB()
-  await db.delete('comicImages', id)
-}
-
-export async function deleteComicImagesByProject(projectId: string): Promise<void> {
-  const db = await getDB()
-  const tx = db.transaction('comicImages', 'readwrite')
-  const index = tx.store.index('by-project')
-  let cursor = await index.openCursor(IDBKeyRange.only(projectId))
-  while (cursor) {
-    await cursor.delete()
-    cursor = await cursor.continue()
-  }
-  await tx.done
-}
-
 /** 只更新元数据（例如候选被选中），不复制 Blob。 */
 export async function updateComicImageKind(id: string, kind: ComicImageKind): Promise<void> {
   const db = await getDB()

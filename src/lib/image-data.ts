@@ -1,7 +1,5 @@
 import { AppError } from './errors.ts'
 
-const MAX_FILE_BYTES = 15 * 1024 * 1024
-
 export function isDataUrl(value: string): boolean {
   return /^data:[^,]+,/.test(value)
 }
@@ -38,39 +36,6 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
     reader.onerror = () => reject(new AppError({ kind: 'unknown', message: '读取图片失败' }))
     reader.readAsDataURL(blob)
   })
-}
-
-/** 本地图片压到最长边 1536 再转 data URL，避免参考图请求体过大。 */
-export async function fileToDataUrl(file: File, maxEdge = 1536, quality = 0.9): Promise<string> {
-  if (!file.type.startsWith('image/')) {
-    throw new AppError({ kind: 'validation', message: '请选择图片文件（PNG / JPEG / WebP）' })
-  }
-  if (file.size > MAX_FILE_BYTES) {
-    throw new AppError({ kind: 'validation', message: '图片超过 15MB，请先压缩' })
-  }
-
-  const bitmap = await createImageBitmap(file)
-  try {
-    const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height))
-    const width = Math.max(1, Math.round(bitmap.width * scale))
-    const height = Math.max(1, Math.round(bitmap.height * scale))
-
-    const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
-    const context = canvas.getContext('2d')
-    if (!context) {
-      throw new AppError({ kind: 'unknown', message: '无法创建参考图画布' })
-    }
-
-    // JPEG 不保留透明通道，先铺白底避免透明区域变黑
-    context.fillStyle = '#ffffff'
-    context.fillRect(0, 0, width, height)
-    context.drawImage(bitmap, 0, 0, width, height)
-    return canvas.toDataURL('image/jpeg', quality)
-  } finally {
-    bitmap.close()
-  }
 }
 
 /** 上传字体文件：不压缩，直接转 data URL；只存本机。 */

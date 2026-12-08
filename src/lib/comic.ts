@@ -280,15 +280,6 @@ export function createDefaultComicDraft(): ComicDraft {
   }
 }
 
-/** 画面 prompt 由固定模板拼装，不让文本模型改写，避免角色和画风漂移。 */
-export function buildPanelPrompt(character: ComicCharacter, scene: string): string {
-  return buildCastPanelPrompt(
-    [{ id: 'legacy', cardId: null, name: '主角', description: character.description, referenceIds: [] }],
-    character.style,
-    scene,
-  )
-}
-
 /** 多角色版本：每个角色一段，画风由项目统一锁定。 */
 export interface PanelPromptOptions {
   /** 本格文案；只作为表演依据，不画进图里 */
