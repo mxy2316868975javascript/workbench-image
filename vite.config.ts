@@ -75,13 +75,29 @@ function xhsPlugin(): Plugin {
   }
 }
 
+/**
+ * 中文字体包只为现代浏览器服务：@fontsource 的 CSS 同时声明 woff2 和 woff，
+ * 构建时去掉 woff 回退，产物里的字体文件减半。
+ */
+function dropWoffFallback(): Plugin {
+  return {
+    name: 'workbench-drop-woff-fallback',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.includes('@fontsource') || !id.includes('.css')) return null
+      const next = code.replace(/,\s*url\([^)]*\.woff\)\s*format\((['"])woff\1\)/g, '')
+      return next === code ? null : { code: next, map: null }
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
   // 读全部 env：baseUrl/model 进前端，Key 只留给代理
   const env = loadEnv(mode, rootDir, '')
   const proxy = buildRelayProxy(env)
 
   return {
-    plugins: [react(), tailwindcss(), xhsPlugin()],
+    plugins: [react(), tailwindcss(), xhsPlugin(), dropWoffFallback()],
     define: {
       __WORKBENCH_ENDPOINTS__: JSON.stringify(buildEndpoints(env)),
     },
