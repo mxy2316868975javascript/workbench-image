@@ -5,7 +5,14 @@ import { messageOf } from '../../lib/errors.ts'
 export type PanelSlot = 0 | 1
 type Source = string | null
 type Sources = readonly [Source, Source]
-type Status = 'idle' | 'streaming' | 'done' | 'aborted' | 'error'
+export type CandidateStatus = 'idle' | 'streaming' | 'done' | 'aborted' | 'error'
+
+export interface CandidateGenerateResult {
+  started: boolean
+  status: CandidateStatus
+  error?: string
+}
+
 interface CandidateSlot {
   candidates: string[]
   /** 候选 URL 到 comicImages 记录的映射；滚动出候选列表后会被清理 */
@@ -15,7 +22,7 @@ interface CandidateSlot {
   saveError: string | null
   trial: Source
   partial: Source
-  status: Status
+  status: CandidateStatus
   error: string | null
 }
 const EMPTY: CandidateSlot = {
@@ -37,7 +44,12 @@ type ImageFeed = (signal: AbortSignal) => AsyncIterable<ImageFeedItem>
 
 interface Session {
   slots: ReadonlyMap<string, CandidateSlot>
-  generate: (pageId: string, slot: PanelSlot, feed: ImageFeed) => Promise<boolean>
+  generate: (
+    pageId: string,
+    slot: PanelSlot,
+    feed: ImageFeed,
+    options?: { signal?: AbortSignal },
+  ) => Promise<CandidateGenerateResult>
   stop: (pageId: string, slot: PanelSlot) => void
   preview: (pageId: string, slot: PanelSlot, url: string) => void
   previewImage: (pageId: string, slot: PanelSlot, url: string, imageId: string) => void
@@ -69,16 +81,21 @@ export function createCandidateSession({ maxSlots = 8, maxCharsPerSlot = 16 * 10
     }
     return {
       slots: new Map(),
-      async generate(pageId, slot, feed) {
+      async generate(pageId, slot, feed, options = {}) {
         const key = keyOf(pageId, slot)
-        if (tasks.has(key)) return false
+        if (tasks.has(key)) return { started: false, status: 'streaming' }
+        if (options.signal?.aborted) return { started: false, status: 'aborted' }
         const controller = new AbortController()
+        const onAbort = () => controller.abort()
+        options.signal?.addEventListener('abort', onAbort, { once: true })
         tasks.set(key, controller)
         if (!update(key, { partial: null, status: 'streaming', error: null })) {
           tasks.delete(key)
-          return false
+          options.signal?.removeEventListener('abort', onAbort)
+          return { started: false, status: 'idle' }
         }
         let skipped = false
+        let result: CandidateGenerateResult | null = null
         try {
           for await (const item of feed(controller.signal)) {
             if (controller.signal.aborted) break
@@ -118,17 +135,21 @@ export function createCandidateSession({ maxSlots = 8, maxCharsPerSlot = 16 * 10
               partial: null,
             })
           }
-          update(key, {
-            status: controller.signal.aborted ? 'aborted' : skipped ? 'error' : 'done',
-            error: skipped ? '部分图片超过本格候选缓存上限，未保留。' : null,
-          })
-        } catch (error) {
-          update(key, controller.signal.aborted ? { status: 'aborted' } : { status: 'error', error: messageOf(error) })
+          const status: CandidateStatus = controller.signal.aborted ? 'aborted' : skipped ? 'error' : 'done'
+          const error = skipped ? '部分图片超过本格候选缓存上限，未保留。' : null
+          update(key, { status, error })
+          result = { started: true, status, ...(error ? { error } : {}) }
+        } catch (cause) {
+          const status: CandidateStatus = controller.signal.aborted ? 'aborted' : 'error'
+          const error = messageOf(cause)
+          update(key, controller.signal.aborted ? { status: 'aborted' } : { status: 'error', error })
+          result = { started: true, status, ...(status === 'error' ? { error } : {}) }
         } finally {
           tasks.delete(key)
           update(key, { partial: null })
+          options.signal?.removeEventListener('abort', onAbort)
         }
-        return true
+        return result ?? { started: true, status: 'error', error: '生成没有返回结果' }
       },
       stop: (pageId, slot) => tasks.get(keyOf(pageId, slot))?.abort(),
       preview(pageId, slot, url) {

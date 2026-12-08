@@ -63,7 +63,7 @@ test('a delayed request always completes for its original slot, even after anoth
     yield 'old-image'
   })
   assert.equal(getSlot(store.getState(), 'old', 1).status, 'streaming')
-  assert.equal(await api.generate('old', 1, () => batch('duplicate request')), false)
+  assert.equal((await api.generate('old', 1, () => batch('duplicate request'))).started, false)
   await api.generate('new', 1, () => batch('new-image'))
   gate.resolve()
   await task
@@ -89,6 +89,32 @@ test('stopped streams discard late completions but retain already received candi
   const slot = getSlot(store.getState(), 'p', 0)
   assert.equal(slot.status, 'aborted')
   assert.deepEqual(slot.candidates, ['first'])
+})
+
+test('external abort signal stops the active feed and reports aborted', async () => {
+  const store = createCandidateSession()
+  const api = store.getState()
+  const controller = new AbortController()
+  const gate = Promise.withResolvers()
+  const received = Promise.withResolvers()
+  const task = api.generate(
+    'p',
+    0,
+    async function* () {
+      yield 'first'
+      received.resolve()
+      await gate.promise
+      yield 'late'
+    },
+    { signal: controller.signal },
+  )
+  await received.promise
+  controller.abort()
+  gate.resolve()
+  const result = await task
+  assert.equal(result.started, true)
+  assert.equal(result.status, 'aborted')
+  assert.deepEqual(getSlot(store.getState(), 'p', 0).candidates, ['first'])
 })
 
 test('slot count, candidate count and string budget are bounded; new batches do not dislodge the trial', async () => {

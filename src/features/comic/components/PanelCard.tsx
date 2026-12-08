@@ -138,8 +138,8 @@ export function PanelCard({
       quality,
       candidateCount,
     })
-    void session.generate(pageKey, panelIndex, feed).then((started) => {
-      if (!started) useAppStore.getState().pushToast('error', '请先完成正在生成或试排的画格，再生成新候选。')
+    void session.generate(pageKey, panelIndex, feed).then((result) => {
+      if (!result.started) useAppStore.getState().pushToast('error', '请先完成正在生成或试排的画格，再生成新候选。')
     })
   }
 

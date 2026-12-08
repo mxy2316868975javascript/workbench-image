@@ -9,6 +9,7 @@ import { type CharacterCard, listCharacters } from '@/lib/characters'
 import {
   type ComicDraft,
   type ComicScript,
+  collectPanelTargets,
   comicContentHash,
   createComicId,
   isQaConfirmed,
@@ -20,9 +21,8 @@ import {
   panelHasStoredImage,
   type StoryboardPage,
 } from '@/lib/comic'
-import { confirmScriptStep, patchComicScript, storyboardApplyDiff } from '@/lib/comicScriptState'
+import { canConfirmScriptStep, confirmScriptStep, patchComicScript, storyboardApplyDiff } from '@/lib/comicScriptState'
 import { castFromCharacterCard } from '@/lib/creativePlanCharacter'
-import { updateComicImageKind } from '@/lib/db/comicImages'
 import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
 import { AppError, messageOf } from '@/lib/errors'
 import { extractXhsNote } from '@/lib/xhs'
@@ -33,11 +33,10 @@ import { PagePlanEditor } from '../components/PagePlanEditor'
 import { StoryboardApplyDialog } from '../components/StoryboardApplyDialog'
 import { StoryboardEditor } from '../components/StoryboardEditor'
 import { downloadXhsPackage } from '../exportPages'
-import { createPanelFeed } from '../generatePanel'
-import { describeFatalImageError, isFatalImageError } from '../imageError'
 import { generateCover } from '../publish'
 import { checkPublish, type PublishQaCheck } from '../publishQa'
 import { verifyComicPages } from '../renderPages'
+import { runPanelBatch } from '../runPanelBatch'
 import { generateBeats, generateBrief, generatePagePlan, generatePublishMeta, generateStoryboard } from '../script'
 import {
   diffStoryboard,
@@ -112,14 +111,11 @@ const BODY_TITLE: Record<ComicNodeId, string> = {
   done: '完成',
 }
 
-interface NoteMeta {
-  title: string
-  desc: string
-  tags: string[]
-}
+/** 工作流内页自动选用时写回草稿；保存失败会中断当前批次。 */
 
 export interface ComicWorkflowPanelProps {
   projectId: string | null
+  projectName: string
   draft: ComicDraft
   loaded: boolean
   active: boolean
@@ -173,35 +169,52 @@ function PanelThumb({ imageId, label }: { imageId: string | null; label: string 
   )
 }
 
-function QaList({ checks }: { checks: PublishQaCheck[] }) {
+function qaFixNode(checkId: string): ComicNodeId | null {
+  if (checkId === 'note-title' || checkId === 'note-caption' || checkId === 'note-tags') return 'publishMeta'
+  if (checkId === 'note-cover') return 'cover'
+  if (checkId === 'note-pages' || checkId === 'page-panels') return 'layout'
+  if (checkId === 'page-images' || checkId === 'page-performance') return 'pages'
+  return null
+}
+
+function QaList({ checks, onFix }: { checks: PublishQaCheck[]; onFix?: (node: ComicNodeId) => void }) {
   return (
     <ul className="space-y-1.5">
-      {checks.map((item) => (
-        <li
-          key={item.id}
-          className="flex items-start gap-2 rounded-lg border border-line bg-panel px-2.5 py-2 text-[11px]"
-        >
-          <span
-            className={
-              item.status === 'passed'
-                ? 'mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-success'
-                : item.status === 'warn'
-                  ? 'mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-warn'
-                  : 'mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-danger'
-            }
-          />
-          <span className="min-w-0 flex-1">
-            <span className="block text-ink">{item.label}</span>
-            {item.detail ? <span className="mt-0.5 block text-ink-3">{item.detail}</span> : null}
-          </span>
-        </li>
-      ))}
+      {checks.map((item) => {
+        const target = item.status !== 'passed' ? qaFixNode(item.id) : null
+        return (
+          <li
+            key={item.id}
+            className="flex items-start gap-2 rounded-lg border border-line bg-panel px-2.5 py-2 text-[11px]"
+          >
+            <span
+              className={
+                item.status === 'passed'
+                  ? 'mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-success'
+                  : item.status === 'warn'
+                    ? 'mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-warn'
+                    : 'mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-danger'
+              }
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block text-ink">{item.label}</span>
+              {item.detail ? <span className="mt-0.5 block text-ink-3">{item.detail}</span> : null}
+            </span>
+            {target && onFix ? (
+              <Button size="sm" variant="ghost" className="shrink-0 px-1.5" onClick={() => onFix(target)}>
+                去修复
+              </Button>
+            ) : null}
+          </li>
+        )
+      })}
     </ul>
   )
 }
 
 export function ComicWorkflowPanel({
   projectId,
+  projectName,
   draft,
   loaded,
   active,
@@ -220,7 +233,6 @@ export function ComicWorkflowPanel({
   const [selected, setSelected] = useState<ComicNodeId>('source')
   const [run, setRun] = useState<ComicRunMap>({})
   const [url, setUrl] = useState('')
-  const [note, setNote] = useState<NoteMeta | null>(null)
   const [tone, setTone] = useState('保留原笔记的摆烂/丧萌感')
   const [characters, setCharacters] = useState<CharacterCard[]>([])
   const [reading, setReading] = useState(false)
@@ -370,15 +382,8 @@ export function ComicWorkflowPanel({
 
   const runPages = async (signal: AbortSignal, activeProjectId: string) => {
     const current = latest.current
-    const targets = current.pages.flatMap((page, pageIndex) =>
-      page.panels
-        .map((panel, slot) => ({ pageId: page.id, pageIndex, panel, slot: slot as 0 | 1 }))
-        .filter((item) => !panelHasStoredImage(item.panel)),
-    )
-    const total = targets.length
+    const total = collectPanelTargets(current).length
     if (total === 0) return
-    let done = 0
-    const failures: string[] = []
     setRun((previous) => ({
       ...previous,
       pages: {
@@ -392,91 +397,58 @@ export function ComicWorkflowPanel({
       },
     }))
 
-    for (const target of targets) {
-      if (signal.aborted) throw new AppError({ kind: 'aborted', message: '已停止' })
-      const label = `P${target.pageIndex + 1}-${target.slot + 1}`
-      const missing = [
-        !target.panel.scene.trim() ? '场景' : '',
-        !target.panel.action.trim() ? '动作' : '',
-        !target.panel.expression.trim() ? '表情' : '',
-      ].filter(Boolean)
-      if (missing.length > 0) {
-        failures.push(`${label} 缺少${missing.join('、')}`)
-        continue
-      }
-      setRun((previous) => ({
-        ...previous,
-        pages: { ...(previous.pages ?? emptyRun()), status: 'running', substep: 'generate', done, total },
-      }))
-
-      let picked: { url: string; imageId: string } | null = null
-      try {
-        const feed = await createPanelFeed({
-          projectId: activeProjectId,
-          pageId: target.pageId,
-          panel: target.panel,
-          slot: target.slot,
-          cast: current.cast,
-          style: current.style,
-          // 一键流程默认不跑视觉评分，避免每格多一次模型调用；手动画布仍按项目设置。
-          imageOptions: {
-            ...current.imageOptions,
-            consistency: { ...current.imageOptions.consistency, mode: 'off' },
+    const result = await runPanelBatch({
+      projectId: activeProjectId,
+      draft: current,
+      signal,
+      mode: 'workflow',
+      autoSelect: true,
+      candidateCount: 1,
+      // 一键流程默认不跑视觉评分，避免每格多一次模型调用；手动画布仍按项目设置。
+      imageOptions: {
+        ...current.imageOptions,
+        consistency: { ...current.imageOptions.consistency, mode: 'off' },
+      },
+      quality: current.quality,
+      onProgress: ({ done, total: nextTotal }) =>
+        setRun((previous) => ({
+          ...previous,
+          pages: {
+            ...(previous.pages ?? emptyRun()),
+            status: 'running',
+            substep: 'generate',
+            done,
+            total: nextTotal,
           },
-          quality: current.quality,
-          candidateCount: 1,
-        })
-        for await (const item of feed(signal)) {
-          if (typeof item !== 'string' && 'url' in item && item.imageId && !picked) {
-            picked = { url: item.url, imageId: item.imageId }
-          }
+        })),
+      onSelect: async (target, imageId) => {
+        apply((currentDraft) => ({
+          ...currentDraft,
+          pages: currentDraft.pages.map((page) =>
+            page.id === target.pageId
+              ? {
+                  ...page,
+                  panels: page.panels.map((panel, slot) =>
+                    slot === target.slot ? { ...panel, selectedImageId: imageId, selectedImage: null } : panel,
+                  ) as ComicDraft['pages'][number]['panels'],
+                }
+              : page,
+          ),
+        }))
+        if (!(await onFlush())) {
+          throw new AppError({ kind: 'storage', message: '草稿保存失败，已暂停内页生成' })
         }
-      } catch (error) {
-        if (error instanceof AppError && error.kind === 'aborted') throw error
-        if (isFatalImageError(error)) {
-          const fatal = describeFatalImageError(error)
-          throw new AppError({
-            kind: fatal.kind,
-            status: fatal.status,
-            message: `${label}：${fatal.message}`,
-            detail: fatal.detail,
-          })
-        }
-        failures.push(`${label}：${messageOf(error)}`)
-        continue
-      }
-      if (!picked) {
-        failures.push(`${label}：没有返回可用图片`)
-        continue
-      }
+      },
+    })
 
-      const chosen = picked
-      apply((currentDraft) => ({
-        ...currentDraft,
-        pages: currentDraft.pages.map((page) =>
-          page.id === target.pageId
-            ? {
-                ...page,
-                panels: page.panels.map((panel, slot) =>
-                  slot === target.slot ? { ...panel, selectedImageId: chosen.imageId, selectedImage: null } : panel,
-                ) as ComicDraft['pages'][number]['panels'],
-              }
-            : page,
-        ),
-      }))
-      await updateComicImageKind(chosen.imageId, 'selected')
-      done += 1
-      setRun((previous) => ({
-        ...previous,
-        pages: { ...(previous.pages ?? emptyRun()), status: 'running', substep: 'generate', done, total },
-      }))
-      if (!(await onFlush())) throw new AppError({ kind: 'storage', message: '草稿保存失败，已暂停内页生成' })
-    }
-
-    if (failures.length > 0) {
+    if (result.aborted) throw new AppError({ kind: 'aborted', message: '已停止' })
+    if (result.failures.length > 0) {
       throw new AppError({
         kind: 'http',
-        message: `内页完成 ${done}/${total}，${failures.length} 格失败：${failures.join('；')}`,
+        message: `内页完成 ${result.done}/${result.total}，${result.failures.length} 格失败：${result.failures
+          .slice(0, 3)
+          .map((item) => `${item.label} ${item.message}`)
+          .join('；')}${result.failures.length > 3 ? '…' : ''}`,
       })
     }
   }
@@ -609,7 +581,7 @@ export function ComicWorkflowPanel({
             }
             const meta = await generatePublishMeta(textCtx(signal), {
               source: current.script.source,
-              note,
+              note: current.note,
               brief: current.script.brief,
               beats: current.script.beats,
               storyboard: current.script.storyboard,
@@ -619,7 +591,13 @@ export function ComicWorkflowPanel({
               ...currentDraft,
               publish: { ...currentDraft.publish, ...meta, generatedAt: Date.now() },
             }))
-            void onRenameProject(meta.title)
+            if (!projectName.trim() || projectName === '未命名项目') {
+              try {
+                await onRenameProject(meta.title)
+              } catch (error) {
+                pushToast('error', messageOf(error))
+              }
+            }
             break
           }
           case 'cover': {
@@ -640,6 +618,10 @@ export function ComicWorkflowPanel({
             if (current.script.storyboardReviewedHash !== storyboardHash(storyboard)) {
               setSelected('storyboard')
               throw new AppError({ kind: 'validation', message: '分镜还没有确认，先在分镜节点确认' })
+            }
+            if (current.script.stale?.storyboard) {
+              setSelected('storyboard')
+              throw new AppError({ kind: 'validation', message: '分镜上游还有待复核内容，先处理再生成内页' })
             }
             const applyDiff = storyboardApplyDiff(storyboard, current.pages)
             if (applyDiff.removedPages.length > 0 || applyDiff.movedPages > 0) {
@@ -679,7 +661,9 @@ export function ComicWorkflowPanel({
                   useStoryboardReviewStore.getState().setError(review.error)
                 } catch (cause) {
                   if (cause instanceof AppError && cause.kind === 'aborted') throw cause
-                  // 体检失败不拦生图，保留规则扫描结果给下次手动体检。
+                  const message = messageOf(cause)
+                  useStoryboardReviewStore.getState().setError(message)
+                  pushToast('error', `分镜体检失败，已跳过，不影响生图：${message}`)
                 } finally {
                   useStoryboardReviewStore.getState().setStatus('idle')
                 }
@@ -781,10 +765,10 @@ export function ComicWorkflowPanel({
     },
     [
       projectId,
+      projectName,
       loaded,
       storageBlocked,
       imageConfigured,
-      note,
       tone,
       apply,
       onFlush,
@@ -824,6 +808,10 @@ export function ComicWorkflowPanel({
         setSelected(id)
         return
       }
+      if (id !== 'layout' && !comicNodeHasData(id, latest.current, runRef.current)) {
+        setSelected(id)
+        return
+      }
       if (isReviewNode(id)) {
         setSelected(id)
         return
@@ -858,6 +846,13 @@ export function ComicWorkflowPanel({
     (id: ComicNodeId) => {
       if (id === 'storyboard' && latest.current.script.storyboard.length > 0) {
         const storyboard = latest.current.script.storyboard
+        if (
+          comicNodeStale('storyboard', latest.current) &&
+          !canConfirmScriptStep(latest.current.script, 'storyboard')
+        ) {
+          pushToast('error', '上游步骤还有待复核内容，先处理上游再确认分镜')
+          return
+        }
         const diff = storyboardApplyDiff(storyboard, latest.current.pages)
         if (diff.removedPages.length > 0 || diff.movedPages > 0) {
           setPendingStoryboard(storyboard)
@@ -887,7 +882,7 @@ export function ComicWorkflowPanel({
       }
       setSelected(id)
     },
-    [apply, applyStoryboard],
+    [apply, applyStoryboard, pushToast],
   )
 
   const retryFailed = useCallback(() => {
@@ -901,7 +896,8 @@ export function ComicWorkflowPanel({
     abortRef.current?.abort()
     setRun({})
     setSelected('source')
-  }, [])
+    pushToast('success', '流程状态已重置，草稿内容保留')
+  }, [pushToast])
 
   const readNote = useCallback(async () => {
     if (!url.trim()) {
@@ -912,9 +908,9 @@ export function ComicWorkflowPanel({
     try {
       const extracted = await extractXhsNote(url.trim())
       const nextNote = { title: extracted.title, desc: extracted.desc, tags: extracted.tags }
-      setNote(nextNote)
       apply((current) => ({
         ...current,
+        note: nextNote,
         script: patchComicScript(current.script, { source: extracted.desc || extracted.title }, 'edit'),
       }))
       void onFlush()
@@ -931,7 +927,11 @@ export function ComicWorkflowPanel({
       const card = characters.find((item) => item.id === cardId)
       if (!card) return
       const cast = castFromCharacterCard(card, createComicId('cast'))
-      apply((current) => ({ ...current, cast: [cast], style: card.style.trim() || current.style }))
+      apply((current) => ({
+        ...current,
+        cast: current.cast.length === 0 ? [cast] : [cast, ...current.cast.slice(1)],
+        style: current.style.trim() ? current.style : card.style.trim() || current.style,
+      }))
       void onFlush()
     },
     [apply, characters, onFlush],
@@ -957,7 +957,10 @@ export function ComicWorkflowPanel({
   }, [apply, exporting, projectId, pushToast])
 
   const hasSelectedData = comicNodeHasData(selected, draft, run)
-  const canConfirmSelected = comicNodeNeedsReview(selected, draft) || comicNodeStale(selected, draft)
+  const canResolveStale =
+    comicNodeStale(selected, draft) &&
+    canConfirmScriptStep(draft.script, selected as 'brief' | 'beats' | 'pagePlan' | 'storyboard')
+  const canConfirmSelected = comicNodeNeedsReview(selected, draft) || canResolveStale
   const canRunSelected =
     loaded &&
     !storageBlocked &&
@@ -993,7 +996,9 @@ export function ComicWorkflowPanel({
             <Field
               label="小红书链接"
               htmlFor="comic-flow-url"
-              hint={note ? `已读取：${note.title || '未命名'} · ${note.tags.length} 个标签` : undefined}
+              hint={
+                draft.note ? `已读取：${draft.note.title || '未命名'} · ${draft.note.tags.length} 个标签` : undefined
+              }
             >
               <div className="flex gap-2">
                 <Input
@@ -1203,7 +1208,7 @@ export function ComicWorkflowPanel({
       case 'qa':
         return (
           <div className="space-y-3">
-            <QaList checks={qa.checks} />
+            <QaList checks={qa.checks} onFix={setSelected} />
             <Button size="sm" variant="secondary" onClick={onOpenPublish}>
               打开发布页修复
             </Button>
@@ -1297,7 +1302,7 @@ export function ComicWorkflowPanel({
             打开发布页
           </Button>
           <Button size="sm" variant="ghost" onClick={reset} disabled={running}>
-            重置流程
+            重置流程状态
           </Button>
         </div>
       </header>

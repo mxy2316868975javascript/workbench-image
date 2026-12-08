@@ -124,11 +124,15 @@ v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不�
 
 角色卡记录当前 `schemaVersion 8`，镜头新增 `promptMode`（`full` / `legacy`）、`negativePrompt`、`seed`、`candidateCount`、`view` 和卡片级 `threeViewsInitialized`；`full` 模式把 `prompt` 原样发送，`legacy` 旧卡继续用画风 + 角色卡 + 固定要求拼接，旧记录读取时补默认值。v8 另增 `CharacterPersona`（性格/语气/身份与世界观/内容边界）、`CharacterColor.role`（主色/辅色/点缀）和 `expressions` / `poses` 槽位（稳定 id、一句描述、可选 `imageId`）；表情/动作上传图以 `kind: expression | pose` 和 `assetId` 存在 `characterImages`，复制和备份导入时重映射槽位与镜头参考图 id。每张卡打开编辑器时由 `ensureThreeViewShots` 补正面/侧面/背面三个 `view` 槽位（`1024x1536`、`reference`、full），默认用封面当参考，按需生成；生成的图作为 reference 保存并带上 `shotId/label`，重开后可回显到对应槽位。参考图上限 8，镜头上限 12（导入 JSON 最多 9 + 3 个三视图）。小红书链接由本地 Vite 中间件 `scripts/xhs-extract.mjs` 读取分享页和配图，配图转 data URL 后交给 `VITE_TEXT_*` 多模态模型分析；分析结果里的原图会作为角色编辑器的初始参考图。角色资产库的「提示词生图」弹窗复用 `useShotGeneration` 单张生成，`buildPromptStudioDraft` 把结果整理成 full 镜头（含三视图槽位），生成图作为封面、上传图作为参考图，通过 `characters.save` 一次写入。内置示例「双马尾」「知性顾问」「干练主理人」「温柔专家」由 `features/characters/seed.ts` 在首次打开时写入，每个角色有独立 `settings` 标记，只注入一次；封面在 `public/seed/`，提示词在 `PROMPT_PRESETS` 的对应预设里。
 
+角色卡试拍校准在 `lib/characters/calibrate.ts`：`calibrateCharacter` 按「出图 → `scoreImage` 评分 → `repairCard` 改卡 → 重拍」循环，出图、评分、修卡三个外部能力通过 `CalibrateDeps` 注入，测试用假实现覆盖首轮达标、多轮修复、评分不可用和 abort。校准强制用 `buildImagePrompt` 拼 legacy 提示词，因为 `full` 模式直接发 `shot.prompt`，卡片字段不参与出图，改卡就失去意义。`repair.ts` 只改 `face` / `outfit` / `markers` / `species` / `proportion` / `lineStyle` / `palette`，`locks` 只允许追加、不允许改写已有项；`validateDraft` 不检查这几个描述字段的长度，`applyRepair` 统一截到 300 字防止污染提示词。结果整卡应用回编辑器 draft，由用户手动保存，对话框内提供撤销恢复校准前的卡。
+
 `lib/db/projectDraft.ts` 以项目为单位读写草稿；草稿只存图片 id，图片在 `comicImages`。旧版 `settings/comic-draft-v1` 由 `lib/db/migrate.ts` 在启动时迁移成默认项目，迁移失败保留旧 key 不覆盖。候选图在生成时立即落 Blob，确认选用只改 kind，不复制图片。生成历史在批次开始时先写 `running`，每张候选落库后更新 `imageIds`，页面中断后由 `markInterruptedGenerations` 收尾为 `aborted`，因此已落库的候选仍可回放。图片落库支持 data URL 和远程 URL（浏览器下载），失败返回结构化 code，UI 在对应画格显示未存档数量和重试入口。`lib/db/storage.ts` 负责请求持久化存储和读取配额，草稿在 `pagehide` / `visibilitychange` 时强制 flush。
+
+漫画工作流的确认状态也写进草稿：`script.storyboardReviewedHash` 记录确认过的分镜版本，`publish.qaConfirmedHash` / `qaConfirmedAt` 记录人工 QA 版本，`publish.exportedHash` / `exportedAt` 记录最近导出。它们统一由 `lib/comic.ts` 的 `comicContentHash` 校验；hash 不匹配即视为待确认/待导出，因此刷新、切项目或改内容都不依赖内存状态。工作流的 `run` map 只保留本次会话的在途/失败节点，`layout` 的完成状态额外带一次渲染校验 hash。批量生图由 `features/comic/runPanelBatch.ts` 统一执行，画布队列和工作流内页只传不同参数。
 
 `lib/db/labSession.ts` 存创作台当前会话：`labSessions` 放小 JSON，`labSessionImages` 放原帖图片 Blob；`labSessionSnapshot.ts` 负责去掉 `note/vision/content` 里的 data URL、按 index 回填和流程容错。刷新时运行中的节点恢复为中断错误，不续跑模型请求。
 
-项目备份在 `lib/backup/project.ts`，导出草稿、已选图、cast 用到的角色卡和角色图片；导入时重映射全部 id，生成新项目。角色库备份在 `lib/backup/characters.ts`，导入重名加“副本 N”。
+项目备份在 `lib/backup/project.ts`，导出草稿、已选图、封面、参考图、cast 用到的角色卡和角色图片；导入时重映射全部 id（含 `publish.coverImageId`），生成新项目。角色库备份在 `lib/backup/characters.ts`，导入重名加“副本 N”。
 
 加新表时：
 

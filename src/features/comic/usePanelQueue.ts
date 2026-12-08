@@ -1,11 +1,11 @@
 /** 按页顺序生成缺失画面；任务写入 jobs，刷新后可以重新排队。 */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ComicDraft } from '@/lib/comic'
+import { collectPanelTargets } from '@/lib/comic'
 import { markInterruptedGenerations } from '@/lib/db/history'
-import { enqueueJob, requeueInterruptedJobs, setJobStatus, updateJob } from '@/lib/db/jobs'
+import { enqueueJob, requeueInterruptedJobs, setJobStatus } from '@/lib/db/jobs'
 import { requestPersistentStorage } from '@/lib/db/storage'
-import { candidateSession } from './candidateSession'
-import { createPanelFeed } from './generatePanel'
+import { runPanelBatch } from './runPanelBatch'
 
 export interface PanelQueueState {
   total: number
@@ -29,7 +29,6 @@ export function usePanelQueue(projectId: string | null) {
   const [state, setState] = useState<PanelQueueState>(EMPTY)
   const controller = useRef<AbortController | null>(null)
   const running = useRef(false)
-  const currentTarget = useRef<{ pageKey: string; slot: 0 | 1 } | null>(null)
   const runToken = useRef(0)
 
   useEffect(() => {
@@ -46,19 +45,12 @@ export function usePanelQueue(projectId: string | null) {
       active = false
       runToken.current += 1
       controller.current?.abort()
-      if (currentTarget.current) {
-        candidateSession.getState().stop(currentTarget.current.pageKey, currentTarget.current.slot)
-        currentTarget.current = null
-      }
       running.current = false
     }
   }, [projectId])
 
   const stop = useCallback(() => {
     controller.current?.abort()
-    if (currentTarget.current) {
-      candidateSession.getState().stop(currentTarget.current.pageKey, currentTarget.current.slot)
-    }
   }, [])
 
   const enqueueAll = useCallback(
@@ -67,11 +59,7 @@ export function usePanelQueue(projectId: string | null) {
       // 在用户手势内请求持久化，降低浏览器在空间紧张时清理 IndexedDB 的概率。
       void requestPersistentStorage()
       const token = ++runToken.current
-      const targets = draft.pages.flatMap((page) =>
-        page.panels
-          .map((panel, slot) => ({ page, panel, slot: slot as 0 | 1 }))
-          .filter((item) => !item.panel.selectedImageId && !item.panel.selectedImage && item.panel.scene.trim()),
-      )
+      const targets = collectPanelTargets(draft)
       if (targets.length === 0) {
         setState((previous) => ({ ...previous, error: '没有需要生成的格子：先填写画面描述。' }))
         return
@@ -86,45 +74,51 @@ export function usePanelQueue(projectId: string | null) {
         projectId,
         kind: 'comic-panels',
         payload: {
-          pageIds: [...new Set(targets.map((item) => item.page.id))],
+          pageIds: [...new Set(targets.map((target) => target.pageId))],
           slots: targets.length,
         },
       })
 
       try {
         await setJobStatus(job.id, 'running')
-        for (const [index, target] of targets.entries()) {
-          if (abort.signal.aborted || token !== runToken.current) break
-          const pageKey = `${projectId}:${target.page.id}`
-          currentTarget.current = { pageKey, slot: target.slot }
-          setState((previous) => ({
-            ...previous,
-            current: `P${draft.pages.indexOf(target.page) + 1} · 第 ${target.slot + 1} 格`,
-          }))
-          const feed = await createPanelFeed({
-            projectId,
-            pageId: target.page.id,
-            panel: target.panel,
-            slot: target.slot,
-            cast: draft.cast,
-            style: draft.style,
-            imageOptions: draft.imageOptions,
-            quality: draft.quality,
-            candidateCount: draft.candidateCount,
-          })
-          const started = await candidateSession.getState().generate(pageKey, target.slot, feed)
-          if (token !== runToken.current) break
-          if (!started) throw new Error(`P${index + 1} 正在生成或试排，跳过`)
-          setState((previous) => ({ ...previous, done: previous.done + 1 }))
-          await updateJob(job.id, { payload: { done: index + 1, total: targets.length } })
-        }
-        await setJobStatus(job.id, abort.signal.aborted ? 'canceled' : 'done')
+        const result = await runPanelBatch({
+          projectId,
+          draft,
+          signal: abort.signal,
+          mode: 'queue',
+          autoSelect: false,
+          candidateCount: draft.candidateCount,
+          imageOptions: draft.imageOptions,
+          quality: draft.quality,
+          onProgress: ({ done, current }) => {
+            if (token !== runToken.current) return
+            setState((previous) => ({
+              ...previous,
+              done,
+              current: current ? `P${current.pageIndex + 1} · 第 ${current.slot + 1} 格` : null,
+            }))
+          },
+        })
+        if (token !== runToken.current) return
+
+        const failureText =
+          result.failures.length > 0
+            ? `完成 ${result.done}/${result.total}，${result.failures.length} 格失败：${result.failures
+                .slice(0, 3)
+                .map((item) => `${item.label} ${item.message}`)
+                .join('；')}${result.failures.length > 3 ? '…' : ''}`
+            : null
+        setState((previous) => ({ ...previous, done: result.done, error: failureText }))
+        await setJobStatus(
+          job.id,
+          result.aborted ? 'canceled' : result.failures.length > 0 ? 'failed' : 'done',
+          failureText,
+        )
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         if (token === runToken.current) setState((previous) => ({ ...previous, error: message }))
         await setJobStatus(job.id, 'failed', message)
       } finally {
-        currentTarget.current = null
         if (token === runToken.current) {
           running.current = false
           controller.current = null

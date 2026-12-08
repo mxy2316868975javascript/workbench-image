@@ -136,10 +136,10 @@ export function ComicStudioPage() {
     }))
   }
 
-  const handleConfirmTrial = async (slot: PanelSlot, url: string, imageId: string | null) => {
+  const handleConfirmTrial = async (slot: PanelSlot, url: string, imageId: string | null): Promise<boolean> => {
     const projectId = projects.activeId
     const targetPage = page
-    if (!projectId || !targetPage) return
+    if (!projectId || !targetPage) return false
 
     let nextImageId = imageId
     if (!nextImageId) {
@@ -152,7 +152,7 @@ export function ComicStudioPage() {
       })
       if (!saved.ok) {
         pushToast('error', `选用图保存失败：${saved.message}`)
-        return
+        return false
       }
       nextImageId = saved.record.id
     }
@@ -164,6 +164,7 @@ export function ComicStudioPage() {
     }
     if (previousId && previousId !== nextImageId) void updateComicImageKind(previousId, 'candidate')
     void updateComicImageKind(nextImageId, 'selected')
+    return true
   }
 
   const guardGeneration = (action: string) => {
@@ -574,6 +575,7 @@ export function ComicStudioPage() {
               active={tab === 'flow'}
               onRunningChange={handleFlowRunning}
               projectId={projects.activeId}
+              projectName={projects.active?.name ?? ''}
               draft={draft}
               loaded={loaded}
               storageBlocked={storageBlocked}
@@ -919,7 +921,7 @@ export function ComicStudioPage() {
                     pageIndex={activePageIndex}
                     pageTitle={pageTitle}
                     titleFont={draft.titleFont}
-                    onConfirmTrial={(slot, url, imageId) => void handleConfirmTrial(slot, url, imageId)}
+                    onConfirmTrial={handleConfirmTrial}
                   />
                 ) : null}
               </div>

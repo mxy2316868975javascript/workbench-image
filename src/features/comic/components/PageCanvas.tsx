@@ -16,7 +16,7 @@ interface PageCanvasProps {
   pageIndex: number
   pageTitle: string
   titleFont: TitleFontConfig
-  onConfirmTrial: (slot: PanelSlot, url: string, imageId: string | null) => void
+  onConfirmTrial: (slot: PanelSlot, url: string, imageId: string | null) => Promise<boolean>
 }
 
 function usePanelImage(source: string | null) {
@@ -241,16 +241,17 @@ export function PageCanvas({ projectId, page, pageIndex, pageTitle, titleFont, o
                   variant="primary"
                   className="min-h-11"
                   disabled={!(slot === 0 ? firstImage : secondImage)}
-                  onClick={() =>
-                    candidateSession.getState().confirm(pageKey, slot, (url) => {
+                  onClick={() => {
+                    void (async () => {
                       const storedId = page.panels[slot].selectedImageId
                       const selectedSource = slot === 0 ? firstSelected : secondSelected
                       const imageId =
-                        candidateSession.getState().getImageId(pageKey, slot, url) ??
-                        (url === selectedSource ? storedId : null)
-                      onConfirmTrial(slot, url, imageId)
-                    })
-                  }
+                        candidateSession.getState().getImageId(pageKey, slot, trial) ??
+                        (trial === selectedSource ? storedId : null)
+                      const confirmed = await onConfirmTrial(slot, trial, imageId)
+                      if (confirmed) candidateSession.getState().cancel(pageKey, slot)
+                    })()
+                  }}
                 >
                   选用这张
                 </Button>
