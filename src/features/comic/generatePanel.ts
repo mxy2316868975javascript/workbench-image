@@ -5,6 +5,7 @@ import {
   type ComicCastMember,
   type ComicPanelDraft,
   type ComicQuality,
+  type ContentLanguage,
 } from '@/lib/comic'
 import { resolveCastReferences, resolveComicReferenceIds } from '@/lib/comicCast'
 import { scoreCandidates } from '@/lib/consistency'
@@ -26,6 +27,8 @@ export interface PanelGenerationInput {
   imageOptions: GenerationOptions
   quality: ComicQuality
   candidateCount: ComicCandidateCount
+  /** 生图 prompt 跟随项目内容语言。 */
+  language: ContentLanguage
 }
 
 export type PanelFeed = (
@@ -33,7 +36,7 @@ export type PanelFeed = (
 ) => AsyncGenerator<string | { partial: string } | { url: string; imageId?: string }>
 
 export async function createPanelFeed(input: PanelGenerationInput): Promise<PanelFeed> {
-  const { projectId, pageId, panel, slot, cast, style, imageOptions, quality, candidateCount } = input
+  const { projectId, pageId, panel, slot, cast, style, imageOptions, quality, candidateCount, language } = input
   const castForPanel = panel.castIds.length > 0 ? cast.filter((member) => panel.castIds.includes(member.id)) : cast
   const prompt =
     panel.promptOverride?.trim() ||
@@ -45,6 +48,7 @@ export async function createPanelFeed(input: PanelGenerationInput): Promise<Pane
       composition: panel.composition,
       props: panel.props,
       negativePrompt: imageOptions.negativePrompt,
+      language,
     })
 
   const castReferences = await resolveCastReferences(castForPanel)

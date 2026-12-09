@@ -10,6 +10,7 @@ import {
   type ComicCastMember,
   type ComicPanelDraft,
   type ComicQuality,
+  type ContentLanguage,
 } from '@/lib/comic'
 import { addGeneration, appendGenerationImage, listGenerationsByTarget, updateGeneration } from '@/lib/db/history'
 import { requestPersistentStorage } from '@/lib/db/storage'
@@ -37,6 +38,7 @@ interface PanelCardProps {
   imageOptions: GenerationOptions
   quality: ComicQuality
   candidateCount: ComicCandidateCount
+  contentLanguage: ContentLanguage
   onPanelChange: (patch: Partial<ComicPanelDraft>) => void
   onSetReference: (dataUrl: string) => void
   /** 草稿保存失败时暂停生成，避免继续写入无法落盘的内容。 */
@@ -78,6 +80,7 @@ export function PanelCard({
   imageOptions,
   quality,
   candidateCount,
+  contentLanguage,
   onPanelChange,
   onSetReference,
   storageBlocked = false,
@@ -121,6 +124,7 @@ export function PanelCard({
       composition: panel.composition,
       props: panel.props,
       negativePrompt: imageOptions.negativePrompt,
+      language: contentLanguage,
     })
 
   const handleGenerate = async () => {
@@ -137,6 +141,7 @@ export function PanelCard({
       imageOptions,
       quality,
       candidateCount,
+      language: contentLanguage,
     })
     void session.generate(pageKey, panelIndex, feed).then((result) => {
       if (!result.started) useAppStore.getState().pushToast('error', '请先完成正在生成或试排的画格，再生成新候选。')

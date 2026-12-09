@@ -71,6 +71,7 @@ export async function runPanelBatch(input: PanelBatchInput): Promise<PanelBatchR
         imageOptions: input.imageOptions,
         quality: input.quality,
         candidateCount: input.candidateCount,
+        language: input.draft.contentLanguage,
       })
       const result = await candidateSession.getState().generate(pageKey, target.slot, feed, {
         signal: input.signal,

@@ -1,6 +1,13 @@
 /** 整册导出：逐页从 comicImages 取图、渲染 1080×1440，再打包成 ZIP。 */
 import type { ComicDraft, TitleFontConfig } from '@/lib/comic'
-import { comicContentHash, isQaConfirmed, titleFontFamily } from '@/lib/comic'
+import {
+  CONTENT_LANGUAGES,
+  type ContentLanguage,
+  comicContentHash,
+  comicDraftForLanguage,
+  isQaConfirmed,
+  titleFontFamily,
+} from '@/lib/comic'
 import { getComicImage } from '@/lib/db/comicImages'
 import { AppError } from '@/lib/errors'
 import { loadImage } from '@/lib/image-data'
@@ -83,7 +90,7 @@ export async function downloadComicPages(
   return result
 }
 
-function packageFilename(title: string, date = new Date()): string {
+function packageFilename(title: string, date = new Date(), language?: ContentLanguage): string {
   const pad = (value: number) => String(value).padStart(2, '0')
   const slug =
     title
@@ -91,7 +98,8 @@ function packageFilename(title: string, date = new Date()): string {
       .replace(/[\\/:*?"<>|\s]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 30) || 'xhs'
-  return `xhs-${slug}-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}.zip`
+  const suffix = language ? `-${language}` : ''
+  return `xhs-${slug}-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${suffix}.zip`
 }
 
 export interface ExportXhsResult {
@@ -172,12 +180,14 @@ export async function exportXhsPackage(
     tags: draft.publish.tags.map((tag) => tag.trim().replace(/^#+/, '')).filter(Boolean),
     pageCount: draft.pages.length,
     character: draft.cast[0]?.name ?? null,
+    language: draft.contentLanguage,
     createdAt: exportedAt,
     exportedAt,
   }
   const manifest = {
     format: 'workbench-xhs-package',
     version: 1,
+    language: draft.contentLanguage,
     exportedAt: new Date(exportedAt).toISOString(),
     width: PAGE_WIDTH,
     height: PAGE_HEIGHT,
@@ -226,4 +236,34 @@ export async function downloadXhsPackage(
   const result = await exportXhsPackage(draft, titleFont, options)
   downloadBlob(result.blob, packageFilename(draft.publish.title))
   return result
+}
+
+export interface ExportedLanguagePackage {
+  language: ContentLanguage
+  result: ExportXhsResult
+}
+
+/** 双语导出：每种已有内容的语言各生成一个 ZIP；没有内容或未确认的语言直接报错。 */
+export async function downloadXhsPackages(
+  draft: ComicDraft,
+  titleFont: TitleFontConfig,
+  options: { onProgress?: (done: number, total: number) => void; languages?: ContentLanguage[] } = {},
+): Promise<ExportedLanguagePackage[]> {
+  const languages = options.languages ?? CONTENT_LANGUAGES
+  const exported: ExportedLanguagePackage[] = []
+
+  for (const language of languages) {
+    const target = comicDraftForLanguage(draft, language)
+    if (!target) {
+      throw new AppError({
+        kind: 'validation',
+        message: language === 'en' ? '还没有英文内容，先切换到 English 生成一套' : '还没有中文内容',
+      })
+    }
+    const result = await exportXhsPackage(target, titleFont, { onProgress: options.onProgress })
+    downloadBlob(result.blob, packageFilename(target.publish.title, new Date(), language))
+    exported.push({ language, result })
+  }
+
+  return exported
 }

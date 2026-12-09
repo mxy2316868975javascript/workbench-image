@@ -2,13 +2,12 @@
 
 import {
   type ComicDraft,
-  MAX_NOTE_CAPTION,
   MAX_NOTE_TAGS,
-  MAX_NOTE_TITLE,
   MAX_PAGES,
   MIN_NOTE_TAGS,
   MIN_PAGES,
   normalizeNoteTags,
+  publishLimits,
 } from '../../lib/comic.ts'
 
 export type PublishQaLevel = 'error' | 'warn' | 'info'
@@ -50,22 +49,24 @@ export function checkPublish(draft: ComicDraft, options: { manualConfirmed?: boo
   const { publish } = draft
   const tags = normalizeNoteTags(publish.tags)
   const pages = draft.pages
+  const limits = publishLimits(draft.contentLanguage)
+  const unit = draft.contentLanguage === 'en' ? '字符' : '字'
   const checks: PublishQaCheck[] = []
 
   checks.push(
     check(
       'note-title',
-      `标题 1-${MAX_NOTE_TITLE} 字`,
+      `标题 1-${limits.title} ${unit}`,
       'error',
-      Boolean(publish.title.trim()) && publish.title.length <= MAX_NOTE_TITLE && !publish.title.includes('\n'),
-      publish.title.trim() ? `当前 ${publish.title.length} 字` : '标题为空',
+      Boolean(publish.title.trim()) && publish.title.length <= limits.title && !publish.title.includes('\n'),
+      publish.title.trim() ? `当前 ${publish.title.length} ${unit}` : '标题为空',
     ),
     check(
       'note-caption',
-      `正文 1-${MAX_NOTE_CAPTION} 字`,
+      `正文 1-${limits.caption} ${unit}`,
       'error',
-      Boolean(publish.caption.trim()) && publish.caption.length <= MAX_NOTE_CAPTION,
-      publish.caption.trim() ? `当前 ${publish.caption.length} 字` : '正文为空',
+      Boolean(publish.caption.trim()) && publish.caption.length <= limits.caption,
+      publish.caption.trim() ? `当前 ${publish.caption.length} ${unit}` : '正文为空',
     ),
     check(
       'note-tags',
@@ -104,6 +105,55 @@ export function checkPublish(draft: ComicDraft, options: { manualConfirmed?: boo
       'error',
       missingPerformance.length === 0,
       missingPerformance.join('、') || null,
+    ),
+  )
+
+  // 分发提醒只作为建议，不阻断导出。
+  const distributionKeywords = [
+    ...(draft.distribution?.searchTerms ?? []),
+    ...(draft.script.brief?.distribution?.audienceKeywords ?? []),
+    ...(draft.script.brief?.distribution?.sceneKeywords ?? []),
+    ...(draft.script.brief?.distribution?.categoryKeywords ?? []),
+  ]
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean)
+
+  if (distributionKeywords.length > 0) {
+    const hasKeyword = (text: string) => {
+      const normalized = text.toLowerCase()
+      return distributionKeywords.some((keyword) => normalized.includes(keyword))
+    }
+    checks.push(
+      check(
+        'distribution-title',
+        '标题含人群/场景词',
+        'warn',
+        hasKeyword(publish.title),
+        '标题里没找到已设置的人群或场景词',
+      ),
+      check(
+        'distribution-hook',
+        '正文前两行含搜索词',
+        'warn',
+        hasKeyword(publish.caption.slice(0, 80)),
+        '前 80 字没找到目标搜索词',
+      ),
+    )
+  }
+
+  const genericTags = new Set(['情感', '漫画', '治愈', '日常', '生活', '心情', '记录', '分享', '成长'])
+  const specificTags = tags.filter(
+    (tag) => !genericTags.has(tag) && (Array.from(tag).length >= 3 || tag.length >= 4),
+  ).length
+  const captionTail = publish.caption.trim().slice(-100)
+  checks.push(
+    check('distribution-tags', '标签有至少 3 个具体词', 'warn', specificTags >= 3, `当前 ${specificTags} 个具体标签`),
+    check(
+      'distribution-interaction',
+      '正文结尾有互动提问',
+      'warn',
+      /[？?]/.test(captionTail) || /(你|吗|呢|说说|评论|哪|怎么)/.test(captionTail),
+      '结尾没有提问或互动引导',
     ),
   )
 

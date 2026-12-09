@@ -7,19 +7,24 @@ import { WorkflowInspectorHeader } from '@/components/workflow/WorkflowInspector
 import { WorkflowInspectorSection } from '@/components/workflow/WorkflowInspectorSection'
 import { type CharacterCard, listCharacters } from '@/lib/characters'
 import {
+  CONTENT_LANGUAGES,
+  type ComicDistribution,
   type ComicDraft,
   type ComicScript,
+  type ContentLanguage,
   collectPanelTargets,
   comicContentHash,
+  comicDraftForLanguage,
   createComicId,
   isQaConfirmed,
-  MAX_NOTE_CAPTION,
   MAX_NOTE_TAGS,
-  MAX_NOTE_TITLE,
   MAX_SCRIPT_SOURCE,
   pagesFromStoryboard,
   panelHasStoredImage,
+  patchDraftPublish,
+  publishLimits,
   type StoryboardPage,
+  switchContentLanguage,
 } from '@/lib/comic'
 import { canConfirmScriptStep, confirmScriptStep, patchComicScript, storyboardApplyDiff } from '@/lib/comicScriptState'
 import { castFromCharacterCard } from '@/lib/creativePlanCharacter'
@@ -32,7 +37,7 @@ import { BriefEditor } from '../components/BriefEditor'
 import { PagePlanEditor } from '../components/PagePlanEditor'
 import { StoryboardApplyDialog } from '../components/StoryboardApplyDialog'
 import { StoryboardEditor } from '../components/StoryboardEditor'
-import { downloadXhsPackage } from '../exportPages'
+import { downloadXhsPackage, downloadXhsPackages } from '../exportPages'
 import { generateCover } from '../publish'
 import { checkPublish, type PublishQaCheck } from '../publishQa'
 import { verifyComicPages } from '../renderPages'
@@ -178,6 +183,40 @@ function qaFixNode(checkId: string): ComicNodeId | null {
   return null
 }
 
+function SearchTermsInput({
+  value,
+  onChange,
+  onBlur,
+}: {
+  value: string[]
+  onChange: (next: string[]) => void
+  onBlur: () => void
+}) {
+  const [text, setText] = useState(value.join(' '))
+  useEffect(() => {
+    setText(value.join(' '))
+  }, [value])
+  return (
+    <Input
+      id="comic-flow-search-terms"
+      value={text}
+      onChange={(event) => setText(event.target.value)}
+      onBlur={(event) => {
+        onChange(
+          event.target.value
+            .split(/[\s,，、]+/)
+            .map((term) => term.trim())
+            .filter(Boolean)
+            .slice(0, 5),
+        )
+        onBlur()
+      }}
+      placeholder="打工人 发薪日 周一"
+      autoComplete="off"
+    />
+  )
+}
+
 function QaList({ checks, onFix }: { checks: PublishQaCheck[]; onFix?: (node: ComicNodeId) => void }) {
   return (
     <ul className="space-y-1.5">
@@ -302,16 +341,50 @@ export function ComicWorkflowPanel({
     [apply],
   )
 
+  const updateDistribution = useCallback(
+    (patch: Partial<ComicDistribution>) => {
+      apply((current) => ({ ...current, distribution: { ...current.distribution, ...patch } }))
+    },
+    [apply],
+  )
+
   const nodes = useMemo(() => deriveComicNodes({ draft, run }), [draft, run])
   const activeNode = (nodes.find((node) => node.id === selected) ?? nodes[0]) as (typeof nodes)[number]
   const running = nodes.some((node) => node.status === 'running')
   const textConfigured = isEndpointConfigured(ENDPOINTS.text)
   const imageConfigured = isEndpointConfigured(ENDPOINTS.image)
   const qa = checkPublish(draft, { manualConfirmed: isQaConfirmed(draft) })
+  const alternateLanguage: ContentLanguage = draft.contentLanguage === 'zh' ? 'en' : 'zh'
+  const alternateDraft = comicDraftForLanguage(draft, alternateLanguage)
+  const alternateQa = alternateDraft
+    ? checkPublish(alternateDraft, { manualConfirmed: isQaConfirmed(alternateDraft) })
+    : null
+  const alternateReady = Boolean(alternateDraft && alternateQa?.passed && isQaConfirmed(alternateDraft))
+
+  const switchLanguage = useCallback(
+    (next: ContentLanguage) => {
+      if (running) {
+        pushToast('error', '运行中不能切换生成语言，先停止或等当前节点完成')
+        return
+      }
+      if (next === latest.current.contentLanguage) return
+      apply((current) => switchContentLanguage(current, next))
+      // 阶段 1 只有一个运行态，切换时清空，避免节点状态串语言。
+      setRun({})
+      void onFlush()
+      pushToast('success', next === 'en' ? '已切换到 English 生成' : '已切换到中文生成')
+    },
+    [apply, onFlush, pushToast, running],
+  )
 
   const textCtx = (signal: AbortSignal) => {
     if (!textConfigured) throw new AppError({ kind: 'validation', message: '文本端点未配置，请检查 .env' })
-    return { endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' }, model: ENDPOINTS.text.model, signal }
+    return {
+      endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+      model: ENDPOINTS.text.model,
+      signal,
+      language: latest.current.contentLanguage,
+    }
   }
 
   const handleManualReview = useCallback(async () => {
@@ -486,7 +559,7 @@ export function ComicWorkflowPanel({
           }
           case 'brief': {
             if (!current.script.source.trim()) throw new AppError({ kind: 'validation', message: '先填写来源文案' })
-            const brief = await generateBrief(textCtx(signal), current.script.source)
+            const brief = await generateBrief(textCtx(signal), current.script.source, current.distribution)
             updateScript({ brief }, 'generated')
             break
           }
@@ -587,6 +660,7 @@ export function ComicWorkflowPanel({
               beats: current.script.beats,
               storyboard: current.script.storyboard,
               tone,
+              distribution: current.distribution,
             })
             apply((currentDraft) => ({
               ...currentDraft,
@@ -957,6 +1031,36 @@ export function ComicWorkflowPanel({
     }
   }, [apply, exporting, projectId, pushToast])
 
+  const handleExportBoth = useCallback(async () => {
+    if (!projectId || exporting) return
+    setExporting(true)
+    try {
+      const exportedDraft = latest.current
+      const packages = await downloadXhsPackages(exportedDraft, exportedDraft.titleFont)
+      apply((current) => {
+        let next = current
+        for (const { language, result } of packages) {
+          const target = comicDraftForLanguage(next, language) ?? next
+          next = patchDraftPublish(next, language, {
+            exportedAt: result.exportedAt,
+            exportedHash: comicContentHash(target),
+          })
+        }
+        return next
+      })
+      pushToast(
+        'success',
+        `已导出 ${packages.length} 个语言包：${packages
+          .map((item) => (item.language === 'en' ? '英文' : '中文'))
+          .join('、')}`,
+      )
+    } catch (error) {
+      pushToast('error', messageOf(error))
+    } finally {
+      setExporting(false)
+    }
+  }, [apply, exporting, projectId, pushToast])
+
   const hasSelectedData = comicNodeHasData(selected, draft, run)
   const canResolveStale =
     comicNodeStale(selected, draft) &&
@@ -1036,6 +1140,55 @@ export function ComicWorkflowPanel({
                 <option value="更犀利、更有反转">更犀利</option>
               </Select>
             </Field>
+
+            <div className="space-y-3 rounded-lg border border-line bg-subtle/30 p-2.5">
+              <div>
+                <p className="text-[11px] font-medium text-ink">分发设置</p>
+                <p className="mt-0.5 text-[10px] leading-4 text-ink-3">
+                  标题会带人群/场景词，标签按 2 个大词 + 3 个场景词 + 2 个长尾词生成。
+                </p>
+              </div>
+              <Field label="账号定位" htmlFor="comic-flow-persona">
+                <Input
+                  id="comic-flow-persona"
+                  value={draft.distribution.persona}
+                  maxLength={120}
+                  onChange={(event) => updateDistribution({ persona: event.target.value })}
+                  onBlur={() => void onFlush()}
+                  placeholder="例如：AI 开发者的打工人情感漫画"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field label="目标人群" htmlFor="comic-flow-audience">
+                <Input
+                  id="comic-flow-audience"
+                  value={draft.distribution.audience}
+                  maxLength={200}
+                  onChange={(event) => updateDistribution({ audience: event.target.value })}
+                  onBlur={() => void onFlush()}
+                  placeholder="例如：25-35 岁互联网打工人"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field label="目标搜索词" hint="空格或逗号分隔，最多 5 个">
+                <SearchTermsInput
+                  value={draft.distribution.searchTerms}
+                  onChange={(searchTerms) => updateDistribution({ searchTerms })}
+                  onBlur={() => void onFlush()}
+                />
+              </Field>
+              <Field label="结尾互动问题" htmlFor="comic-flow-interaction">
+                <Input
+                  id="comic-flow-interaction"
+                  value={draft.distribution.interactionPrompt}
+                  maxLength={120}
+                  onChange={(event) => updateDistribution({ interactionPrompt: event.target.value })}
+                  onBlur={() => void onFlush()}
+                  placeholder="例如：你最近一次想摆烂是什么时候？"
+                  autoComplete="off"
+                />
+              </Field>
+            </div>
           </div>
         )
       case 'brief':
@@ -1075,17 +1228,18 @@ export function ComicWorkflowPanel({
         ) : (
           <p className="text-xs text-ink-3">还没有分镜，点下方“运行本步”；生成后先核对动作和表情。</p>
         )
-      case 'publishMeta':
+      case 'publishMeta': {
+        const limits = publishLimits(draft.contentLanguage)
         return (
           <div className="space-y-3">
             <div>
               <label htmlFor="comic-flow-title" className="text-[11px] font-medium text-ink-2">
-                标题（{draft.publish.title.length}/{MAX_NOTE_TITLE}）
+                标题（{draft.publish.title.length}/{limits.title}）
               </label>
               <Input
                 id="comic-flow-title"
                 className="mt-1"
-                maxLength={MAX_NOTE_TITLE}
+                maxLength={limits.title}
                 value={draft.publish.title}
                 onChange={(event) =>
                   apply((current) => ({ ...current, publish: { ...current.publish, title: event.target.value } }))
@@ -1095,12 +1249,12 @@ export function ComicWorkflowPanel({
             </div>
             <div>
               <label htmlFor="comic-flow-caption" className="text-[11px] font-medium text-ink-2">
-                正文（{draft.publish.caption.length}/{MAX_NOTE_CAPTION}）
+                正文（{draft.publish.caption.length}/{limits.caption}）
               </label>
               <Textarea
                 id="comic-flow-caption"
                 className="mt-1 min-h-32 text-xs"
-                maxLength={MAX_NOTE_CAPTION}
+                maxLength={limits.caption}
                 value={draft.publish.caption}
                 onChange={(event) =>
                   apply((current) => ({ ...current, publish: { ...current.publish, caption: event.target.value } }))
@@ -1137,6 +1291,7 @@ export function ComicWorkflowPanel({
             </Button>
           </div>
         )
+      }
       case 'cover':
         return (
           <div className="space-y-3">
@@ -1236,7 +1391,23 @@ export function ComicWorkflowPanel({
             >
               导出发布包
             </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={exporting}
+              onClick={() => void handleExportBoth()}
+              disabled={!qa.passed || !isQaConfirmed(draft) || !alternateReady}
+            >
+              导出双语包
+            </Button>
             {!qa.passed ? <p className="text-[11px] text-danger">先修复发布检查的阻断项。</p> : null}
+            {!alternateReady ? (
+              <p className="text-[11px] text-ink-3">
+                {alternateDraft
+                  ? `${alternateLanguage === 'en' ? '英文' : '中文'}版还没有通过发布检查。`
+                  : `${alternateLanguage === 'en' ? '英文' : '中文'}版还没有内容，先切换语言生成一套。`}
+              </p>
+            ) : null}
           </div>
         )
       case 'done':
@@ -1264,6 +1435,28 @@ export function ComicWorkflowPanel({
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-semibold text-ink">漫画工作流</h2>
             <Badge tone="accent">节点流程</Badge>
+            <div
+              className={`inline-flex items-center rounded-lg border border-line bg-panel p-0.5 ${
+                running ? 'pointer-events-none opacity-50' : ''
+              }`}
+            >
+              {CONTENT_LANGUAGES.map((language) => (
+                <button
+                  key={language}
+                  type="button"
+                  disabled={!loaded || storageBlocked}
+                  aria-pressed={draft.contentLanguage === language}
+                  onClick={() => switchLanguage(language)}
+                  className={
+                    draft.contentLanguage === language
+                      ? 'cursor-pointer rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent disabled:cursor-not-allowed'
+                      : 'cursor-pointer rounded-md px-2 py-0.5 text-[11px] text-ink-3 hover:bg-hover hover:text-ink disabled:cursor-not-allowed'
+                  }
+                >
+                  {language === 'zh' ? '中文' : 'English'}
+                </button>
+              ))}
+            </div>
             {!textConfigured ? <Badge tone="warn">文本模型未配置</Badge> : null}
             {!imageConfigured ? <Badge tone="warn">图片端点未配置</Badge> : null}
             {storageBlocked ? <Badge tone="danger">草稿保存失败</Badge> : null}

@@ -289,6 +289,7 @@ export function ComicStudioPage() {
       endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
       model: ENDPOINTS.text.model,
       signal: controller.signal,
+      language: draft.contentLanguage,
     }
     const script = draft.script
     const accept = (patch: Partial<ComicDraft['script']>) => {
@@ -301,7 +302,7 @@ export function ComicStudioPage() {
     }
     try {
       if (step === 'brief') {
-        accept({ brief: await generateBrief(context, script.source) })
+        accept({ brief: await generateBrief(context, script.source, draft.distribution) })
       } else if (step === 'beats') {
         if (!script.brief) throw new AppError({ kind: 'validation', message: '先生成内容简报' })
         accept({ beats: await generateBeats(context, script.source, script.brief) })
@@ -839,6 +840,7 @@ export function ComicStudioPage() {
                         imageOptions={draft.imageOptions}
                         quality={draft.quality}
                         candidateCount={draft.candidateCount}
+                        contentLanguage={draft.contentLanguage}
                         onPanelChange={(patch) => updatePanel(0, patch)}
                         onSetReference={handleSetReference}
                         storageBlocked={storageBlocked}
@@ -856,6 +858,7 @@ export function ComicStudioPage() {
                         imageOptions={draft.imageOptions}
                         quality={draft.quality}
                         candidateCount={draft.candidateCount}
+                        contentLanguage={draft.contentLanguage}
                         onPanelChange={(patch) => updatePanel(1, patch)}
                         onSetReference={handleSetReference}
                         storageBlocked={storageBlocked}

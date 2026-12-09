@@ -105,12 +105,39 @@ export const BEAT_PURPOSES = [
 
 export type BeatPurpose = (typeof BEAT_PURPOSES)[number]['value']
 
+/** 项目级分发设置：决定生成内容带哪些人群、场景和搜索词。 */
+export interface ComicDistribution {
+  /** 账号定位，一句话 */
+  persona: string
+  /** 目标人群，一句话 */
+  audience: string
+  /** 目标搜索词，3-5 个 */
+  searchTerms: string[]
+  /** 结尾互动问题模板，可空 */
+  interactionPrompt: string
+}
+
+export interface ContentBriefDistribution {
+  /** 人群词，2-3 个 */
+  audienceKeywords: string[]
+  /** 场景词，2-3 个 */
+  sceneKeywords: string[]
+  /** 品类词，1-2 个 */
+  categoryKeywords: string[]
+  /** 争议点或反常识点 */
+  tension: string
+  /** 结尾提问 */
+  interactionQuestion: string
+}
+
 export interface ContentBrief {
   claim: string
   audience: string
   emotion: string
   action: string
   keywords: string[]
+  /** 旧简报没有分发字段，保持可选。 */
+  distribution?: ContentBriefDistribution
 }
 
 export interface StoryBeat {
@@ -181,6 +208,16 @@ export interface ComicNoteMeta {
   tags: string[]
 }
 
+export const CONTENT_LANGUAGES = ['zh', 'en'] as const
+export type ContentLanguage = (typeof CONTENT_LANGUAGES)[number]
+
+/** 一种语言的完整内容；图片 id 随语言保存，Blob 在 comicImages 里共享。 */
+export interface ComicLocaleContent {
+  script: ComicScript
+  publish: XhsPublishMeta
+  pages: ComicPageDraft[]
+}
+
 export interface ComicDraft {
   version: 3
   /** 旧版单角色字段，迁移后保留快照，新 UI 不再直接修改 */
@@ -193,6 +230,12 @@ export interface ComicDraft {
   candidateCount: ComicCandidateCount
   imageOptions: GenerationOptions
   titleFont: TitleFontConfig
+  /** 项目级分发设置，不随语言切换 */
+  distribution: ComicDistribution
+  /** 当前编辑/生成语言；script/publish/pages 属于这个语言 */
+  contentLanguage: ContentLanguage
+  /** 非活动语言快照；活动语言不会留在这里 */
+  localized: Partial<Record<ContentLanguage, ComicLocaleContent>>
   script: ComicScript
   /** 小红书发布标题/正文/标签/封面 */
   publish: XhsPublishMeta
@@ -221,9 +264,18 @@ export const MAX_SCRIPT_SOURCE = 20_000
 export const MAX_CAST = 8
 export const MAX_PANEL_REFERENCES = 3
 export const MAX_NOTE_TITLE = 20
+export const MAX_NOTE_TITLE_EN = 60
 export const MAX_NOTE_CAPTION = 1000
+export const MAX_NOTE_CAPTION_EN = 2200
 export const MAX_NOTE_TAGS = 10
 export const MIN_NOTE_TAGS = 5
+
+/** 发布文案的长度限制按内容语言切换；标签数量两种语言一致。 */
+export function publishLimits(language: ContentLanguage = 'zh'): { title: number; caption: number; tags: number } {
+  return language === 'en'
+    ? { title: MAX_NOTE_TITLE_EN, caption: MAX_NOTE_CAPTION_EN, tags: MAX_NOTE_TAGS }
+    : { title: MAX_NOTE_TITLE, caption: MAX_NOTE_CAPTION, tags: MAX_NOTE_TAGS }
+}
 
 const EMPTY_PUBLISH: XhsPublishMeta = {
   title: '',
@@ -297,6 +349,9 @@ export function createDefaultComicDraft(): ComicDraft {
       consistency: { ...DEFAULT_GENERATION_OPTIONS.consistency },
     },
     titleFont: { ...DEFAULT_TITLE_FONT },
+    distribution: { persona: '', audience: '', searchTerms: [], interactionPrompt: '' },
+    contentLanguage: 'zh',
+    localized: {},
     script: {
       storyboardReviewedHash: null,
       source: '',
@@ -321,6 +376,8 @@ export interface PanelPromptOptions {
   composition?: string
   props?: string
   negativePrompt?: string
+  /** 生图 prompt 使用英文标签与说明；默认中文。 */
+  language?: ContentLanguage
 }
 
 export function buildCastPanelPrompt(
@@ -329,6 +386,8 @@ export function buildCastPanelPrompt(
   scene: string,
   options?: PanelPromptOptions,
 ): string {
+  if (options?.language === 'en') return buildEnglishPanelPrompt(cast, style, scene, options)
+
   const characters = cast
     .map((member, index) => {
       const description = member.description.trim()
@@ -364,6 +423,55 @@ export function buildCastPanelPrompt(
     '横构图，主体居中，顶部预留约 30% 的空白区域，用于后期标题排版。',
     consistency,
     options?.negativePrompt?.trim() ? `不要出现：${options.negativePrompt.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/** 英文项目的单格生图 prompt；字段含义与中文版一致。 */
+function buildEnglishPanelPrompt(
+  cast: ComicCastMember[],
+  style: string,
+  scene: string,
+  options: PanelPromptOptions,
+): string {
+  const characters = cast
+    .map((member, index) => {
+      const description = member.description.trim()
+      if (!description) return ''
+      return `${member.name.trim() || `Character ${index + 1}`}: ${description}`
+    })
+    .filter(Boolean)
+
+  const consistency =
+    characters.length > 1
+      ? 'Keep each character’s look, palette, and signature props consistent with their own reference; do not blend or swap features; only show the characters assigned to this panel.'
+      : 'Keep the character’s face, palette, and signature props consistent with the reference; do not add other characters.'
+
+  const performance = [
+    options.action?.trim() ? `Action: ${options.action.trim()}` : '',
+    options.expression?.trim() ? `Expression: ${options.expression.trim()}` : '',
+    options.props?.trim() ? `Props: ${options.props.trim()}` : '',
+  ].filter(Boolean)
+
+  const camera = [
+    options.shot?.trim() ? `Shot: ${options.shot.trim()}` : '',
+    options.composition?.trim() ? `Composition: ${options.composition.trim()}` : '',
+  ].filter(Boolean)
+
+  return [
+    style.trim(),
+    characters.length > 0 ? `[Characters]\n${characters.join('\n')}` : '',
+    options.caption?.trim()
+      ? `[Copy]\nPanel caption: ${options.caption.trim()}\nUse it only as performance guidance; do not render any text.`
+      : '',
+    scene.trim() ? `[Scene]\n${scene.trim()}` : '',
+    `[Performance]\n${performance.join('\n')}${performance.length > 0 ? '\n' : ''}Give the pose a clear center of gravity and visible hands; bend the joints; do not hide hands in sleeves; avoid symmetrical standing; use a 3/4 angle or a mid-action pose; keep the expression specific.`,
+    camera.length > 0 ? `[Camera]\n${camera.join('\n')}` : '',
+    'No text, letters, numbers, speech bubbles, or watermarks in the artwork.',
+    'Landscape composition, subject centered, about 30% empty space at the top for the title.',
+    consistency,
+    options.negativePrompt?.trim() ? `Avoid: ${options.negativePrompt.trim()}` : '',
   ]
     .filter(Boolean)
     .join('\n')
@@ -544,15 +652,39 @@ function sanitizePage(raw: unknown, index: number): ComicPageDraft {
   }
 }
 
+function sanitizeBriefDistribution(raw: unknown): ContentBriefDistribution | undefined {
+  const record = asRecord(raw)
+  if (!record) return undefined
+  return {
+    audienceKeywords: readStringArray(record.audienceKeywords, 4),
+    sceneKeywords: readStringArray(record.sceneKeywords, 4),
+    categoryKeywords: readStringArray(record.categoryKeywords, 3),
+    tension: readString(record.tension).slice(0, 120),
+    interactionQuestion: readString(record.interactionQuestion).slice(0, 120),
+  }
+}
+
 function sanitizeBrief(raw: unknown): ContentBrief | null {
   const record = asRecord(raw)
   if (!record) return null
+  const distribution = sanitizeBriefDistribution(record.distribution)
   return {
     claim: readString(record.claim).slice(0, 200),
     audience: readString(record.audience).slice(0, 200),
     emotion: readString(record.emotion).slice(0, 120),
     action: readString(record.action).slice(0, 200),
     keywords: readStringArray(record.keywords, 8),
+    ...(distribution ? { distribution } : {}),
+  }
+}
+
+function sanitizeDistribution(raw: unknown): ComicDistribution {
+  const record = asRecord(raw)
+  return {
+    persona: readString(record?.persona).slice(0, 120),
+    audience: readString(record?.audience).slice(0, 200),
+    searchTerms: readStringArray(record?.searchTerms, 5).map((term) => term.slice(0, 24)),
+    interactionPrompt: readString(record?.interactionPrompt).slice(0, 120),
   }
 }
 
@@ -691,17 +823,19 @@ export function normalizeNoteTags(tags: string[]): string[] {
 }
 
 /** 发布文案节点何时算完成；与 publishQa 的 note-* 检查保持同一门槛。 */
-export function publishMetaIssues(publish: XhsPublishMeta): string[] {
+export function publishMetaIssues(publish: XhsPublishMeta, language: ContentLanguage = 'zh'): string[] {
   const issues: string[] = []
   const title = publish.title.trim()
   const caption = publish.caption.trim()
   const tags = normalizeNoteTags(publish.tags)
+  const limits = publishLimits(language)
   if (!title) issues.push('标题为空')
-  else if (title.length > MAX_NOTE_TITLE) issues.push(`标题超过 ${MAX_NOTE_TITLE} 字`)
+  else if (title.length > limits.title) issues.push(`标题超过 ${limits.title} ${language === 'en' ? '字符' : '字'}`)
   if (!caption) issues.push('正文为空')
-  else if (caption.length > MAX_NOTE_CAPTION) issues.push(`正文超过 ${MAX_NOTE_CAPTION} 字`)
+  else if (caption.length > limits.caption)
+    issues.push(`正文超过 ${limits.caption} ${language === 'en' ? '字符' : '字'}`)
   if (tags.length < MIN_NOTE_TAGS) issues.push(`标签少于 ${MIN_NOTE_TAGS} 个`)
-  else if (tags.length > MAX_NOTE_TAGS) issues.push(`标签超过 ${MAX_NOTE_TAGS} 个`)
+  else if (tags.length > limits.tags) issues.push(`标签超过 ${limits.tags} 个`)
   return issues
 }
 
@@ -733,21 +867,41 @@ export function isExportCurrent(draft: ComicDraft): boolean {
  * 重映射草稿里的项目图片 id。映射不到时置 null，绝不保留原 id，
  * 避免复制/导入项目后继续引用源项目图片。
  */
+function remapPages(pages: ComicPageDraft[], map: (id: string) => string | null): ComicPageDraft[] {
+  return pages.map((page) => ({
+    ...page,
+    panels: page.panels.map((panel) => ({
+      ...panel,
+      selectedImageId: panel.selectedImageId ? map(panel.selectedImageId) : null,
+      referenceIds: panel.referenceIds.map(map).filter((id): id is string => Boolean(id)),
+    })) as [ComicPanelDraft, ComicPanelDraft],
+  }))
+}
+
+function remapPublish(publish: XhsPublishMeta, map: (id: string) => string | null): XhsPublishMeta {
+  return {
+    ...publish,
+    coverImageId: publish.coverImageId ? map(publish.coverImageId) : null,
+  }
+}
+
 export function remapComicDraftImageIds(draft: ComicDraft, map: (id: string) => string | null): ComicDraft {
+  const localized: Partial<Record<ContentLanguage, ComicLocaleContent>> = {}
+  for (const language of CONTENT_LANGUAGES) {
+    const content = draft.localized[language]
+    if (!content) continue
+    localized[language] = {
+      ...content,
+      pages: remapPages(content.pages, map),
+      publish: remapPublish(content.publish, map),
+    }
+  }
+
   return {
     ...draft,
-    pages: draft.pages.map((page) => ({
-      ...page,
-      panels: page.panels.map((panel) => ({
-        ...panel,
-        selectedImageId: panel.selectedImageId ? map(panel.selectedImageId) : null,
-        referenceIds: panel.referenceIds.map(map).filter((id): id is string => Boolean(id)),
-      })) as [ComicPanelDraft, ComicPanelDraft],
-    })),
-    publish: {
-      ...draft.publish,
-      coverImageId: draft.publish.coverImageId ? map(draft.publish.coverImageId) : null,
-    },
+    pages: remapPages(draft.pages, map),
+    publish: remapPublish(draft.publish, map),
+    localized,
   }
 }
 
@@ -765,16 +919,17 @@ function sanitizeNote(raw: unknown): ComicNoteMeta | null {
   }
 }
 
-function sanitizePublish(raw: unknown): XhsPublishMeta {
+function sanitizePublish(raw: unknown, language: ContentLanguage = 'zh'): XhsPublishMeta {
   const record = asRecord(raw)
   const generatedAt = readNumberOrNull(record?.generatedAt)
-  const tags = readStringArray(record?.tags, MAX_NOTE_TAGS)
+  const limits = publishLimits(language)
+  const tags = readStringArray(record?.tags, limits.tags)
     .map((tag) => tag.replace(/^#+/, '').trim())
     .filter(Boolean)
 
   return {
-    title: readString(record?.title).slice(0, MAX_NOTE_TITLE),
-    caption: readString(record?.caption).slice(0, MAX_NOTE_CAPTION),
+    title: readString(record?.title).slice(0, limits.title),
+    caption: readString(record?.caption).slice(0, limits.caption),
     tags: [...new Set(tags)],
     coverImageId: readNullableString(record?.coverImageId),
     generatedAt,
@@ -782,6 +937,120 @@ function sanitizePublish(raw: unknown): XhsPublishMeta {
     qaConfirmedAt: readNumberOrNull(record?.qaConfirmedAt),
     exportedHash: readNullableString(record?.exportedHash),
     exportedAt: readNumberOrNull(record?.exportedAt),
+  }
+}
+
+function readContentLanguage(value: unknown): ContentLanguage {
+  return value === 'en' ? 'en' : 'zh'
+}
+
+function emptyScript(source = ''): ComicScript {
+  return {
+    storyboardReviewedHash: null,
+    source,
+    brief: null,
+    beats: [],
+    pagePlan: [],
+    storyboard: [],
+  }
+}
+
+function sanitizeLocaleContent(raw: unknown, language: ContentLanguage): ComicLocaleContent {
+  const record = asRecord(raw)
+  const pagesRaw = Array.isArray(record?.pages) ? record.pages : []
+  const pages = pagesRaw.map((page, index) => sanitizePage(page, index)).slice(0, MAX_PAGES)
+  if (pages.length === 0) pages.push(createPageDraft('page-1'))
+  return {
+    script: sanitizeScript(record?.script),
+    publish: sanitizePublish(record?.publish, language),
+    pages,
+  }
+}
+
+/** 只保留非活动语言；活动语言永远从 script/publish/pages 读取。 */
+function sanitizeLocalized(
+  raw: unknown,
+  active: ContentLanguage,
+): Partial<Record<ContentLanguage, ComicLocaleContent>> {
+  const record = asRecord(raw)
+  if (!record) return {}
+  const localized: Partial<Record<ContentLanguage, ComicLocaleContent>> = {}
+  for (const language of CONTENT_LANGUAGES) {
+    if (language === active) continue
+    const content = asRecord(record[language])
+    if (content) localized[language] = sanitizeLocaleContent(content, language)
+  }
+  return localized
+}
+
+/** 切换编辑/生成语言：把当前内容存进快照，载入目标语言；原文始终沿用当前 source。 */
+export function switchContentLanguage(draft: ComicDraft, target: ContentLanguage): ComicDraft {
+  if (draft.contentLanguage === target) return draft
+  const source = draft.script.source
+  const localized = {
+    ...draft.localized,
+    [draft.contentLanguage]: {
+      script: { ...draft.script, source },
+      publish: draft.publish,
+      pages: draft.pages,
+    },
+  }
+  const targetContent = localized[target]
+
+  if (targetContent) {
+    const nextLocalized = { ...localized }
+    delete nextLocalized[target]
+    return {
+      ...draft,
+      contentLanguage: target,
+      localized: nextLocalized,
+      script: { ...targetContent.script, source },
+      publish: targetContent.publish,
+      pages: targetContent.pages,
+    }
+  }
+
+  return {
+    ...draft,
+    contentLanguage: target,
+    localized,
+    script: emptyScript(source),
+    publish: { ...EMPTY_PUBLISH, tags: [] },
+    pages: [createPageDraft('page-1')],
+  }
+}
+
+/** 把指定语言的内容装回一份草稿；用于导出/检查非当前语言。 */
+export function comicDraftForLanguage(draft: ComicDraft, language: ContentLanguage): ComicDraft | null {
+  if (draft.contentLanguage === language) return draft
+  const content = draft.localized[language]
+  if (!content) return null
+  return {
+    ...draft,
+    contentLanguage: language,
+    script: { ...content.script, source: draft.script.source },
+    publish: content.publish,
+    pages: content.pages,
+  }
+}
+
+/** 只更新指定语言的发布状态，不动另一套内容。 */
+export function patchDraftPublish(
+  draft: ComicDraft,
+  language: ContentLanguage,
+  patch: Partial<XhsPublishMeta>,
+): ComicDraft {
+  if (language === draft.contentLanguage) {
+    return { ...draft, publish: { ...draft.publish, ...patch } }
+  }
+  const content = draft.localized[language]
+  if (!content) return draft
+  return {
+    ...draft,
+    localized: {
+      ...draft.localized,
+      [language]: { ...content, publish: { ...content.publish, ...patch } },
+    },
   }
 }
 
@@ -796,6 +1065,7 @@ export function sanitizeComicDraft(raw: unknown): ComicDraft | null {
   if (pages.length === 0) pages.push(createPageDraft('page-1'))
 
   const character = sanitizeCharacter(record.character)
+  const contentLanguage = readContentLanguage(record.contentLanguage)
   return {
     version: 3,
     character,
@@ -805,8 +1075,11 @@ export function sanitizeComicDraft(raw: unknown): ComicDraft | null {
     candidateCount: readCandidateCount(record.candidateCount),
     imageOptions: sanitizeGenerationOptions(record.imageOptions),
     titleFont: sanitizeTitleFont(record.titleFont),
+    distribution: sanitizeDistribution(record.distribution),
+    contentLanguage,
+    localized: sanitizeLocalized(record.localized, contentLanguage),
     script: sanitizeScript(record.script),
-    publish: sanitizePublish(record.publish),
+    publish: sanitizePublish(record.publish, contentLanguage),
     note: sanitizeNote(record.note),
     pages,
   }

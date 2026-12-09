@@ -306,7 +306,7 @@ function hasStoryboard(draft: ComicDraft): boolean {
 }
 
 function hasPublishMeta(draft: ComicDraft): boolean {
-  return publishMetaIssues(draft.publish).length === 0
+  return publishMetaIssues(draft.publish, draft.contentLanguage).length === 0
 }
 
 function pageProgress(draft: ComicDraft): { done: number; total: number } {

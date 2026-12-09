@@ -16,15 +16,35 @@ export interface CoverPromptOptions {
 
 /** 3:4 封面 prompt：角色 + 选题气质 + 强姿态，顶部留标题区。 */
 export function buildCoverPrompt(draft: ComicDraft, options: CoverPromptOptions = {}): string {
+  const english = draft.contentLanguage === 'en'
   const characters = draft.cast
     .map((member, index) => {
       const description = member.description.trim()
       if (!description) return ''
-      return `${member.name.trim() || `角色${index + 1}`}：${description}`
+      const name = member.name.trim() || (english ? `Character ${index + 1}` : `角色${index + 1}`)
+      return english ? `${name}: ${description}` : `${name}：${description}`
     })
     .filter(Boolean)
   const title = options.title?.trim() || draft.publish.title.trim()
   const hook = options.hook?.trim() || draft.publish.caption.trim().slice(0, 120)
+
+  if (english) {
+    return [
+      draft.style.trim(),
+      characters.length > 0 ? `[Characters]\n${characters.join('\n')}` : '',
+      title || hook
+        ? `[Cover copy]\n${title ? `Title: ${title}\n` : ''}${hook ? `Mood: ${hook}\n` : ''}Use it only as mood and performance guidance; do not render text.`
+        : '',
+      '[Visual]\n3:4 vertical cover. The character occupies the lower half, holding a strong pose that reads the emotion at a glance; the background follows the project art style, simple but with context.',
+      '[Performance]\nGive the pose a clear center of gravity and visible hands; do not hide hands in sleeves; keep the expression specific; avoid symmetrical standing; use a 3/4 angle or a mid-action pose.',
+      '[Layout]\nLeave about 30% clean empty space at the top for the title overlay; keep the subject centered and slightly lower.',
+      'No text, letters, numbers, speech bubbles, watermarks, or logos in the artwork.',
+      'Keep the character’s face, palette, and signature props consistent with the reference; do not add other characters.',
+      `Avoid: ${draft.imageOptions.negativePrompt.trim() || 'text, watermarks, extra limbs, a second character'}`,
+    ]
+      .filter(Boolean)
+      .join('\n')
+  }
 
   return [
     draft.style.trim(),

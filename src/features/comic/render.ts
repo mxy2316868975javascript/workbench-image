@@ -133,8 +133,14 @@ function drawPlaceholder(
 /** 中文行首禁则：这些标点不能出现在折行后的行首。 */
 const NO_LINE_START = new Set(Array.from('，。、；：！？）】」』…—·'))
 
-/** 先按标点切成小句，断行只发生在标点之后；小句本身超宽时再按字符硬切。 */
+function hasCjk(lines: TitleLine[]): boolean {
+  return /[\u3400-\u9fff]/.test(lines.map((line) => line.map((segment) => segment.text).join('')).join(''))
+}
+
+/** 英文按空格分词断行，超长单词才按字符切；中文按标点小句断行。 */
 function wrapTitleLines(ctx: CanvasRenderingContext2D, lines: TitleLine[], maxWidth: number): TitleLine[] {
+  if (!hasCjk(lines)) return wrapEnglishTitleLines(ctx, lines, maxWidth)
+
   const wrapped: TitleLine[] = []
   for (const line of lines) {
     const atoms: TitleSegment[][] = []
@@ -178,6 +184,56 @@ function wrapTitleLines(ctx: CanvasRenderingContext2D, lines: TitleLine[], maxWi
           const canHang = NO_LINE_START.has(segment.text) && width <= maxWidth
           if (!canHang) flush()
         }
+        current.push(segment)
+        width += charWidth
+      }
+    }
+    flush()
+  }
+  return wrapped
+}
+
+function wrapEnglishTitleLines(ctx: CanvasRenderingContext2D, lines: TitleLine[], maxWidth: number): TitleLine[] {
+  const wrapped: TitleLine[] = []
+  for (const line of lines) {
+    const words: TitleLine[] = []
+    let word: TitleLine = []
+    for (const segment of line) {
+      for (const char of Array.from(segment.text)) {
+        word.push({ text: char, accent: segment.accent })
+        if (/\s/.test(char)) {
+          words.push(word)
+          word = []
+        }
+      }
+    }
+    if (word.length > 0) words.push(word)
+
+    let current: TitleLine = []
+    let width = 0
+    const flush = () => {
+      if (current.length === 0) return
+      while (current.length > 1) {
+        const head = current[0]
+        if (!head || !/^\s+$/.test(head.text)) break
+        current.shift()
+      }
+      wrapped.push(current)
+      current = []
+      width = 0
+    }
+
+    for (const item of words) {
+      const itemWidth = item.reduce((sum, segment) => sum + ctx.measureText(segment.text).width, 0)
+      if (current.length > 0 && width + itemWidth > maxWidth) flush()
+      if (itemWidth <= maxWidth) {
+        current.push(...item)
+        width += itemWidth
+        continue
+      }
+      for (const segment of item) {
+        const charWidth = ctx.measureText(segment.text).width
+        if (current.length > 0 && width + charWidth > maxWidth) flush()
         current.push(segment)
         width += charWidth
       }

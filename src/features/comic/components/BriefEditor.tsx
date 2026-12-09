@@ -7,9 +7,28 @@ interface BriefEditorProps {
   onChange: (brief: ContentBrief) => void
 }
 
+function KeywordRow({ label, items }: { label: string; items: string[] }) {
+  if (items.length === 0) return null
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="text-[10px] text-ink-3">{label}</span>
+      {items.map((item) => (
+        <span key={item} className="rounded bg-panel px-1.5 py-0.5 text-[10px] text-ink-2">
+          {item}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 export function BriefEditor({ brief, onChange }: BriefEditorProps) {
   const [keywordInput, setKeywordInput] = useState<string | null>(null)
   const update = (patch: Partial<ContentBrief>) => onChange({ ...brief, ...patch })
+  const distribution = brief.distribution
+  const updateDistribution = (patch: Partial<NonNullable<ContentBrief['distribution']>>) => {
+    if (!distribution) return
+    update({ distribution: { ...distribution, ...patch } })
+  }
 
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -76,6 +95,33 @@ export function BriefEditor({ brief, onChange }: BriefEditorProps) {
           />
         </Field>
       </div>
+
+      {distribution ? (
+        <div className="space-y-2.5 rounded-lg border border-line bg-subtle/30 p-2.5 sm:col-span-2">
+          <p className="text-[11px] font-medium text-ink">分发关键词</p>
+          <KeywordRow label="人群词" items={distribution.audienceKeywords} />
+          <KeywordRow label="场景词" items={distribution.sceneKeywords} />
+          <KeywordRow label="品类词" items={distribution.categoryKeywords} />
+          <Field label="争议点" htmlFor="comic-brief-tension">
+            <Input
+              id="comic-brief-tension"
+              maxLength={120}
+              value={distribution.tension}
+              onChange={(event) => updateDistribution({ tension: event.target.value })}
+              placeholder="这篇的反常识点或可讨论点"
+            />
+          </Field>
+          <Field label="互动问题" htmlFor="comic-brief-interaction">
+            <Input
+              id="comic-brief-interaction"
+              maxLength={120}
+              value={distribution.interactionQuestion}
+              onChange={(event) => updateDistribution({ interactionQuestion: event.target.value })}
+              placeholder="结尾用来引导评论的问题"
+            />
+          </Field>
+        </div>
+      ) : null}
     </div>
   )
 }

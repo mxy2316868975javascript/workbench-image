@@ -1,14 +1,16 @@
 import {
   BEAT_PURPOSES,
   type BeatPurpose,
+  type ComicDistribution,
   type ContentBrief,
-  MAX_NOTE_CAPTION,
+  type ContentBriefDistribution,
+  type ContentLanguage,
   MAX_NOTE_TAGS,
-  MAX_NOTE_TITLE,
   MAX_PAGES,
   MAX_SCRIPT_SOURCE,
   MIN_PAGES,
   type PagePlanItem,
+  publishLimits,
   type StoryBeat,
   type StoryboardPage,
   type StoryboardPanel,
@@ -30,11 +32,21 @@ export interface ScriptContext {
   endpoint: OpenAIEndpoint
   model: string
   signal?: AbortSignal
+  /** 生成内容语言；默认中文。 */
+  language?: ContentLanguage
 }
 
-const SYSTEM_PROMPT = `你是小红书情感漫画策划，擅长把长文拆成短标题和可画的画面。
+const SYSTEM_PROMPT_ZH = `你是小红书情感漫画策划，擅长把长文拆成短标题和可画的画面。
 只输出 JSON，不要输出 Markdown 代码块、解释或前后缀；不要写思考过程。
 所有字段用中文；标题短，画面具体；不要在画面里写对白、文字或水印。`
+
+const SYSTEM_PROMPT_EN = `You are a Xiaohongshu-style emotional comic planner. Turn long-form copy into short headlines and drawable panels.
+Output JSON only. Never output Markdown fences, explanations, prefixes, or thinking.
+Write every field in English. Keep headlines short, scenes concrete, and never put dialogue, text, or watermarks inside the artwork.`
+
+function systemPrompt(ctx: ScriptContext): string {
+  return ctx.language === 'en' ? SYSTEM_PROMPT_EN : SYSTEM_PROMPT_ZH
+}
 
 function sourceBlock(source: string): string {
   const text = source.trim()
@@ -143,6 +155,8 @@ interface RequestJsonOptions {
   /** 校验解析结果；抛错会触发 chatJson 的关思考重试。 */
   validate?: (data: Record<string, unknown>) => void
   retryPrompt?: string
+  /** 覆盖默认 system prompt；生成内容按语言传入。 */
+  system?: string
 }
 
 async function requestJson(
@@ -161,7 +175,7 @@ async function requestJson(
     {
       model: ctx.model,
       messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'system', content: options.system ?? SYSTEM_PROMPT_ZH },
         { role: 'user', content: userPrompt },
       ],
       temperature: options.temperature ?? 0.4,
@@ -221,33 +235,131 @@ function parseStoryboardPages(rawPages: unknown, chunk: PagePlanItem[]): Storybo
   })
 }
 
+function distributionBlock(distribution: ComicDistribution | undefined, language: ContentLanguage): string {
+  if (!distribution) return ''
+  const lines =
+    language === 'en'
+      ? [
+          distribution.persona.trim() ? `Account positioning: ${distribution.persona.trim()}` : '',
+          distribution.audience.trim() ? `Target audience: ${distribution.audience.trim()}` : '',
+          distribution.searchTerms.length > 0 ? `Target search terms: ${distribution.searchTerms.join(', ')}` : '',
+          distribution.interactionPrompt.trim() ? `Interaction question: ${distribution.interactionPrompt.trim()}` : '',
+        ].filter(Boolean)
+      : [
+          distribution.persona.trim() ? `账号定位：${distribution.persona.trim()}` : '',
+          distribution.audience.trim() ? `目标人群：${distribution.audience.trim()}` : '',
+          distribution.searchTerms.length > 0 ? `目标搜索词：${distribution.searchTerms.join('、')}` : '',
+          distribution.interactionPrompt.trim() ? `互动问题：${distribution.interactionPrompt.trim()}` : '',
+        ].filter(Boolean)
+  if (lines.length === 0) return ''
+  return language === 'en' ? `\nDistribution settings:\n${lines.join('\n')}\n` : `\n分发设置：\n${lines.join('\n')}\n`
+}
+
+function asOptionalStringArray(value: unknown, maxItems: number): string[] {
+  return Array.isArray(value)
+    ? value
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .slice(0, maxItems)
+    : []
+}
+
+function readBriefDistribution(raw: unknown): ContentBriefDistribution | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  return {
+    audienceKeywords: asOptionalStringArray(record.audienceKeywords, 4),
+    sceneKeywords: asOptionalStringArray(record.sceneKeywords, 4),
+    categoryKeywords: asOptionalStringArray(record.categoryKeywords, 3),
+    tension: typeof record.tension === 'string' ? record.tension.trim().slice(0, 120) : '',
+    interactionQuestion:
+      typeof record.interactionQuestion === 'string' ? record.interactionQuestion.trim().slice(0, 120) : '',
+  }
+}
+
 /** L1：内容简报。 */
-export async function generateBrief(ctx: ScriptContext, source: string): Promise<ContentBrief> {
-  const prompt = `读下面的长文，提取内容简报。
+export async function generateBrief(
+  ctx: ScriptContext,
+  source: string,
+  distribution?: ComicDistribution,
+): Promise<ContentBrief> {
+  const prompt =
+    ctx.language === 'en'
+      ? `Read the long text below and extract a content brief.
+Output JSON:
+{
+  "claim": "one-sentence core claim, max 30 words",
+  "audience": "target reader, one sentence",
+  "emotion": "main emotion the reader feels, one sentence",
+  "action": "one thing you want the reader to do, one sentence",
+  "keywords": ["3-5 keywords"],
+  "distribution": {
+    "audienceKeywords": ["2-3 audience labels, e.g. office workers, grad students"],
+    "sceneKeywords": ["2-3 concrete scenes, e.g. Monday commute, before payday, late-night overtime"],
+    "categoryKeywords": ["1-2 category labels, e.g. emotional comic, comfort comic"],
+    "tension": "the counter-intuitive or debatable point of this piece, one sentence",
+    "interactionQuestion": "one concrete question to ask readers at the end"
+  }
+}
+${distributionBlock(distribution, ctx.language ?? 'zh')}
+${sourceBlock(source)}`
+      : `读下面的长文，提取内容简报。
 输出 JSON：
 {
   "claim": "一句话核心观点，不超过 30 字",
   "audience": "目标读者，一句话",
   "emotion": "读者看完的主要情绪，一句话",
   "action": "希望读者做的一件事，一句话",
-  "keywords": ["3-5 个关键词"]
+  "keywords": ["3-5 个关键词"],
+  "distribution": {
+    "audienceKeywords": ["2-3 个人群词，例如：打工人、读研、独居女生"],
+    "sceneKeywords": ["2-3 个场景词，例如：周一上班、发薪日前、深夜加班"],
+    "categoryKeywords": ["1-2 个品类词，例如：情感漫画、治愈漫画"],
+    "tension": "这篇的争议点或反常识点，一句话",
+    "interactionQuestion": "结尾可以问读者的一句具体问题"
+  }
 }
-
+${distributionBlock(distribution, ctx.language ?? 'zh')}
 ${sourceBlock(source)}`
 
-  const json = await requestJson(ctx, prompt, 900, '内容简报')
+  const json = await requestJson(ctx, prompt, 1100, '内容简报', { system: systemPrompt(ctx) })
   return {
     claim: asString(json.claim, 'claim', 80),
     audience: asString(json.audience, 'audience', 100),
     emotion: asString(json.emotion, 'emotion', 60),
     action: asString(json.action, 'action', 100),
     keywords: asStringArray(json.keywords, 'keywords', 6),
+    distribution: readBriefDistribution(json.distribution),
   }
 }
 
 /** L2：情绪曲线 / 转折。 */
 export async function generateBeats(ctx: ScriptContext, source: string, brief: ContentBrief): Promise<StoryBeat[]> {
-  const prompt = `基于内容简报和长文，拆出 5-8 个情绪转折。
+  const prompt =
+    ctx.language === 'en'
+      ? `Based on the content brief and long text, split it into 5-8 emotional beats.
+Output JSON:
+{
+  "beats": [
+    {
+      "id": "b1",
+      "purpose": "hook",
+      "summary": "what this beat says, max 40 words",
+      "emotion": "emotion, max 10 words"
+    }
+  ]
+}
+Requirements:
+- purpose must be one of hook / reframe / example / method / boundary / cta;
+- the first beat is hook and the last is cta;
+- each beat covers one thing; ids start at b1 and stay sequential.
+
+Content brief:
+${JSON.stringify(brief, null, 2)}
+
+${sourceBlock(source)}`
+      : `基于内容简报和长文，拆出 5-8 个情绪转折。
 输出 JSON：
 {
   "beats": [
@@ -269,7 +381,7 @@ ${JSON.stringify(brief, null, 2)}
 
 ${sourceBlock(source)}`
 
-  const json = await requestJson(ctx, prompt, 1600, '情绪曲线')
+  const json = await requestJson(ctx, prompt, 1600, '情绪曲线', { system: systemPrompt(ctx) })
   const used = new Set<string>()
   const beats = asArray(json.beats, 'beats')
     .slice(0, MAX_PAGES)
@@ -295,7 +407,29 @@ export async function generatePagePlan(ctx: ScriptContext, beats: StoryBeat[]): 
     throw new AppError({ kind: 'validation', message: '先生成情绪曲线' })
   }
 
-  const prompt = `把情绪转折映射成页面。页数由内容决定，${MIN_PAGES}-${MAX_PAGES} 页；不要为了凑页数，也不要把多个转折硬塞进一页。
+  const prompt =
+    ctx.language === 'en'
+      ? `Map the emotional beats to pages. The page count depends on the content, ${MIN_PAGES}-${MAX_PAGES} pages; do not pad pages or force multiple beats into one page.
+Output JSON:
+{
+  "pages": [
+    {
+      "id": "p1",
+      "beatIds": ["b1"],
+      "title": "page theme, max 16 words",
+      "goal": "what this page achieves, max 30 words"
+    }
+  ]
+}
+Requirements:
+- ids start at p1 and stay sequential;
+- beatIds must come from the given beats;
+- cover every beat;
+- choose the page count from the number of beats and content density, at least ${MIN_PAGES} and at most ${MAX_PAGES} pages.
+
+Emotional beats:
+${JSON.stringify(beats, null, 2)}`
+      : `把情绪转折映射成页面。页数由内容决定，${MIN_PAGES}-${MAX_PAGES} 页；不要为了凑页数，也不要把多个转折硬塞进一页。
 输出 JSON：
 {
   "pages": [
@@ -316,7 +450,7 @@ export async function generatePagePlan(ctx: ScriptContext, beats: StoryBeat[]): 
 情绪曲线：
 ${JSON.stringify(beats, null, 2)}`
 
-  const json = await requestJson(ctx, prompt, 1800, '页面规划')
+  const json = await requestJson(ctx, prompt, 1800, '页面规划', { system: systemPrompt(ctx) })
   const used = new Set<string>()
   const beatIds = new Set(beats.map((beat) => beat.id))
   const fallbackBeatId = beats[0]?.id ?? ''
@@ -359,7 +493,11 @@ export async function generateStoryboard(
   }
 
   const castLine =
-    castNames.length > 0 ? `- 本项目的角色：${castNames.join('、')}。scene 里用角色名指代，不要只写“主角”。` : ''
+    castNames.length > 0
+      ? ctx.language === 'en'
+        ? `- Characters in this project: ${castNames.join(', ')}. Use their names in scene; do not write "the protagonist".`
+        : `- 本项目的角色：${castNames.join('、')}。scene 里用角色名指代，不要只写“主角”。`
+      : ''
   const chunks = chunkPagePlan(pagePlan, 3)
   const results: StoryboardPage[][] = []
   let cursor = 0
@@ -368,7 +506,55 @@ export async function generateStoryboard(
     const startPage = cursor + 1
     cursor += chunk.length
     const endPage = cursor
-    const prompt = `为第 ${startPage}-${endPage} 页写 2 格分镜，只写这 ${chunk.length} 页，不要写其他页。标题会后期叠加在图上，所以画面里不要出现任何文字。
+    const prompt =
+      ctx.language === 'en'
+        ? `Write a 2-panel storyboard for pages ${startPage}-${endPage}. Only write these ${chunk.length} pages, no other pages. Headlines are overlaid after rendering, so the artwork must contain no text.
+Output JSON:
+{
+  "pages": [
+    {
+      "pageId": "p1",
+      "panels": [
+        {
+          "headline": "on-image headline, max 12 words; use [[ ]] for orange emphasis",
+          "action": "body action in this panel: center of gravity, hands, props; make it readable",
+          "expression": "facial expression: eyes, brows, mouth; be specific",
+          "scene": "environment and context: where, what surrounds them; no text, speech bubbles, or watermarks",
+          "shot": "shot and camera, e.g. 3/4 medium shot, low-angle full body",
+          "composition": "composition and negative space, e.g. subject left, 30% top space for the title",
+          "props": "key props in this panel"
+        },
+        {
+          "headline": "second panel headline",
+          "action": "second panel action",
+          "expression": "second panel expression",
+          "scene": "second panel scene",
+          "shot": "second panel shot",
+          "composition": "second panel composition",
+          "props": "second panel props"
+        }
+      ]
+    }
+  ]
+}
+Requirements:
+- exactly 2 panels per page;
+- pageId must come from this page plan;
+- headline is a short phrase, no explanation;
+- action and expression must respond to the headline; avoid generic poses like "standing" or "looking at the camera";
+- give the pose a clear center of gravity and visible hands; keep hands out of sleeves; use 3/4 angles or mid-action; avoid symmetrical standing;
+- keep each field short: action <= 40 words, expression <= 30 words, scene <= 60 words, shot <= 20 words, composition <= 40 words, props <= 20 words;
+- scene only describes the environment, no dialogue;
+${castLine}
+
+Page plan for this batch (only these pages):
+${JSON.stringify(chunk, null, 2)}
+
+Emotional beats:
+${JSON.stringify(beats, null, 2)}
+
+${sourceBlock(source)}`
+        : `为第 ${startPage}-${endPage} 页写 2 格分镜，只写这 ${chunk.length} 页，不要写其他页。标题会后期叠加在图上，所以画面里不要出现任何文字。
 输出 JSON：
 {
   "pages": [
@@ -417,7 +603,11 @@ ${sourceBlock(source)}`
 
     const json = await requestJson(ctx, prompt, 3200, `分镜 ${index + 1}/${chunks.length}`, {
       maxMaxTokens: 8000,
-      retryPrompt: '只输出完整 JSON；每页两格，headline/action/expression/scene 都不能为空，不要省略任何页。',
+      system: systemPrompt(ctx),
+      retryPrompt:
+        ctx.language === 'en'
+          ? 'Output complete JSON only; exactly two panels per page; headline/action/expression/scene must not be empty; do not skip pages.'
+          : '只输出完整 JSON；每页两格，headline/action/expression/scene 都不能为空，不要省略任何页。',
       validate: (data) => {
         const missing = missingStoryboardPanels(data.pages, chunk)
         if (missing.length > 0) {
@@ -696,6 +886,8 @@ export interface PublishMetaInput {
   beats: StoryBeat[]
   storyboard: StoryboardPage[]
   tone?: string
+  /** 项目级账号定位、目标人群和搜索词。 */
+  distribution?: ComicDistribution
 }
 
 export interface GeneratedPublishMeta {
@@ -704,8 +896,22 @@ export interface GeneratedPublishMeta {
   tags: string[]
 }
 
-function cleanTag(value: string): string {
-  return value.trim().replace(/^#+/, '').replace(/\s+/g, '').slice(0, 24)
+function cleanTag(value: string, language: ContentLanguage = 'zh'): string {
+  const tag = value.trim().replace(/^#+/, '').replace(/\s+/g, '').slice(0, 24)
+  return language === 'en' ? tag.toLowerCase() : tag
+}
+
+const TONE_EN: Record<string, string> = {
+  '保留原笔记的摆烂/丧萌感': 'keep the original note’s tired, self-deprecating, quietly cute tone',
+  '更丧、更自嘲': 'more tired and self-deprecating',
+  '更暖、更治愈': 'warmer and more comforting',
+  '更犀利、更有反转': 'sharper, with a stronger twist',
+}
+
+function toneText(tone: string | undefined, language: ContentLanguage = 'zh'): string {
+  const value = tone?.trim() || '保留原笔记的摆烂/丧萌感'
+  if (language !== 'en') return value
+  return TONE_EN[value] ?? 'keep the original note’s tired, self-deprecating, quietly cute tone'
 }
 
 /** 从长文/简报/分镜生成小红书发布标题、正文和标签。 */
@@ -713,23 +919,65 @@ export async function generatePublishMeta(ctx: ScriptContext, input: PublishMeta
   const headlines = input.storyboard
     .flatMap((page) => page.panels.map((panel) => panel.headline.trim()).filter(Boolean))
     .join('\n')
+  const language = ctx.language ?? 'zh'
+  const limits = publishLimits(language)
   const noteLine = input.note
-    ? `笔记原标题：${input.note.title || '无'}\n笔记原正文：${input.note.desc || '无'}\n笔记原标签：${(input.note.tags ?? []).join('、') || '无'}`
-    : '没有笔记元数据，按长文和分镜写。'
+    ? language === 'en'
+      ? `Original note title: ${input.note.title || 'none'}\nOriginal note body: ${input.note.desc || 'none'}\nOriginal note tags: ${(input.note.tags ?? []).join(', ') || 'none'}`
+      : `笔记原标题：${input.note.title || '无'}\n笔记原正文：${input.note.desc || '无'}\n笔记原标签：${(input.note.tags ?? []).join('、') || '无'}`
+    : language === 'en'
+      ? 'No note metadata; write from the long text and storyboard.'
+      : '没有笔记元数据，按长文和分镜写。'
 
-  const prompt = `你是小红书内容编辑。根据长文、简报和分镜标题，写一条可以直接发布的笔记元数据。
+  const prompt =
+    language === 'en'
+      ? `You are a Xiaohongshu-style content editor. Write publishable note metadata from the long text, content brief, and storyboard headlines.
+Output JSON:
+{
+  "title": "note title, max ${limits.title} characters, with a hook, no Markdown",
+  "caption": "note body, max ${limits.caption} characters, keep the source facts and emotion, use paragraphs, emoji allowed; do not invent details",
+  "tags": ["5-10 tags without #, arranged as 2 broad + 3 scene + 2 long-tail tags"]
+}
+Requirements:
+- title and caption must describe the same story as the storyboard headlines;
+- the title must contain at least one audience or scene keyword;
+- the first two lines of the caption must hook readers and naturally include 2-3 target search terms;
+- end the caption with one concrete question to invite comments;
+- no off-platform calls like "click the link" or "follow me";
+- tone: ${toneText(input.tone, language)};
+- output JSON only, no explanation.
+${distributionBlock(input.distribution, language)}
+${noteLine}
+
+Content brief:
+${JSON.stringify(input.brief, null, 2)}
+
+Emotional beats:
+${JSON.stringify(input.beats, null, 2)}
+
+Storyboard headlines:
+${headlines || 'none'}
+
+Long text:
+"""
+${input.source.slice(0, 12000)}
+"""`
+      : `你是小红书内容编辑。根据长文、简报和分镜标题，写一条可以直接发布的笔记元数据。
 输出 JSON：
 {
-  "title": "笔记标题，不超过 ${MAX_NOTE_TITLE} 字，有钩子，不要 Markdown",
-  "caption": "笔记正文，不超过 ${MAX_NOTE_CAPTION} 字，保留原文事实和情绪，分段，可以用 emoji；不要编造原文没有的信息",
-  "tags": ["5-10 个标签，不带 #，混合宽泛和精准标签"]
+  "title": "笔记标题，不超过 ${limits.title} 字，有钩子，不要 Markdown",
+  "caption": "笔记正文，不超过 ${limits.caption} 字，保留原文事实和情绪，分段，可以用 emoji；不要编造原文没有的信息",
+  "tags": ["5-10 个标签，不带 #，按 2 个大词 + 3 个场景词 + 2 个长尾词排列"]
 }
 要求：
 - 标题和正文必须和分镜标题讲的是同一件事；
+- 标题必须包含至少一个人群词或场景词；
+- 正文前两行是钩子，自然出现 2-3 个目标搜索词；
+- 正文结尾用一句具体问题引导评论；
 - 正文不要写“点击链接”“关注我”等平台外导流；
-- 语气：${input.tone || '保留原笔记的摆烂/丧萌感'}；
+- 语气：${toneText(input.tone, language)}；
 - 只输出 JSON，不要解释。
-
+${distributionBlock(input.distribution, language)}
 ${noteLine}
 
 内容简报：
@@ -746,18 +994,20 @@ ${headlines || '无'}
 ${input.source.slice(0, 12000)}
 """`
 
-  const json = await requestJson(ctx, prompt, 2200, '发布文案')
+  const json = await requestJson(ctx, prompt, 2200, '发布文案', { system: systemPrompt(ctx) })
   const rawTags = Array.isArray(json.tags) ? asStringArray(json.tags, 'tags', MAX_NOTE_TAGS * 2) : []
-  const tags = [...new Set([...rawTags, ...(input.note?.tags ?? [])].map(cleanTag).filter(Boolean))].slice(
-    0,
-    MAX_NOTE_TAGS,
-  )
+  const preferredTags = input.distribution?.searchTerms ?? []
+  const tags = [
+    ...new Set(
+      [...preferredTags, ...rawTags, ...(input.note?.tags ?? [])].map((tag) => cleanTag(tag, language)).filter(Boolean),
+    ),
+  ].slice(0, MAX_NOTE_TAGS)
   const title =
-    asOptionalString(json.title, MAX_NOTE_TITLE).slice(0, MAX_NOTE_TITLE) ||
-    (input.note?.title ?? '').trim().slice(0, MAX_NOTE_TITLE)
+    asOptionalString(json.title, limits.title).slice(0, limits.title) ||
+    (input.note?.title ?? '').trim().slice(0, limits.title)
   const caption =
-    asOptionalString(json.caption, MAX_NOTE_CAPTION).slice(0, MAX_NOTE_CAPTION) ||
-    (input.note?.desc ?? '').trim().slice(0, MAX_NOTE_CAPTION)
+    asOptionalString(json.caption, limits.caption).slice(0, limits.caption) ||
+    (input.note?.desc ?? '').trim().slice(0, limits.caption)
 
   if (!title) {
     throw new AppError({ kind: 'validation', message: '发布标题为空，请手动填写或重新生成' })

@@ -126,6 +126,19 @@ function basicSection(draft: ComicDraft, projectName: string): DoneInfoSection |
   ])
 }
 
+function distributionSection(draft: ComicDraft): DoneInfoSection | null {
+  const distribution = draft.distribution
+  if (!distribution) return null
+  return section('distribution', '分发设置', [
+    entry(null, [
+      field('账号定位', distribution.persona),
+      field('目标人群', distribution.audience),
+      field('目标搜索词', distribution.searchTerms.join('、')),
+      field('互动问题', distribution.interactionPrompt),
+    ]),
+  ])
+}
+
 function castSection(draft: ComicDraft): DoneInfoSection | null {
   return section(
     'cast',
@@ -159,6 +172,7 @@ function sourceSection(draft: ComicDraft): DoneInfoSection | null {
 function briefSection(draft: ComicDraft): DoneInfoSection | null {
   const brief = draft.script.brief
   if (!brief) return null
+  const distribution = brief.distribution
   return section('brief', '内容简报', [
     entry(null, [
       field('核心观点', brief.claim),
@@ -166,6 +180,11 @@ function briefSection(draft: ComicDraft): DoneInfoSection | null {
       field('情绪', brief.emotion),
       field('行动', brief.action),
       field('关键词', brief.keywords.join('、')),
+      field('人群词', distribution?.audienceKeywords.join('、')),
+      field('场景词', distribution?.sceneKeywords.join('、')),
+      field('品类词', distribution?.categoryKeywords.join('、')),
+      field('争议点', distribution?.tension),
+      field('互动问题', distribution?.interactionQuestion),
     ]),
   ])
 }
@@ -291,6 +310,7 @@ export function buildPublishClipboard(draft: ComicDraft): PublishClipboard {
 export function buildComicDoneInfo(draft: ComicDraft, projectName: string): ComicDoneInfo {
   const sections = [
     basicSection(draft, projectName),
+    distributionSection(draft),
     castSection(draft),
     sourceSection(draft),
     briefSection(draft),
