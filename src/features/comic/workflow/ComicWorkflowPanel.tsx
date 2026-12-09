@@ -47,6 +47,7 @@ import {
 } from '../storyboardQa'
 import { reviewStoryboard } from '../storyboardReview'
 import { useComicImage } from '../useComicImage'
+import { ComicDoneInfo } from './ComicDoneInfo'
 import { ComicWorkflowCanvas } from './ComicWorkflowCanvas'
 import {
   COMIC_NODE_IDS,
@@ -1241,7 +1242,7 @@ export function ComicWorkflowPanel({
       case 'done':
         return (
           <div className="space-y-3">
-            <p className="text-xs text-ink-2">流程完成。可以回到发布页再改文案或重新导出。</p>
+            <p className="text-xs text-ink-2">流程完成。下面汇总项目的全部文字信息，可整段复制。</p>
             <Button
               size="sm"
               variant="primary"
@@ -1250,6 +1251,7 @@ export function ComicWorkflowPanel({
             >
               打开发布页
             </Button>
+            <ComicDoneInfo draft={draft} projectName={projectName} />
           </div>
         )
     }

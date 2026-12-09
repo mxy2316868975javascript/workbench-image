@@ -130,24 +130,59 @@ function drawPlaceholder(
   ctx.restore()
 }
 
+/** 中文行首禁则：这些标点不能出现在折行后的行首。 */
+const NO_LINE_START = new Set(Array.from('，。、；：！？）】」』…—·'))
+
+/** 先按标点切成小句，断行只发生在标点之后；小句本身超宽时再按字符硬切。 */
 function wrapTitleLines(ctx: CanvasRenderingContext2D, lines: TitleLine[], maxWidth: number): TitleLine[] {
   const wrapped: TitleLine[] = []
   for (const line of lines) {
-    let current: TitleSegment[] = []
-    let width = 0
+    const atoms: TitleSegment[][] = []
+    let atom: TitleSegment[] = []
     for (const segment of line) {
       for (const char of Array.from(segment.text)) {
-        const charWidth = ctx.measureText(char).width
-        if (current.length > 0 && width + charWidth > maxWidth) {
-          wrapped.push(current)
-          current = []
-          width = 0
+        atom.push({ text: char, accent: segment.accent })
+        if (NO_LINE_START.has(char)) {
+          atoms.push(atom)
+          atom = []
         }
-        current.push({ text: char, accent: segment.accent })
+      }
+    }
+    if (atom.length > 0) atoms.push(atom)
+
+    let current: TitleSegment[] = []
+    let width = 0
+    const flush = () => {
+      if (current.length === 0) return
+      wrapped.push(current)
+      current = []
+      width = 0
+    }
+
+    for (const item of atoms) {
+      const itemWidth = item.reduce((sum, segment) => sum + ctx.measureText(segment.text).width, 0)
+      const last = item[item.length - 1]
+      // 标点允许悬挂在行尾，避免为了一个逗号把整句挤到下一行。
+      const hanging = last && NO_LINE_START.has(last.text) ? ctx.measureText(last.text).width : 0
+      if (current.length > 0 && width + itemWidth > maxWidth && width + itemWidth - hanging > maxWidth) {
+        flush()
+      }
+      if (itemWidth <= maxWidth) {
+        current.push(...item)
+        width += itemWidth
+        continue
+      }
+      for (const segment of item) {
+        const charWidth = ctx.measureText(segment.text).width
+        if (current.length > 0 && width + charWidth > maxWidth) {
+          const canHang = NO_LINE_START.has(segment.text) && width <= maxWidth
+          if (!canHang) flush()
+        }
+        current.push(segment)
         width += charWidth
       }
     }
-    if (current.length > 0) wrapped.push(current)
+    flush()
   }
   return wrapped
 }
@@ -307,18 +342,135 @@ export function renderComicCover(
   ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT)
   drawCover(ctx, image, 0, 0, PAGE_WIDTH, PAGE_HEIGHT)
 
-  const bandHeight = 430
-  ctx.save()
-  ctx.fillStyle = 'rgba(250, 246, 236, 0.93)'
-  ctx.fillRect(0, 0, PAGE_WIDTH, bandHeight)
-  drawTitle(ctx, 60, 40, PAGE_WIDTH - 120, 340, title, fontFamily, palette)
-  ctx.restore()
+  const layout = layoutCoverTitle(ctx, title, fontFamily, PAGE_WIDTH)
+  const bandHeight = layout?.bandHeight ?? 260
+  drawCoverBand(ctx, bandHeight, palette.paper)
+  if (layout) drawCoverTitle(ctx, layout, fontFamily, palette)
 
   ctx.save()
   roundRectPath(ctx, 14, 14, PAGE_WIDTH - 28, PAGE_HEIGHT - 28, 26)
   ctx.lineWidth = OUTER_BORDER
   ctx.strokeStyle = palette.outerBorder
   ctx.stroke()
+  ctx.restore()
+}
+
+/** 标题带底部渐隐高度；带子不要直接切在图片上。 */
+const COVER_BAND_FADE = 56
+
+interface CoverTitleLayout {
+  lines: TitleLine[]
+  fontSize: number
+  lineHeight: number
+  bandHeight: number
+  top: number
+}
+
+/** #rrggbb -> rgba；不是纯 hex 时回退原色。 */
+function withAlpha(color: string, alpha: number): string {
+  const match = /^#([0-9a-f]{6})$/i.exec(color.trim())
+  const hex = match?.[1]
+  if (!hex) return color
+  const value = Number.parseInt(hex, 16)
+  return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${alpha})`
+}
+
+/** 按标题行数与可用高度共同决定字号和带高，避免一行标题留下大片空白或长标题被裁。 */
+function layoutCoverTitle(
+  ctx: CanvasRenderingContext2D,
+  title: string,
+  fontFamily: string,
+  pageWidth: number,
+): CoverTitleLayout | null {
+  const sourceLines = parseTitle(title)
+  if (sourceLines.length === 0) return null
+
+  const font = titleFontStack(fontFamily)
+  const maxWidth = pageWidth - 144
+  let fontSize = 96
+  let lines = sourceLines
+  let lineHeight = Math.round(fontSize * 1.16)
+  let singleLine = false
+
+  // 短标题优先用较大字号排成单行，不要为了铺满宽度硬折出孤字。
+  for (let size = 96; size >= 64; size -= 4) {
+    ctx.font = `${size}px ${font}`
+    const wrapped = wrapTitleLines(ctx, sourceLines, maxWidth)
+    if (wrapped.length === sourceLines.length) {
+      fontSize = size
+      lines = wrapped
+      lineHeight = Math.round(size * 1.16)
+      singleLine = true
+      break
+    }
+  }
+
+  if (!singleLine) {
+    for (let size = 96; size >= 48; size -= 4) {
+      ctx.font = `${size}px ${font}`
+      const wrapped = wrapTitleLines(ctx, sourceLines, maxWidth)
+      const height = Math.round(size * 1.16)
+      const lastLine = wrapped[wrapped.length - 1] ?? []
+      const lastChars = lastLine.reduce((sum, segment) => sum + Array.from(segment.text).length, 0)
+      fontSize = size
+      lines = wrapped
+      lineHeight = height
+      // 最后一行至少四个字，避免“大运未到，先垫桌 / 脚”这种孤尾。
+      if (wrapped.length <= 3 && wrapped.length * height + 120 <= 420 && lastChars >= 4) break
+    }
+  }
+
+  ctx.font = `${fontSize}px ${font}`
+  const bandHeight = Math.max(260, Math.min(420, lines.length * lineHeight + 120))
+  const visualHeight = bandHeight - COVER_BAND_FADE / 2
+  const top = Math.max(64, Math.round((visualHeight - lines.length * lineHeight) / 2))
+  return { lines, fontSize, lineHeight, bandHeight, top }
+}
+
+function drawCoverBand(ctx: CanvasRenderingContext2D, bandHeight: number, paper: string): void {
+  ctx.save()
+  ctx.fillStyle = withAlpha(paper, 0.94)
+  ctx.fillRect(0, 0, PAGE_WIDTH, bandHeight - COVER_BAND_FADE / 2)
+
+  const fade = ctx.createLinearGradient(0, bandHeight - COVER_BAND_FADE, 0, bandHeight + COVER_BAND_FADE / 2)
+  fade.addColorStop(0, withAlpha(paper, 0.94))
+  fade.addColorStop(1, withAlpha(paper, 0))
+  ctx.fillStyle = fade
+  ctx.fillRect(0, bandHeight - COVER_BAND_FADE, PAGE_WIDTH, COVER_BAND_FADE * 1.5)
+  ctx.restore()
+}
+
+function drawCoverTitle(
+  ctx: CanvasRenderingContext2D,
+  layout: CoverTitleLayout,
+  fontFamily: string,
+  theme: ResolvedTheme,
+): void {
+  const font = titleFontStack(fontFamily)
+  const x = 72
+  const width = PAGE_WIDTH - x * 2
+  const strokeWidth = Math.max(4, Math.round(layout.fontSize * 0.075))
+
+  ctx.save()
+  ctx.font = `${layout.fontSize}px ${font}`
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'top'
+  ctx.lineJoin = 'round'
+
+  layout.lines.forEach((line, lineIndex) => {
+    const totalWidth = line.reduce((sum, segment) => sum + ctx.measureText(segment.text).width, 0)
+    let cursorX = x + (width - totalWidth) / 2
+    const lineY = layout.top + lineIndex * layout.lineHeight
+    for (const segment of line) {
+      ctx.lineWidth = strokeWidth
+      ctx.strokeStyle = theme.titleStroke
+      ctx.strokeText(segment.text, cursorX, lineY)
+      ctx.fillStyle = segment.accent ? theme.accentColor : theme.titleColor
+      ctx.fillText(segment.text, cursorX, lineY)
+      cursorX += ctx.measureText(segment.text).width
+    }
+  })
+
   ctx.restore()
 }
 

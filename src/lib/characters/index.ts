@@ -17,6 +17,21 @@ export {
   TWIN_TAILS_PRESET_ID,
 } from './builtinCharacters'
 export {
+  type CalibrateDeps,
+  type CalibrateGenerateInput,
+  type CalibrateInput,
+  type CalibrateRepairInput,
+  type CalibrateResult,
+  type CalibrateScore,
+  type CalibrateScoreInput,
+  type CalibrateTrial,
+  calibrateCharacter,
+  DEFAULT_CALIBRATE_ROUNDS,
+  DEFAULT_CALIBRATE_THRESHOLD,
+  MAX_CALIBRATE_ROUNDS,
+  TRIAL_SHOT_PROMPT,
+} from './calibrate'
+export {
   type CharacterShotInput,
   createCharacterShot,
   createDefaultShots,
@@ -63,6 +78,18 @@ export {
   PROMPT_STUDIO_GENERATION,
   type PromptStudioCardInput,
 } from './promptStudio'
+export {
+  applyRepair,
+  buildRepairCardPayload,
+  buildRepairPrompt,
+  type CharacterRepairInput,
+  type CharacterRepairResult,
+  parseRepairResult,
+  REPAIR_TEXT_MAX,
+  type RepairCharacterOptions,
+  type RepairTextField,
+  repairCard,
+} from './repair'
 export {
   deleteCharacter,
   deleteGeneratedImages,

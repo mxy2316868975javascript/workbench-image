@@ -2,6 +2,7 @@ import {
   Camera,
   Check,
   Copy,
+  Gauge,
   ImagePlus,
   Maximize2,
   Plus,
@@ -52,6 +53,7 @@ import { prepareImageBlob, prepareImageFile, REFERENCE_MAX_EDGE } from '@/lib/im
 import { useAppStore } from '@/store/appStore'
 import { characterChanges } from '../characterEditing'
 import type { ShotResult } from '../useShotGeneration'
+import { CalibrateDialog } from './CalibrateDialog'
 import { CharacterAssetEditor } from './CharacterAssetEditor'
 import { type AvailableReference, GenerationPanel } from './GenerationPanel'
 import { OptimizeCardDialog } from './OptimizeCardDialog'
@@ -122,6 +124,7 @@ export function CharacterEditor(props: CharacterEditorProps) {
   const [removedAssetImageIds, setRemovedAssetImageIds] = useState<string[]>([])
   const [assetImageUrls, setAssetImageUrls] = useState<Record<string, string>>({})
   const [optimizeOpen, setOptimizeOpen] = useState(false)
+  const [calibrateOpen, setCalibrateOpen] = useState(false)
   const [loadingImages, setLoadingImages] = useState(Boolean(card?.coverImageId || card?.referenceImageIds.length))
   const [imageError, setImageError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -150,6 +153,7 @@ export function CharacterEditor(props: CharacterEditorProps) {
   const normalized = useMemo(() => normalizeDraft(draft), [draft])
   const errors = useMemo(() => validateDraft(normalized, references.length), [normalized, references.length])
   const textConfigured = isEndpointConfigured(ENDPOINTS.text)
+  const imageConfigured = isEndpointConfigured(ENDPOINTS.image)
   const prompt = useMemo(() => {
     const shot = normalized.shots.find((item) => item.role === 'cover') ?? normalized.shots[0]
     return shot ? buildShotPrompt(normalized, shot) : ''
@@ -180,6 +184,14 @@ export function CharacterEditor(props: CharacterEditorProps) {
         : normalized,
     [importData, normalized],
   )
+  // 校准要出图、评分、改卡三件事同时可用；缺任何一项都不该让用户点进去空跑。
+  const calibrateHint = !textConfigured
+    ? '先在 .env 配置 VITE_TEXT_* 文本端点'
+    : !imageConfigured
+      ? '先在 .env 配置图片端点'
+      : availableReferences.length === 0
+        ? '至少需要一张封面或参考图才能对照评分'
+        : '反复试拍并评分，按问题修改角色卡'
 
   const changes = characterChanges(initial, normalized, {
     coverChanged: coverMode === 'replace' || (coverMode === 'remove' && Boolean(card?.coverImageId)),
@@ -833,6 +845,23 @@ export function CharacterEditor(props: CharacterEditorProps) {
             >
               AI 优化
             </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setCalibrateOpen(true)}
+              disabled={
+                saving ||
+                loadingImages ||
+                preparing ||
+                !textConfigured ||
+                !imageConfigured ||
+                availableReferences.length === 0
+              }
+              leftIcon={<Gauge className="h-3.5 w-3.5" />}
+              title={calibrateHint}
+            >
+              试拍校准
+            </Button>
           </div>
         </div>
 
@@ -1326,6 +1355,21 @@ export function CharacterEditor(props: CharacterEditorProps) {
             setDraft((previous) => ({ ...previous, ...patch }))
           }}
           onClose={() => setOptimizeOpen(false)}
+        />
+      ) : null}
+
+      {calibrateOpen ? (
+        <CalibrateDialog
+          draft={normalized}
+          references={availableReferences.map((item) => ({
+            id: item.id,
+            label: item.label,
+            dataUrl: item.dataUrl,
+          }))}
+          onApply={(next: CharacterDraft) => {
+            setDraft(next)
+          }}
+          onClose={() => setCalibrateOpen(false)}
         />
       ) : null}
     </Modal>
