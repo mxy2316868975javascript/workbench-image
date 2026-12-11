@@ -2,6 +2,7 @@ import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin, type ProxyOptions } from 'vite'
+import { linkMiddleware } from './scripts/link-extract.mjs'
 import { normalizeRelayTarget, resolveRelayPath } from './scripts/relay-path.mjs'
 import { xhsMiddleware } from './scripts/xhs-extract.mjs'
 
@@ -75,6 +76,19 @@ function xhsPlugin(): Plugin {
   }
 }
 
+/** 仅 dev/preview 存在：/api/link/* 起 ego-browser 任务抓小红书 / 抖音评论。 */
+function linkPlugin(): Plugin {
+  return {
+    name: 'workbench-link-extract',
+    configureServer(server) {
+      server.middlewares.use(linkMiddleware)
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(linkMiddleware)
+    },
+  }
+}
+
 /**
  * 中文字体包只为现代浏览器服务：@fontsource 的 CSS 同时声明 woff2 和 woff，
  * 构建时去掉 woff 回退，产物里的字体文件减半。
@@ -97,7 +111,7 @@ export default defineConfig(({ mode }) => {
   const proxy = buildRelayProxy(env)
 
   return {
-    plugins: [react(), tailwindcss(), xhsPlugin(), dropWoffFallback()],
+    plugins: [react(), tailwindcss(), xhsPlugin(), linkPlugin(), dropWoffFallback()],
     define: {
       __WORKBENCH_ENDPOINTS__: JSON.stringify(buildEndpoints(env)),
     },

@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, ExternalLink, Play, RefreshCw, RotateCcw, Square, Wand2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, Button, Field, Input, Modal, Select, Textarea } from '@/components/ui'
 import { Elapsed } from '@/components/workflow/Elapsed'
 import { SubstepTimeline } from '@/components/workflow/SubstepTimeline'
@@ -135,6 +135,9 @@ export interface ComicWorkflowPanelProps {
   onRunningChange?: (running: boolean, stop: () => void) => void
   focusNode?: ComicNodeId | null
   onFocusHandled?: () => void
+  /** 工作流页把项目切换和保存状态并入这一层 header，避免上下两层页头。 */
+  toolbarLeading?: ReactNode
+  toolbarStatus?: ReactNode
 }
 
 function emptyRun(): ComicNodeRun {
@@ -268,6 +271,8 @@ export function ComicWorkflowPanel({
   onRunningChange,
   focusNode,
   onFocusHandled,
+  toolbarLeading,
+  toolbarStatus,
 }: ComicWorkflowPanelProps) {
   const pushToast = useAppStore((state) => state.pushToast)
   const [selected, setSelected] = useState<ComicNodeId>('source')
@@ -1036,7 +1041,7 @@ export function ComicWorkflowPanel({
     setExporting(true)
     try {
       const exportedDraft = latest.current
-      const packages = await downloadXhsPackages(exportedDraft, exportedDraft.titleFont)
+      const packages = await downloadXhsPackages(exportedDraft)
       apply((current) => {
         let next = current
         for (const { language, result } of packages) {
@@ -1430,7 +1435,7 @@ export function ComicWorkflowPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-line bg-panel/80 px-4 py-3">
+      <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-line bg-panel/80 px-4 py-2.5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-semibold text-ink">漫画工作流</h2>
@@ -1466,6 +1471,7 @@ export function ComicWorkflowPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {toolbarLeading}
           {running ? (
             <Button size="sm" onClick={stop} leftIcon={<Square className="h-3.5 w-3.5" />}>
               停止
@@ -1499,10 +1505,11 @@ export function ComicWorkflowPanel({
           <Button size="sm" variant="ghost" onClick={reset} disabled={running}>
             重置流程状态
           </Button>
+          {toolbarStatus}
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+      <div data-app-scroll className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
         <div className="relative h-[440px] min-h-0 min-w-0 shrink-0 border-b border-line lg:h-auto lg:flex-1 lg:border-b-0">
           <ComicWorkflowCanvas nodes={nodes} selectedId={selected} onSelect={setSelected} active={active} />
         </div>

@@ -1,1 +1,0 @@
-export { PerlerPage } from './PerlerPage'

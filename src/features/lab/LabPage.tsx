@@ -100,7 +100,7 @@ export function LabPage() {
         <LabToolbar onRequestReset={() => setResetOpen(true)} saveState={saveState} saveError={saveError} />
         <FlowStatusStrip />
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+        <div data-app-scroll className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
           <div className="relative h-[440px] min-h-0 min-w-0 shrink-0 border-b border-line lg:h-auto lg:flex-1 lg:border-b-0">
             <WorkflowCanvas restored={restored} />
           </div>

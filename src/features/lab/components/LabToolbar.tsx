@@ -1,7 +1,7 @@
-import { ArrowRight, Play, RotateCcw, Sparkles, Square } from 'lucide-react'
+import { ArrowRight, FlaskConical, Play, RotateCcw, Sparkles, Square } from 'lucide-react'
 import { motion } from 'motion/react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Badge, Button } from '@/components/ui'
+import { Badge, Button, PageHeader } from '@/components/ui'
 import { Elapsed } from '@/components/workflow/Elapsed'
 import { cn } from '@/lib/cn'
 import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
@@ -49,26 +49,24 @@ export function LabToolbar({ onRequestReset, saveState, saveError }: LabToolbarP
           : 'empty'
 
   return (
-    <header className="shrink-0 border-b border-line bg-panel/80 px-4 py-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-base font-semibold text-ink">创作工作流</h1>
-            <Badge tone="accent">节点流程</Badge>
-            {saveState === 'failed' ? (
-              <span title={saveError ?? '保存到本机失败'}>
-                <Badge tone="danger">保存失败</Badge>
-              </span>
-            ) : saveState === 'saved' ? (
-              <Badge tone="muted">已存本机</Badge>
-            ) : null}
-            {!textConfigured ? <Badge tone="warn">文本模型未配置</Badge> : null}
-          </div>
-          <p className="mt-0.5 hidden text-[11px] text-ink-3 sm:block">
-            从小红书图文到两格分镜，按节点推进；点节点查看详情和子步骤。
-          </p>
-        </div>
-
+    <PageHeader
+      icon={<FlaskConical className="h-4 w-4" />}
+      title="创作工作流"
+      badges={
+        <>
+          <Badge tone="accent">节点流程</Badge>
+          {saveState === 'failed' ? (
+            <span title={saveError ?? '保存到本机失败'}>
+              <Badge tone="danger">保存失败</Badge>
+            </span>
+          ) : saveState === 'saved' ? (
+            <Badge tone="muted">已存本机</Badge>
+          ) : null}
+          {!textConfigured ? <Badge tone="warn">文本模型未配置</Badge> : null}
+        </>
+      }
+      description="从小红书图文到两格分镜，按节点推进；点节点查看详情和子步骤。"
+      actions={
         <div className="flex flex-wrap items-center gap-2">
           {state.running ? (
             <>
@@ -160,7 +158,7 @@ export function LabToolbar({ onRequestReset, saveState, saveError }: LabToolbarP
             已有项目 →
           </Link>
         </div>
-      </div>
-    </header>
+      }
+    />
   )
 }

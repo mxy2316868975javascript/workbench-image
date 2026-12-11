@@ -291,14 +291,8 @@ export function HomePage() {
       </section>
 
       <nav aria-label="创作工具" className="darkroom-tools">
-        <Link to="/posts">
-          图文工作台 <span>选题 · 画面 · 导出</span>
-        </Link>
         <Link to="/characters">
           角色资产库 <span>{characters === null ? '' : `${characters} 张`}</span>
-        </Link>
-        <Link to="/perler">
-          拼豆图纸 <span>原图 · 图纸 · 用色</span>
         </Link>
       </nav>
       {missing && <p className="darkroom-notice">{missing}模型尚未配置，仍可手动编辑。</p>}

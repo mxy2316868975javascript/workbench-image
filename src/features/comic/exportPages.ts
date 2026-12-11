@@ -246,7 +246,6 @@ export interface ExportedLanguagePackage {
 /** 双语导出：每种已有内容的语言各生成一个 ZIP；没有内容或未确认的语言直接报错。 */
 export async function downloadXhsPackages(
   draft: ComicDraft,
-  titleFont: TitleFontConfig,
   options: { onProgress?: (done: number, total: number) => void; languages?: ContentLanguage[] } = {},
 ): Promise<ExportedLanguagePackage[]> {
   const languages = options.languages ?? CONTENT_LANGUAGES
@@ -260,7 +259,7 @@ export async function downloadXhsPackages(
         message: language === 'en' ? '还没有英文内容，先切换到 English 生成一套' : '还没有中文内容',
       })
     }
-    const result = await exportXhsPackage(target, titleFont, { onProgress: options.onProgress })
+    const result = await exportXhsPackage(target, target.titleFont, { onProgress: options.onProgress })
     downloadBlob(result.blob, packageFilename(target.publish.title, new Date(), language))
     exported.push({ language, result })
   }

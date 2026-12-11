@@ -66,7 +66,7 @@ export function TitleFontPicker({ font, onChange }: TitleFontPickerProps) {
                 label="移除自定义字体"
                 onClick={() =>
                   onChange({
-                    family: 'zcool',
+                    family: 'mashan',
                     customName: null,
                     customFamily: null,
                     customDataUrl: null,
@@ -104,7 +104,7 @@ export function TitleFontPicker({ font, onChange }: TitleFontPickerProps) {
           className="min-w-0 truncate text-base text-ink"
           style={{ fontFamily: `"${titleFontFamily(font)}", "PingFang SC", sans-serif` }}
         >
-          越想摆脱越缠紧
+          {font.family === 'kalam' ? 'The day I stopped waiting' : '越想摆脱越缠紧'}
         </p>
       </div>
     </div>

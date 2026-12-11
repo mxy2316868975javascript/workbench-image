@@ -3,25 +3,14 @@ import type { CharacterCard, CharacterImageRecord } from '../characters/types'
 import { AppError, messageOf } from '../errors.ts'
 import type {
   ComicImageRecord,
-  ContentAssetRecord,
-  ContentImageRecord,
-  ContentPostRecord,
-  ContentTemplateRecord,
-  DrawGenerationRecord,
-  DrawImageRecord,
-  ExportPackageRecord,
   GenerationRecord,
   JobRecord,
   LabSessionImageRecord,
   LabSessionRecord,
-  PerlerProjectRecord,
-  PerlerSourceRecord,
+  LinkProjectRecord,
   ProjectDraftRecord,
   ProjectRecord,
-  QARecord,
   UsageDailyRecord,
-  WorkflowDefinitionRecord,
-  WorkflowRunRecord,
 } from './types'
 
 /**
@@ -33,6 +22,8 @@ import type {
  * v6 起每次升级都幂等补齐对象表和索引；打开连接后自检 schema，版本号已到但缺表/索引时自动升一版修复。
  * v7 加入拼豆作品与拼豆原图两张表。
  * v8 加入独立生图的生成记录与图片表。
+ * v9 加入链接拆解记录表。
+ * v10 移除图文、拼豆和独立生图模块，删除它们遗留的对象表。
  */
 export interface WorkbenchDB extends DBSchema {
   settings: {
@@ -106,100 +97,33 @@ export interface WorkbenchDB extends DBSchema {
     key: string
     value: LabSessionImageRecord
   }
-  contentPosts: {
+  linkProjects: {
     key: string
-    value: ContentPostRecord
+    value: LinkProjectRecord
     indexes: {
       'by-updated': number
-      'by-status': string
-      'by-workspace': string
-    }
-  }
-  contentImages: {
-    key: string
-    value: ContentImageRecord
-    indexes: {
-      'by-post': string
-      'by-page': string
-      'by-created': number
-    }
-  }
-  workflowDefinitions: {
-    key: string
-    value: WorkflowDefinitionRecord
-    indexes: {
-      'by-updated': number
-    }
-  }
-  workflowRuns: {
-    key: string
-    value: WorkflowRunRecord
-    indexes: {
-      'by-post': string
-      'by-workflow': string
-      'by-updated': number
-    }
-  }
-  contentTemplates: {
-    key: string
-    value: ContentTemplateRecord
-    indexes: {
-      'by-updated': number
-    }
-  }
-  contentAssets: {
-    key: string
-    value: ContentAssetRecord
-    indexes: {
-      'by-type': string
-      'by-updated': number
-    }
-  }
-  exportPackages: {
-    key: string
-    value: ExportPackageRecord
-    indexes: {
-      'by-post': string
-      'by-created': number
-    }
-  }
-  qaRecords: {
-    key: string
-    value: QARecord
-    indexes: {
-      'by-post': string
-      'by-updated': number
-    }
-  }
-  perlerProjects: {
-    key: string
-    value: PerlerProjectRecord
-    indexes: {
-      'by-updated': number
-    }
-  }
-  perlerSources: {
-    key: string
-    value: PerlerSourceRecord
-  }
-  drawGenerations: {
-    key: string
-    value: DrawGenerationRecord
-    indexes: {
-      'by-created': number
-    }
-  }
-  drawImages: {
-    key: string
-    value: DrawImageRecord
-    indexes: {
-      'by-generation': string
     }
   }
 }
 
 export const DB_NAME = 'workbench'
-export const DB_VERSION = 8
+export const DB_VERSION = 10
+
+/** v10 下线模块遗留的对象表；升级时物理删除，顺带释放其中图片占用的空间。 */
+const REMOVED_STORES = [
+  'contentPosts',
+  'contentImages',
+  'workflowDefinitions',
+  'workflowRuns',
+  'contentTemplates',
+  'contentAssets',
+  'exportPackages',
+  'qaRecords',
+  'perlerProjects',
+  'perlerSources',
+  'drawGenerations',
+  'drawImages',
+] as const
 
 type WorkbenchStoreName =
   | 'settings'
@@ -213,18 +137,7 @@ type WorkbenchStoreName =
   | 'usageDaily'
   | 'labSessions'
   | 'labSessionImages'
-  | 'contentPosts'
-  | 'contentImages'
-  | 'workflowDefinitions'
-  | 'workflowRuns'
-  | 'contentTemplates'
-  | 'contentAssets'
-  | 'exportPackages'
-  | 'qaRecords'
-  | 'perlerProjects'
-  | 'perlerSources'
-  | 'drawGenerations'
-  | 'drawImages'
+  | 'linkProjects'
 
 interface StoreSpec {
   name: WorkbenchStoreName
@@ -289,81 +202,9 @@ const STORE_SPECS: StoreSpec[] = [
   { name: 'labSessions', options: { keyPath: 'id' } },
   { name: 'labSessionImages', options: { keyPath: 'sessionId' } },
   {
-    name: 'contentPosts',
-    options: { keyPath: 'id' },
-    indexes: [
-      ['by-updated', 'updatedAt'],
-      ['by-status', 'status'],
-      ['by-workspace', 'workspaceId'],
-    ],
-  },
-  {
-    name: 'contentImages',
-    options: { keyPath: 'id' },
-    indexes: [
-      ['by-post', 'postId'],
-      ['by-page', 'pageId'],
-      ['by-created', 'createdAt'],
-    ],
-  },
-  {
-    name: 'workflowDefinitions',
+    name: 'linkProjects',
     options: { keyPath: 'id' },
     indexes: [['by-updated', 'updatedAt']],
-  },
-  {
-    name: 'workflowRuns',
-    options: { keyPath: 'id' },
-    indexes: [
-      ['by-post', 'postId'],
-      ['by-workflow', 'workflowId'],
-      ['by-updated', 'updatedAt'],
-    ],
-  },
-  {
-    name: 'contentTemplates',
-    options: { keyPath: 'id' },
-    indexes: [['by-updated', 'updatedAt']],
-  },
-  {
-    name: 'contentAssets',
-    options: { keyPath: 'id' },
-    indexes: [
-      ['by-type', 'type'],
-      ['by-updated', 'updatedAt'],
-    ],
-  },
-  {
-    name: 'exportPackages',
-    options: { keyPath: 'id' },
-    indexes: [
-      ['by-post', 'postId'],
-      ['by-created', 'createdAt'],
-    ],
-  },
-  {
-    name: 'qaRecords',
-    options: { keyPath: 'id' },
-    indexes: [
-      ['by-post', 'postId'],
-      ['by-updated', 'checkedAt'],
-    ],
-  },
-  {
-    name: 'perlerProjects',
-    options: { keyPath: 'id' },
-    indexes: [['by-updated', 'updatedAt']],
-  },
-  { name: 'perlerSources', options: { keyPath: 'projectId' } },
-  {
-    name: 'drawGenerations',
-    options: { keyPath: 'id' },
-    indexes: [['by-created', 'createdAt']],
-  },
-  {
-    name: 'drawImages',
-    options: { keyPath: 'id' },
-    indexes: [['by-generation', 'generationId']],
   },
 ]
 
@@ -411,12 +252,26 @@ export function listSchemaGaps(db: Pick<IDBPDatabase<WorkbenchDB>, 'objectStoreN
   return gaps
 }
 
+/** 下线模块的表名不在 WorkbenchDB 里，contains 的入参类型因此放宽。 */
+function hasStore(db: Pick<IDBPDatabase<WorkbenchDB>, 'objectStoreNames'>, name: string): boolean {
+  return (db.objectStoreNames as unknown as DOMStringList).contains(name)
+}
+
+/** 列出连接上仍然存在的已下线对象表，空数组表示没有遗留。导出给测试用。 */
+export function listRemovedStores(db: Pick<IDBPDatabase<WorkbenchDB>, 'objectStoreNames'>): string[] {
+  return REMOVED_STORES.filter((name) => hasStore(db, name))
+}
+
 function upgradeDatabase(
   db: IDBPDatabase<WorkbenchDB>,
   _oldVersion: number,
   _newVersion: number | null,
   tx: IDBPTransaction<WorkbenchDB, ArrayLike<WorkbenchStoreName>, 'versionchange'>,
 ): void {
+  const database = db as unknown as { deleteObjectStore: (name: string) => void }
+  for (const name of REMOVED_STORES) {
+    if (hasStore(db, name)) database.deleteObjectStore(name)
+  }
   // 所有升级都走幂等补齐：旧库可能缺表、缺索引，也可能是同源其他应用占用了同名库。
   // 不再按版本号逐个 createObjectStore，避免表已存在时抛 ConstraintError 中断升级。
   ensureSchema(db, tx)
@@ -482,10 +337,12 @@ async function openWithRepair(): Promise<IDBPDatabase<WorkbenchDB>> {
       db = await openDatabase()
     }
     const gaps = listSchemaGaps(db)
-    if (gaps.length === 0) return db
-    // 版本号已到但表或索引缺失：关闭连接，提一版让 upgrade 补齐。
+    const removed = listRemovedStores(db)
+    if (gaps.length === 0 && removed.length === 0) return db
+    // 版本号已到但表或索引缺失、或仍有下线模块的旧表：关闭连接，提一版让 upgrade 补齐/删除。
     const next = db.version + 1
-    console.warn(`[IndexedDB] 检测到缺失的表/索引（${gaps.join('、')}），升级到 v${next} 修复`)
+    const stale = [...gaps, ...removed.map((name) => `${name}（已下线）`)]
+    console.warn(`[IndexedDB] 检测到需要修复的 schema（${stale.join('、')}），升级到 v${next} 修复`)
     db.close()
     return await openDatabase(next)
   } catch (error) {

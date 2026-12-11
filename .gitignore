@@ -10,6 +10,7 @@ dist
 coverage
 *.log
 graphify-out
+.codegraph
 .v2c
 gui-test-screenshots/
 artifacts/

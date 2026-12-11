@@ -62,7 +62,7 @@ export interface ComicPanelTarget {
   panel: ComicPanelDraft
 }
 
-export type TitleFontFamily = 'zcool' | 'mashan' | 'custom'
+export type TitleFontFamily = 'zcool' | 'mashan' | 'kalam' | 'custom'
 
 export interface TitleFontConfig {
   family: TitleFontFamily
@@ -75,23 +75,30 @@ export interface TitleFontConfig {
 }
 
 export const TITLE_FONT_OPTIONS = [
-  { value: 'zcool', label: '站酷快乐体' },
   { value: 'mashan', label: '马善政毛笔楷书' },
+  { value: 'kalam', label: 'Kalam（英文手写）' },
+  { value: 'zcool', label: '站酷快乐体' },
   { value: 'custom', label: '自定义字体' },
 ] as const
 
 export const DEFAULT_TITLE_FONT: TitleFontConfig = {
-  family: 'zcool',
+  family: 'mashan',
   customName: null,
   customFamily: null,
   customDataUrl: null,
 }
 
-/** canvas 用的 CSS family；自定义字体没上传时回退站酷。 */
+/** canvas 用的 CSS family；自定义字体没上传时回退马善政。 */
 export function titleFontFamily(font: TitleFontConfig): string {
   if (font.family === 'mashan') return 'Ma Shan Zheng'
+  if (font.family === 'kalam') return 'Kalam'
   if (font.family === 'custom' && font.customFamily) return font.customFamily
   return 'ZCOOL KuaiLe'
+}
+
+/** 各语言的默认标题字体，用于切换语言时自动跟随。 */
+export function defaultTitleFontFamily(language: ContentLanguage): TitleFontFamily {
+  return language === 'en' ? 'kalam' : 'mashan'
 }
 
 export const BEAT_PURPOSES = [
@@ -775,7 +782,8 @@ function sanitizeScript(raw: unknown): ComicScript {
 
 function sanitizeTitleFont(raw: unknown): TitleFontConfig {
   const record = asRecord(raw)
-  const family = record?.family === 'mashan' || record?.family === 'custom' ? record.family : 'zcool'
+  const family =
+    record?.family === 'mashan' || record?.family === 'kalam' || record?.family === 'custom' ? record.family : 'zcool'
   const customName = readNullableString(record?.customName)
   const customFamily = readNullableString(record?.customFamily)
   const customDataUrl = readNullableString(record?.customDataUrl)
@@ -996,12 +1004,17 @@ export function switchContentLanguage(draft: ComicDraft, target: ContentLanguage
     },
   }
   const targetContent = localized[target]
+  const titleFont =
+    draft.titleFont.family === defaultTitleFontFamily(draft.contentLanguage)
+      ? { ...draft.titleFont, family: defaultTitleFontFamily(target) }
+      : draft.titleFont
 
   if (targetContent) {
     const nextLocalized = { ...localized }
     delete nextLocalized[target]
     return {
       ...draft,
+      titleFont,
       contentLanguage: target,
       localized: nextLocalized,
       script: { ...targetContent.script, source },
@@ -1012,6 +1025,7 @@ export function switchContentLanguage(draft: ComicDraft, target: ContentLanguage
 
   return {
     ...draft,
+    titleFont,
     contentLanguage: target,
     localized,
     script: emptyScript(source),
@@ -1025,8 +1039,13 @@ export function comicDraftForLanguage(draft: ComicDraft, language: ContentLangua
   if (draft.contentLanguage === language) return draft
   const content = draft.localized[language]
   if (!content) return null
+  const titleFont =
+    draft.titleFont.family === defaultTitleFontFamily(draft.contentLanguage)
+      ? { ...draft.titleFont, family: defaultTitleFontFamily(language) }
+      : draft.titleFont
   return {
     ...draft,
+    titleFont,
     contentLanguage: language,
     script: { ...content.script, source: draft.script.source },
     publish: content.publish,

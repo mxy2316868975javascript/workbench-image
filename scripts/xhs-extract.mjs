@@ -146,7 +146,63 @@ export function parseXhsHtml(html) {
   }
 }
 
-async function fetchHtml(startUrl) {
+/** 从分享页 HTML 里读互动数和发布时间；读不到就返回 null，交给页面 DOM 兜底。 */
+export function parseXhsStats(html) {
+  const text = html.replace(/&quot;/g, '"')
+  const read = (key) => {
+    const match = text.match(new RegExp(`"${key}":"?(\\d{1,12})"?`))
+    return match ? Number(match[1]) : null
+  }
+  const timeMatch = text.match(/"time":(\d{13})/)
+  return {
+    likes: read('likedCount'),
+    collects: read('collectedCount'),
+    comments: read('commentCount'),
+    shares: read('shareCount'),
+    publishedAt: timeMatch ? new Date(Number(timeMatch[1])).toISOString() : '',
+  }
+}
+
+/**
+ * 只取元数据，不强制有图；默认只下载前 4 张给视觉分析。
+ * 角色卡/漫画仍走 extractXhsNote，保证旧调用行为不变。
+ */
+export async function extractXhsMeta(inputUrl, options = {}) {
+  const parsed = assertAllowedUrl(inputUrl)
+  const key = parsed.toString()
+
+  let { html, finalUrl } = await fetchHtml(key)
+  let note = parseXhsHtml(html)
+
+  if (!note.title && note.imageUrls.length === 0) {
+    const egoHtml = await fetchHtmlWithEgo(key)
+    if (egoHtml) {
+      html = egoHtml
+      note = parseXhsHtml(html)
+    }
+  }
+
+  if (!note.title && note.imageUrls.length === 0) {
+    throw new Error('没有读到笔记内容，可能需要登录或链接已过期')
+  }
+
+  const topImages = Number.isFinite(options.topImages) ? Math.max(0, Math.min(18, options.topImages)) : 4
+  const images = topImages > 0 ? await downloadImages(note.imageUrls.slice(0, topImages)) : []
+
+  return {
+    url: key,
+    resolvedUrl: finalUrl,
+    title: note.title,
+    desc: note.desc,
+    author: note.author,
+    tags: note.tags,
+    imageUrls: note.imageUrls,
+    images,
+    stats: parseXhsStats(html),
+  }
+}
+
+export async function fetchHtml(startUrl) {
   let current = assertAllowedUrl(startUrl).toString()
 
   for (let hop = 0; hop < 5; hop += 1) {
@@ -202,7 +258,8 @@ await task.finish({ keep: [] });
           return
         }
 
-        const line = stdout
+        // ego-browser 的 console.log 走 stderr，这里两路都找。
+        const line = `${stdout}\n${stderr}`
           .split('\n')
           .reverse()
           .find((item) => item.startsWith('__XHS_HTML__'))
@@ -223,7 +280,7 @@ await task.finish({ keep: [] });
   })
 }
 
-async function downloadImages(urls) {
+export async function downloadImages(urls) {
   const results = await Promise.allSettled(
     urls.map(async (rawUrl) => {
       const url = rawUrl.replace(/^http:/, 'https:')

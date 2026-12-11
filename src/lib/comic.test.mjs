@@ -7,6 +7,7 @@ import {
   comicDraftForLanguage,
   createDefaultComicDraft,
   createPageDraft,
+  defaultTitleFontFamily,
   isExportCurrent,
   isQaConfirmed,
   pagesFromStoryboard,
@@ -17,6 +18,7 @@ import {
   remapComicDraftImageIds,
   sanitizeComicDraft,
   switchContentLanguage,
+  titleFontFamily,
 } from './comic.ts'
 
 test('v1 draft gains a cast, project style, image options and panel ids', () => {
@@ -517,4 +519,51 @@ test('简报保留分发关键词', () => {
   assert.ok(draft)
   assert.deepEqual(draft.script.brief?.distribution?.audienceKeywords, ['打工人'])
   assert.equal(draft.script.brief?.distribution?.interactionQuestion, '你最近一次想摆烂是什么时候？')
+})
+
+test('新项目默认中文马善政，切英文自动用 Kalam', () => {
+  const draft = createDefaultComicDraft()
+  assert.equal(draft.titleFont.family, 'mashan')
+
+  const en = switchContentLanguage(draft, 'en')
+  assert.equal(en.titleFont.family, 'kalam')
+
+  const zh = switchContentLanguage(en, 'zh')
+  assert.equal(zh.titleFont.family, 'mashan')
+})
+
+test('手动选过的字体切语言时保留', () => {
+  const draft = createDefaultComicDraft()
+  draft.titleFont = { ...draft.titleFont, family: 'zcool' }
+
+  const en = switchContentLanguage(draft, 'en')
+  assert.equal(en.titleFont.family, 'zcool')
+
+  const zh = switchContentLanguage(en, 'zh')
+  assert.equal(zh.titleFont.family, 'zcool')
+})
+
+test('Kalam 映射、默认值与清洗', () => {
+  assert.equal(defaultTitleFontFamily('en'), 'kalam')
+  assert.equal(defaultTitleFontFamily('zh'), 'mashan')
+  assert.equal(titleFontFamily({ family: 'kalam', customName: null, customFamily: null, customDataUrl: null }), 'Kalam')
+
+  const draft = sanitizeComicDraft({ version: 3, titleFont: { family: 'kalam' } })
+  assert.ok(draft)
+  assert.equal(draft.titleFont.family, 'kalam')
+
+  const legacy = sanitizeComicDraft({ version: 3 })
+  assert.ok(legacy)
+  assert.equal(legacy.titleFont.family, 'zcool')
+})
+
+test('导出非当前语言时字体跟随目标语言', () => {
+  const draft = createDefaultComicDraft()
+  const en = switchContentLanguage(draft, 'en')
+  en.publish.title = 'English title'
+  const zh = switchContentLanguage(en, 'zh')
+
+  assert.equal(zh.titleFont.family, 'mashan')
+  assert.equal(comicDraftForLanguage(zh, 'en')?.titleFont.family, 'kalam')
+  assert.equal(comicDraftForLanguage(zh, 'zh')?.titleFont.family, 'mashan')
 })

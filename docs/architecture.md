@@ -18,13 +18,9 @@ main.tsx
       └─ AppShell         AppRail + Outlet + ActivityPanel + StatusBar + ToastViewport
          ├─ HomePage
          ├─ CharactersPage    /characters
-         ├─ DrawPage          /draw
          ├─ ComicStudioPage   /image
-         ├─ PerlerPage        /perler
+         ├─ LinksPage         /links
          ├─ LabPage           /lab
-         ├─ PostsRoute        /posts
-         ├─ WorkbenchPage     /posts/:id
-         ├─ WorkflowGraphPage /posts/:id/workflow
          └─ NotFoundPage
 ```
 
@@ -38,7 +34,7 @@ src/
   hooks/        React 流式消费 hooks，不依赖 store
   pages/        不属于具体业务的页面
   store/        跨模块 Zustand store
-  lib/          无 React 依赖的工具：DB、HTTP、错误、env 端点、OpenAI 客户端、漫画草稿模型、图文内容领域/工作流/渲染/导出
+  lib/          无 React 依赖的工具：DB、HTTP、错误、env 端点、OpenAI 客户端、漫画草稿模型
   styles/       Tailwind 入口与 CSS 变量
 ```
 
@@ -62,7 +58,6 @@ src/
 | `useAppStore` | `store/appStore.ts` | 当前弹窗、toast 队列 |
 | `useActivityStore` | `store/activityStore.ts` | 模型调用日志（内存 50 条）、面板展开态、未读数 |
 | `useLabFlowStore` | `features/lab/useLabFlowStore.ts` | `/lab` 的解析/生成领域状态、7 个节点状态、子步骤和选中节点 |
-| `useWorkbenchStore` | `features/workbench/useWorkbenchStore.ts` | `/posts` 列表与 `/posts/:id` 工作台的图文、运行、选中页/格、检查器标签和异步动作 |
 
 约定：
 
@@ -92,7 +87,7 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 
 ## 数据层
 
-`lib/db/core.ts` 打开 IndexedDB，当前版本 8：
+`lib/db/core.ts` 打开 IndexedDB，当前版本 10：
 
 - `settings`：通用 KV store（无 keyPath，显式 key），保留主题等零散设置。
 - `characters`：角色卡主记录，keyPath `id`，按 `updatedAt` / `nameLower` / `archived` 建索引。
@@ -105,20 +100,9 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 - `usageDaily`：按天聚合调用次数、图片张数、token 和耗时。
 - `labSessions`：创作台当前会话的小 JSON 快照（`id='current'`，无索引），只存链接、文案、分镜和节点状态，不存图片本体。
 - `labSessionImages`：当前会话的原帖图片 Blob（`sessionId='current'`，无索引），与快照分离，文本编辑不重写大图。
-- `contentPosts`：图文主记录，keyPath `id`，按 `updatedAt` / `status` / `workspaceId` 建索引。
-- `contentImages`：图文候选图、已选图、成页图 Blob，按 `postId` / `pageId` / `createdAt` 建索引。
-- `workflowDefinitions`：工作流定义（节点、边、版本、状态），按 `updatedAt` 建索引。
-- `workflowRuns`：每篇图文的运行记录，按 `postId` / `workflowId` / `updatedAt` 建索引。
-- `contentTemplates`：图文模板（画布、格子、文字区、token），按 `updatedAt` 建索引。
-- `contentAssets`：图文素材，按 `type` / `updatedAt` 建索引。
-- `exportPackages`：导出包记录（标题、正文、标签、manifest），按 `postId` / `createdAt` 建索引。
-- `qaRecords`：QA 记录，按 `postId` / `checkedAt` 建索引；未审核记录的 `checkedAt` 为 `null`，不进该索引。
-- `perlerProjects`：拼豆作品元数据、参数、摘要和缩略图，按 `updatedAt` 建索引。
-- `perlerSources`：拼豆原图 Blob（归一化到最长边 2048），按 `projectId` 主键。
-- `drawGenerations`：独立生图一次生成的模型、提示词、负向词、seed、参数、封面缩略图和图片 id，按 `createdAt` 建索引。
-- `drawImages`：独立生图的结果图和参考图 Blob，用 `kind` 区分，按 `generationId` 建索引。
+- `linkProjects`：链接拆解记录，按 `updatedAt` 建索引。
 
-v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不需要数据搬运。v6 不新增业务表，按 `STORE_SPECS` 幂等补齐全部 store 和索引，专门修复"版本号已经是 v5、但表或索引不完整"的历史库，避免启动后查询 `contentPosts` 等表时报 object store not found。v7 只新增 `perlerProjects` 和 `perlerSources`，v8 只新增 `drawGenerations` 和 `drawImages`，仍由 `ensureSchema` 幂等补齐。图文侧的仓储分散在 `lib/db/contentRepo.ts`、`contentImages.ts`、`workflowRepo.ts`、`exportPackages.ts` 和 `qaRepo.ts`，读取时统一做 sanitize（`sanitizeContentPost`、`sanitizeContentImageRecord`、`sanitizeWorkflowRun`、`sanitizeQARecord` 等），缺字段的旧记录补默认值，不阻塞启动。`contentTemplates` / `contentAssets` 目前只有表结构和类型，没有仓储实现。
+v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复"版本号已到、但表或索引不完整"的历史库。v10 删除已下线的图文、拼豆和独立生图模块遗留的 12 张表：`upgradeDatabase` 先 `deleteObjectStore` 再 `ensureSchema`，`openWithRepair` 也会在检测到遗留表时升一版清理，旧表数据不再保留。
 
 端点配置不落库：端点和模型只从 env 读，API Key 由代理注入。角色卡仓储在 `lib/characters/repo.ts`，读取时用 `sanitizeCard` 修复旧记录，写入时卡片与图片在同一个事务提交，删除角色卡会一并清掉图片 Blob。
 
@@ -151,13 +135,9 @@ v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不�
 | --- | --- |
 | `/` | `pages/HomePage.tsx` |
 | `/characters` | `features/characters/CharactersPage.tsx` |
-| `/draw` | `features/draw/DrawPage.tsx` |
 | `/image` | `features/comic/ComicStudioPage.tsx` |
-| `/perler` | `features/perler/PerlerPage.tsx` |
+| `/links` | `features/links/LinksPage.tsx` |
 | `/lab` | `features/lab/LabPage.tsx` |
-| `/posts` | `features/workbench/PostsRoute.tsx` |
-| `/posts/:id` | `features/workbench/WorkbenchPage.tsx` |
-| `/posts/:id/workflow` | `features/workbench/WorkflowGraphRoute.tsx` |
 | `*` | `pages/NotFoundPage.tsx` |
 
 关于弹窗挂在根布局内。
@@ -223,10 +203,6 @@ v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不�
 - 画布一次渲染一页两格；页面条只切换已应用的分镜页，不做增删/排序/批量导出。`ComicDraft.pages` 是数组，后续加完整页面管理不需要迁移草稿。
 - 角色卡通过 `lib/characters` 的 `buildCharacterPrompt` 和 `getCharacterImage` 导入，不直接依赖 `features/characters`。
 
-### 独立生图（/draw）
-
-`features/draw` 是不依赖漫画/角色上下文的通用生图页。请求由 `lib/draw/request.ts` 的纯函数 `buildDrawRequest` 组装，页面用 `useImageStream` 消费 partial/completed；`features/draw/useDrawStore.ts` 管表单、参考图和历史。结果与参考图 Blob 存在 `drawGenerations` / `drawImages`，保存时生成 360px 封面缩略图并 prune 到最近 24 组；历史详情按需读 Blob 并创建 object URL，切换/卸载时回收。结果图支持“用作参考图”（data URL、blob URL、http URL 统一经 `imageSourceToBlob` 转 Blob），历史里的“基于此图”会取第一张结果作参考图并回填提示词和参数。字段使用 `lib/draw/types.ts` 的 `normalizeDrawForm` 归一化，透明背景配 JPEG 会自动改成 PNG。
-
 ### 创作工作流（/lab）
 
 `features/lab` 是 `/lab` 的固定节点工作流，用 `@xyflow/react`（React Flow 13）绘制。流程固定为 7 个节点、6 条边，不提供增删节点或改连线：
@@ -250,66 +226,13 @@ v5 迁移只新建这 8 张表，不改动 v1–v4 的 store；旧库升级不�
 - 生成成功不自动跳转，由「打开生图工作台」显式进入 `/image`；项目创建仍走原有 `createProject` / `saveProjectDraft` / `setActiveProjectId` 链路。
 - 画布节点只展示状态和摘要，编辑表单在右侧检查器；节点内不放大表单，避免和 React Flow 的拖拽/滚轮手势冲突。
 
-### 拼豆图纸（/perler）
-
-`features/perler` 是独立的本地工具，不调用模型：
-
-- 管线在 `lib/perler`：上传归一化 → 居中正方形裁切 + 面积平均缩放 → CIELAB 最近色映射到固定色板 → 杂色合并 → 统计。纯函数都不依赖 React，`color/resample/quantize/result/patternLayout/pipeline` 有 Node 测试。
-- 默认 29×29（单板，841 颗）、24 色、5mm 豆、取景 72%、色彩增强开、抖动关、杂色阈值 4；尺寸按用途给 16/24/29/40/58/80 六档，面板同时显示颗数和预计工时。
-- 上传时用 128×128 灰度图的拉普拉斯方差评估细节，自动把网格抬到 29/40/58（只抬高、不缩小用户已选的大尺寸）；16–29 标记为图标/简笔，低于推荐时显示警告和“改用推荐”。
-- 对比页用两张严格对齐的画布叠放，上层拼豆图用 `clip-path` 按 split 裁切；拖动只改裁切位置，不重绘 Canvas。取景范围（`cropScale`，默认 72%）同时作用于采样和对比页原图，小图靠它保留主体。
-- 图纸由同一套 `renderPatternSheet` 生成屏幕预览和 2x 导出，带行列坐标、10 格粗线、图例，可选格内色号；导出格子尺寸按 5600px 上限反推。
-- 作品历史：`perlerProjects` 存参数/缩略图，`perlerSources` 存归一化原图；修改参数后 600ms 防抖写库，切换作品/页面隐藏/卸载前 flush。当前作品 id 存 `localStorage` 的 `workbench-perler-current-v1`。
-- 导出复用 `lib/zip` 的 `buildZip` / `downloadBlob`；ZIP 内含 preview、pattern、colors.csv、project.json 和 README。
-- 色板是常见拼豆色的近似值，色号在色板内固定，不冒充品牌官方编号。
-
-### 图文工作台与内容领域（/posts）
-
-`features/workbench` 是 `/posts`、`/posts/:id` 和 `/posts/:id/workflow` 的业务壳，领域模型和纯逻辑放在 `lib/content`：
-
-| 层 | 位置 | 内容 |
-| --- | --- | --- |
-| 领域类型 | `lib/content/types.ts` | `ContentPost`、`ContentPage`、`PanelSpec`、`TextBlock`、`Template`、`WorkflowDefinition`、`WorkflowRun`、`QARecord`、`ExportPackage` |
-| 领域工厂/状态/校验 | `lib/content/domain/` | 新建单页两格图文、状态迁移、字段校验 |
-| 文本生成 | `lib/content/generation/text.ts`、`prompts.ts` | 剧本、页面规划、画面脚本；只接受 JSON，解析后收窄 |
-| 画面生成 | `lib/content/generation/image.ts` | 拼提示词、参考图、候选数；端点和模型由参数传入 |
-| 渲染 | `lib/content/render/page.ts`、`layout.ts`、`template.ts` | 1080×1440 canvas、文字断行/溢出、模板 token |
-| QA | `lib/content/qa/checks.ts` | 自动检查、人工项、`blocksExport` / `exportBlockers` |
-| 导出 | `lib/content/export/manifest.ts`、`package.ts` | 页序、manifest、ZIP 打包、授权校验 |
-| 工作流 | `lib/content/workflow/` | 单步 runner、注册表、默认 9 节点定义、执行器 |
-
-模型：
-
-- `ContentPost` 是聚合根，含 `script`、`pagePlan`、`pages`、`caption`、`tags`、`status` 和商业化预留字段（`workspaceId` / `createdBy` / `visibility`）。M1 固定 1 个 `ContentPage`，`ContentPage.panels` 固定 2 个 `PanelSpec`；页面和面板都用数组，后续加多页不需要改结构。
-- `PanelSpec` 存场景、角色 id、动作、表情、道具、背景、构图、文字区、负向词、尺寸，以及 `selectedImageId` / `candidateImageIds` / `status` / `error`。画面只画无字场景，文字由 `TextBlock` 在渲染层叠加。
-- `WorkflowDefinition` 是固定的 9 节点、8 条边：开始 → 剧本 → 页面规划 → 画面脚本 → 画面生成 → 排版 → QA → 导出 → 完成。`WorkflowRun` 存每个节点的 `status`、起止时间、摘要和错误，`currentNodeId` 指向当前节点。定义和运行分别落 `workflowDefinitions` / `workflowRuns`，同一篇图文复用一个当前版本的运行记录。
-
-`WorkbenchApi` 是 UI 与外部能力的唯一接口：列出/读取/保存/新建图文、角色选项、剧本/规划/脚本/单格图、选图、排版、QA、导出和 `runWorkflow`。`useWorkbenchStore` 的默认实现全部抛“尚未接入”，`features/workbench/index.ts` 被 `/posts` 懒加载时调用 `installWorkbenchApi()` → `configureWorkbenchApi(workbenchApi)` 注入真实实现；组件不直接访问 IndexedDB、模型端点或导出模块。安装点放在路由边界而不是 `main.tsx`，是为了让内容生产引擎不进入首屏包。
-
-Runner 约定：
-
-- `runNextNode` 一次只执行一个节点，通过 `NodeRegistry` 按 `node.type` 取执行器；`start` / `end` / `human` / `tool` 有默认实现，`llm` 和 `image` 由 `features/workbench/workbenchApi.ts` 在集成层注册，未注册时返回明确错误，不伪造成功。
-- 节点 `config.humanGate: true` 或 `type: 'human'` 时，成功后转 `waiting_human` 并暂停；`confirmNode` 确认后回到 `idle`，下一次 `runNextNode` 继续。`retryNode` 重置该节点和下游节点。
-- `sanitizeWorkflowRun` 在读取时把 `running` 的节点和运行标成中断错误，保留 `waiting_human` / `success` / `error`；刷新不会续跑模型请求。
-- `workbenchApi.runWorkflow` 在运行前先确认等待中的节点、重试失败节点，然后循环单步执行直到暂停、失败或完成（上限 20 步，避免死循环）。
-
-QA 与导出：
-
-- `runAutoChecks` 生成 `QARecord`，含高/中/低严重级别；`blocksExport` 只在“高严重级别且 failed”时返回 true，导出弹窗据此禁用按钮，`buildExportPackageZip` 也会二次校验并抛 `validation`。
-- 导出前按模板重建文字块并渲染每页 PNG（不复用预览画布）；导出弹窗遇到缺少已选图的格子直接报错。ZIP 内固定为 `images/NN-page.png`、`title.txt`、`caption.txt`、`tags.txt`、`manifest.json`、`qa.json`。
-
-绘制与依赖边界：
-
-- 图文成页复用 `features/comic/render` 的绘制模式（canvas 圆角裁切、cover 绘制、文字描边与换行），但实现独立在 `lib/content/render`；`lib/content` 不 import `features/comic`，两边互不依赖。
-- `features/workbench` 不 import `features/lab` 的内部文件；`/posts` 的工作流状态和 `/lab` 的节点状态各自独立。角色卡读取走 `lib/characters`，图片 Blob 走 `lib/db`，ZIP 和字体加载走 `lib`。
-
 ## UI 与样式
 
 - 设计 token 在 `styles/index.css` 的 `:root` 中，通过 `@theme inline` 映射为 Tailwind 颜色（`bg-panel`、`text-ink-2`、`border-line`、`bg-canvas-paper` 等）。
 - 配色采用单一暗色的「Dark Studio（暗房工作室）」：深炭底（`#0f1115`）、悬浮墨灰层（`#161920`）、暗房安全灯琥珀（`#f0883e`），而成片画布保持纸白（`--canvas-paper`），让图像作品成为唯一高光焦点。
 - 色块强调底上的字用 `text-on-accent`，不要写硬编码黑白；遮罩层用 `bg-scrim/*`，不要写 `bg-black/*`。新增语义时优先扩 token，别落硬编码色。
 - 外层导航采用左侧窄边栏 `AppRail`（移动端自动退化为顶栏）配合底部路由感知的 `StatusBar`。
-- `components/ui` 提供 Button、IconButton、Input、Textarea、Select、Field、Badge、Spinner、EmptyState、Modal。
+- `components/ui` 提供 Button、IconButton、Input、Textarea、Select、Field、Badge、Spinner、EmptyState、Modal、PageHeader。
 - 类名统一用 `lib/cn.ts` 的 `cn()` 合并。
 - `Modal` 用 portal 渲染，处理 Esc、Tab 焦点环绕（Focus Trap）、点击遮罩、初始焦点、焦点恢复和 body 滚动锁定。
 
@@ -349,6 +272,5 @@ QA 与导出：
 - 页面不能切换端点；修改 `.env` 后需要重启 dev server（`define` 在启动时取值）。
 - 生产环境仍受 CORS 与鉴权限制；开发/预览用 `/api/relay*` 代理并注入 Key，静态部署没有。
 - 生图一次只导出一页两格；多页批量导出、产品图层、局部重绘和长文自动拆页还没接。
-- 图文工作台当前只做单页两格；多页 carousel、可编辑工作流、模板库和素材库还没接。
-- 生图草稿、角色卡、创作台会话和图文只存在当前浏览器；换设备不同步，也没有导出/导入。
+- 角色卡和创作台会话只存在当前浏览器；换设备不同步，也没有导出/导入。
 - 弹窗状态只在内存；生图草稿、角色卡、创作台会话和图文在 IndexedDB，刷新可恢复；运行中的模型请求不续跑。

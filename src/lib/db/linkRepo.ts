@@ -1,0 +1,141 @@
+/** 链接拆解仓储：草稿整条存，评论和分析都在 draft 里；读取时做一次清洗。 */
+import { computeStats, normalizeComments } from '../link/analyze.ts'
+import type { LinkAnalysis, LinkDraft, LinkRawComment, LinkSource, LinkStats } from '../link/types'
+import { getDB } from './core.ts'
+import type { LinkProjectRecord } from './types'
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+function readStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
+function sanitizeSource(value: unknown): LinkSource | null {
+  if (!isRecord(value)) return null
+  if (value.platform !== 'xhs' && value.platform !== 'douyin') return null
+  const stats = isRecord(value.stats) ? value.stats : {}
+  return {
+    platform: value.platform,
+    url: readString(value.url),
+    resolvedUrl: readString(value.resolvedUrl),
+    contentId: readString(value.contentId),
+    title: readString(value.title),
+    author: readString(value.author),
+    authorId: readString(value.authorId),
+    publishedAt: readString(value.publishedAt),
+    stats: {
+      likes: typeof stats.likes === 'number' ? stats.likes : null,
+      collects: typeof stats.collects === 'number' ? stats.collects : null,
+      comments: typeof stats.comments === 'number' ? stats.comments : null,
+      shares: typeof stats.shares === 'number' ? stats.shares : null,
+    },
+    tags: readStringArray(value.tags).slice(0, 12),
+    caption: readString(value.caption).slice(0, 5_000),
+    imageUrls: readStringArray(value.imageUrls).slice(0, 18),
+    coverUrl: readString(value.coverUrl),
+    videoUrl: readString(value.videoUrl),
+  }
+}
+
+function sanitizeAnalysis(value: unknown): LinkAnalysis | null {
+  if (!isRecord(value)) return null
+  return {
+    summary: readString(value.summary),
+    jokePairs: Array.isArray(value.jokePairs) ? (value.jokePairs as LinkAnalysis['jokePairs']) : [],
+    categories: Array.isArray(value.categories) ? (value.categories as LinkAnalysis['categories']) : [],
+    insights: readStringArray(value.insights),
+    source: value.source === 'llm' ? 'llm' : 'rules',
+    model: readString(value.model),
+    createdAt: readString(value.createdAt),
+  }
+}
+
+function sanitizeDraft(value: unknown): LinkDraft | null {
+  if (!isRecord(value)) return null
+  const id = readString(value.id)
+  if (!id) return null
+  const platform = value.platform === 'xhs' || value.platform === 'douyin' ? value.platform : null
+  const source = sanitizeSource(value.source)
+  const comments = normalizeComments(Array.isArray(value.comments) ? (value.comments as LinkRawComment[]) : [])
+  const stats = isRecord(value.stats)
+    ? (value.stats as unknown as LinkStats)
+    : source
+      ? computeStats(source, comments, null)
+      : null
+  return {
+    id,
+    platform,
+    url: readString(value.url),
+    source,
+    comments,
+    stats,
+    analysis: sanitizeAnalysis(value.analysis),
+    warnings: readStringArray(value.warnings).slice(0, 20),
+    contentVersion: readString(value.contentVersion),
+    analysisVersion: readString(value.analysisVersion),
+    confirmedVersion: readString(value.confirmedVersion),
+    previewedAt: readString(value.previewedAt),
+    createdAt: readString(value.createdAt) || new Date().toISOString(),
+    updatedAt: readString(value.updatedAt) || new Date().toISOString(),
+  }
+}
+
+export function sanitizeLinkProject(value: unknown): LinkProjectRecord | null {
+  if (!isRecord(value)) return null
+  const draft = sanitizeDraft(value.draft)
+  if (!draft) return null
+  return {
+    id: readString(value.id) || draft.id,
+    platform: draft.platform,
+    url: draft.url,
+    title: draft.source?.title ?? '',
+    author: draft.source?.author ?? '',
+    createdAt: Number(value.createdAt) || Date.parse(draft.createdAt) || Date.now(),
+    updatedAt: Number(value.updatedAt) || Date.now(),
+    schemaVersion: Number(value.schemaVersion) || 1,
+    draft,
+  }
+}
+
+export async function listLinkProjects(): Promise<LinkProjectRecord[]> {
+  const db = await getDB()
+  const rows = await db.getAllFromIndex('linkProjects', 'by-updated')
+  return rows
+    .map((row) => sanitizeLinkProject(row))
+    .filter((row): row is LinkProjectRecord => row !== null)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+export async function getLinkProject(id: string): Promise<LinkProjectRecord | null> {
+  const db = await getDB()
+  return sanitizeLinkProject(await db.get('linkProjects', id))
+}
+
+export async function saveLinkProject(draft: LinkDraft): Promise<LinkProjectRecord> {
+  const now = Date.now()
+  const record: LinkProjectRecord = {
+    id: draft.id,
+    platform: draft.platform,
+    url: draft.url,
+    title: draft.source?.title ?? '',
+    author: draft.source?.author ?? '',
+    createdAt: Date.parse(draft.createdAt) || now,
+    updatedAt: now,
+    schemaVersion: 1,
+    draft: { ...draft, updatedAt: new Date(now).toISOString() },
+  }
+  const db = await getDB()
+  await db.put('linkProjects', record)
+  return record
+}
+
+export async function deleteLinkProject(id: string): Promise<void> {
+  const db = await getDB()
+  await db.delete('linkProjects', id)
+}

@@ -19,8 +19,7 @@ export function StatusBar() {
   const latest = entries[0]
   const summary = latest ? describeActivity(latest) : null
 
-  const isPerler = pathname.startsWith('/perler')
-  const showImageOnly = pathname.startsWith('/characters') || pathname.startsWith('/draw') || isPerler
+  const showImageOnly = pathname.startsWith('/characters')
 
   return (
     <footer className="flex h-8 shrink-0 items-center justify-between gap-3 border-t border-line bg-panel/95 px-3 text-[11px] text-ink-3">
@@ -41,17 +40,10 @@ export function StatusBar() {
       </button>
 
       <div className="flex shrink-0 items-center gap-3">
-        {isPerler ? (
-          <span className="flex items-center gap-1.5" title="拼豆图纸完全在本机生成，不调用模型">
-            <span className="h-1.5 w-1.5 rounded-full bg-success" />
-            <span className="text-ink-2">本地处理</span>
-          </span>
-        ) : (
-          <span className="flex items-center gap-1.5" title={ENDPOINTS.image.baseUrl || '图片端点未配置'}>
-            <span className={cn('h-1.5 w-1.5 rounded-full', imageOk ? 'bg-success' : 'bg-warn')} />
-            <span className="max-w-36 truncate text-ink-2">{ENDPOINTS.image.model || '图片模型未配'}</span>
-          </span>
-        )}
+        <span className="flex items-center gap-1.5" title={ENDPOINTS.image.baseUrl || '图片端点未配置'}>
+          <span className={cn('h-1.5 w-1.5 rounded-full', imageOk ? 'bg-success' : 'bg-warn')} />
+          <span className="max-w-36 truncate text-ink-2">{ENDPOINTS.image.model || '图片模型未配'}</span>
+        </span>
 
         {!showImageOnly ? (
           <span className="hidden items-center gap-1.5 sm:flex" title={ENDPOINTS.text.baseUrl || '文本端点未配置'}>
