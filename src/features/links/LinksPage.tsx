@@ -1,14 +1,21 @@
 import '@xyflow/react/style.css'
-import { Eye, History, Link2, Play, Plus, Square } from 'lucide-react'
+import { Eye, History, ImagePlus, Images, Link2, Play, Plus, ScanText, SkipForward, Square } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Input, PageHeader, Spinner } from '@/components/ui'
 import { platformLabel } from '@/lib/link/types'
 import { HistoryMenu } from './components/HistoryMenu'
 import { ResultPreviewModal } from './components/ResultPreviewModal'
-import { useLinkWorkflow } from './useLinkWorkflow'
+import { currentLinkDraftId, useLinkWorkflow } from './useLinkWorkflow'
 import { LinkInspector } from './workflow/LinkInspector'
 import { LinkWorkflowCanvas } from './workflow/LinkWorkflowCanvas'
-import { deriveLinkNodes, hasStaleAnalysis, isConfirmed } from './workflow/model'
+import {
+  deriveLinkNodes,
+  generationProgress,
+  hasSampleImage,
+  hasStaleAnalysis,
+  isConfirmed,
+  isSampleConfirmed,
+} from './workflow/model'
 import './workflow/workflow.css'
 
 export function LinksPage() {
@@ -21,12 +28,22 @@ export function LinksPage() {
   const history = useLinkWorkflow((state) => state.history)
   const health = useLinkWorkflow((state) => state.health)
   const images = useLinkWorkflow((state) => state.images)
+  const generated = useLinkWorkflow((state) => state.generated)
+  const generatedPartial = useLinkWorkflow((state) => state.generatedPartial)
+  const generationConfig = useLinkWorkflow((state) => state.generationConfig)
   const setUrl = useLinkWorkflow((state) => state.setUrl)
   const select = useLinkWorkflow((state) => state.select)
   const start = useLinkWorkflow((state) => state.start)
+  const continueRun = useLinkWorkflow((state) => state.continueRun)
   const stop = useLinkWorkflow((state) => state.stop)
   const retry = useLinkWorkflow((state) => state.retry)
+  const regenerateImage = useLinkWorkflow((state) => state.regenerateImage)
+  const runVision = useLinkWorkflow((state) => state.runVision)
+  const generateSample = useLinkWorkflow((state) => state.generateSample)
+  const runBatch = useLinkWorkflow((state) => state.runBatch)
   const confirmAnalysis = useLinkWorkflow((state) => state.confirmAnalysis)
+  const confirmSample = useLinkWorkflow((state) => state.confirmSample)
+  const updateGenerationConfig = useLinkWorkflow((state) => state.updateGenerationConfig)
   const previewOpen = useLinkWorkflow((state) => state.previewOpen)
   const openPreview = useLinkWorkflow((state) => state.openPreview)
   const closePreview = useLinkWorkflow((state) => state.closePreview)
@@ -39,11 +56,17 @@ export function LinksPage() {
 
   const [historyOpen, setHistoryOpen] = useState(false)
   const nodes = useMemo(() => deriveLinkNodes({ draft, run }), [draft, run])
+  const progress = generationProgress(draft)
 
   useEffect(() => {
     void loadHistory()
     void checkHealth()
-  }, [loadHistory, checkHealth])
+    const stored = currentLinkDraftId()
+    const state = useLinkWorkflow.getState()
+    if (stored && !state.draft.url && !state.draft.source) {
+      void loadProject(stored)
+    }
+  }, [loadHistory, checkHealth, loadProject])
 
   useEffect(() => {
     const onPageHide = () => {
@@ -61,7 +84,7 @@ export function LinksPage() {
       <PageHeader
         icon={<Link2 className="h-4 w-4" />}
         title="链接拆解"
-        description="小红书 / 抖音 → 评论、笑点和可复制预览"
+        description="小红书 / 抖音 → 作品信息、配图和可复制预览"
         actions={
           <>
             <Badge tone={healthTone}>{healthLabel}</Badge>
@@ -114,11 +137,50 @@ export function LinksPage() {
           >
             开始
           </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            leftIcon={<SkipForward className="h-3.5 w-3.5" />}
+            disabled={running || !draft.url}
+            onClick={() => void continueRun()}
+          >
+            继续
+          </Button>
           {running ? (
             <Button size="sm" variant="secondary" leftIcon={<Square className="h-3.5 w-3.5" />} onClick={stop}>
               停止
             </Button>
           ) : null}
+        </div>
+
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            leftIcon={<ScanText className="h-3.5 w-3.5" />}
+            disabled={running || !draft.source || images.length === 0}
+            onClick={() => void runVision()}
+          >
+            {draft.noteContent ? '重新解析图片' : '解析图片'}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            leftIcon={<ImagePlus className="h-3.5 w-3.5" />}
+            disabled={running || !draft.noteContent || !isConfirmed(draft)}
+            onClick={() => void generateSample()}
+          >
+            {hasSampleImage(draft) ? '重新生成样图' : '生成样图'}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            leftIcon={<Images className="h-3.5 w-3.5" />}
+            disabled={running || !isSampleConfirmed(draft)}
+            onClick={() => void runBatch()}
+          >
+            批量生成 {progress.done}/{progress.total}
+          </Button>
         </div>
 
         {statusMessage ? (
@@ -157,11 +219,18 @@ export function LinksPage() {
             running={running}
             error={error}
             hasImageCache={images.length > 0}
+            images={images}
+            generated={generated}
+            generatedPartial={generatedPartial}
+            generationConfig={generationConfig}
             onSetUrl={setUrl}
             onStart={() => void start()}
             onStop={stop}
             onRetry={retry}
+            onRetryImage={(index) => void regenerateImage(index)}
             onConfirm={() => void confirmAnalysis()}
+            onConfirmSample={confirmSample}
+            onUpdateConfig={updateGenerationConfig}
             onPreview={() => void openPreview()}
             onNew={newDraft}
           />
@@ -172,7 +241,13 @@ export function LinksPage() {
         仅用于本人内容分析；请遵守平台规则，不要高频抓取或二次分发用户信息。
       </footer>
 
-      <ResultPreviewModal open={previewOpen} draft={draft} onClose={closePreview} />
+      <ResultPreviewModal
+        open={previewOpen}
+        draft={draft}
+        images={images}
+        generated={generated}
+        onClose={closePreview}
+      />
 
       <HistoryMenu
         open={historyOpen}

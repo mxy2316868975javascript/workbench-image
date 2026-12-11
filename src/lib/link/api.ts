@@ -71,14 +71,7 @@ function parseSnapshot(payload: unknown): LinkJobSnapshot {
   const id = readString(payload.id, 80)
   if (!id) throw new AppError({ kind: 'validation', message: '抓取任务缺少 id' })
 
-  const result: LinkJobResult | null = isRecord(payload.result)
-    ? {
-        ...(payload.result as unknown as LinkJobResult),
-        imageData: Array.isArray(payload.result.imageData)
-          ? payload.result.imageData.filter((item): item is string => typeof item === 'string').slice(0, 18)
-          : [],
-      }
-    : null
+  const result: LinkJobResult | null = isRecord(payload.result) ? (payload.result as unknown as LinkJobResult) : null
 
   return {
     id,
@@ -143,6 +136,42 @@ export async function cancelLinkJob(jobId: string): Promise<void> {
     await requestJson(`/api/link/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' })
   } catch {
     /* 任务可能已经结束，取消失败不阻塞 UI */
+  }
+}
+
+const IMAGE_FETCH_TIMEOUT_MS = 30_000
+
+/** 通过本地代理下载单张配图；同源请求，避开 CORS 和防盗链。 */
+export async function fetchLinkImage(url: string, signal?: AbortSignal): Promise<Blob> {
+  const controller = new AbortController()
+  const forwardAbort = () => controller.abort()
+  signal?.addEventListener('abort', forwardAbort, { once: true })
+  const timer = window.setTimeout(() => controller.abort(), IMAGE_FETCH_TIMEOUT_MS)
+
+  try {
+    const response = await fetch(`/api/link/image?url=${encodeURIComponent(url)}`, { signal: controller.signal })
+    if (!response.ok) {
+      const payload: unknown = await response.json().catch(() => null)
+      const message = isRecord(payload) ? readString(payload.error, 200) : ''
+      throw new AppError({
+        kind: 'http',
+        status: response.status,
+        message: message || `配图下载失败 HTTP ${response.status}`,
+      })
+    }
+    const blob = await response.blob()
+    if (!blob.type.startsWith('image/')) {
+      throw new AppError({ kind: 'validation', message: '代理返回的不是图片' })
+    }
+    return blob
+  } catch (cause) {
+    if (cause instanceof AppError) throw cause
+    if (signal?.aborted) throw new AppError({ kind: 'aborted', message: '已停止下载' })
+    if (controller.signal.aborted) throw new AppError({ kind: 'timeout', message: '配图下载超时' })
+    throw new AppError({ kind: 'network', message: `配图下载失败：${messageOf(cause)}` })
+  } finally {
+    window.clearTimeout(timer)
+    signal?.removeEventListener('abort', forwardAbort)
   }
 }
 

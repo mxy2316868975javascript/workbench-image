@@ -124,7 +124,7 @@ export interface LabSessionImageRecord {
   updatedAt: number
 }
 
-/** 链接拆解：一条笔记/视频一条记录，草稿里带评论和分析；图片只存 URL。 */
+/** 链接拆解：一条笔记/视频一条记录，草稿里带作品信息和分析；原图只存 URL。 */
 export interface LinkProjectRecord {
   id: string
   platform: 'xhs' | 'douyin' | null
@@ -135,4 +135,22 @@ export interface LinkProjectRecord {
   updatedAt: number
   schemaVersion: number
   draft: LinkDraft
+}
+
+export type LinkImageKind = 'source' | 'sample' | 'generated'
+
+/** 链接拆解重新生成图：一张原图对应一条，草稿只留 id。 */
+export interface LinkImageRecord {
+  id: string
+  draftId: string
+  /** 对应原图序号，从 0 开始 */
+  index: number
+  kind: LinkImageKind
+  blob: Blob
+  mime: string
+  width: number
+  height: number
+  prompt?: string
+  seed?: number | null
+  createdAt: number
 }

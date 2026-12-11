@@ -1,51 +1,91 @@
 import { Check, Copy } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useImageViewer } from '@/components/image-viewer'
 import { Button, EmptyState, Modal } from '@/components/ui'
 import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/cn'
-import {
-  buildCategoryMarkdown,
-  buildJokeMarkdown,
-  buildJson,
-  buildMarkdown,
-  buildOverviewMarkdown,
-  buildTopCommentsMarkdown,
-} from '@/lib/link/preview'
+import { buildDelivery, buildJson, buildMarkdown } from '@/lib/link/preview'
 import type { LinkDraft } from '@/lib/link/types'
 import { useAppStore } from '@/store/appStore'
 import { AnalysisPanels } from './AnalysisPanels'
-import { CommentTable } from './CommentTable'
-import { SourceCard } from './SourceCard'
+import type { LinkImageItem } from './LinkImageGrid'
 
-type Tab = 'overview' | 'analysis' | 'comments' | 'copy'
+type Tab = 'delivery' | 'images' | 'copy'
 
 const TABS: Array<{ key: Tab; label: string }> = [
-  { key: 'overview', label: '概览' },
-  { key: 'analysis', label: '分析' },
-  { key: 'comments', label: '评论' },
+  { key: 'delivery', label: '交付' },
+  { key: 'images', label: '图片' },
   { key: 'copy', label: '复制' },
 ]
 
 export interface ResultPreviewModalProps {
   open: boolean
   draft: LinkDraft
+  images: string[]
+  generated: Record<number, string>
   onClose: () => void
 }
 
-export function ResultPreviewModal({ open, draft, onClose }: ResultPreviewModalProps) {
-  const [tab, setTab] = useState<Tab>('overview')
+export function ResultPreviewModal({ open, draft, images, generated, onClose }: ResultPreviewModalProps) {
+  const [tab, setTab] = useState<Tab>('delivery')
   const [copied, setCopied] = useState<string | null>(null)
   const timerRef = useRef<number | null>(null)
   const markdownRef = useRef<HTMLPreElement | null>(null)
   const jsonRef = useRef<HTMLPreElement | null>(null)
   const pushToast = useAppStore((state) => state.pushToast)
 
+  const delivery = useMemo(() => buildDelivery(draft), [draft])
   const markdown = useMemo(() => buildMarkdown(draft), [draft])
   const json = useMemo(() => buildJson(draft), [draft])
-  const overview = useMemo(() => buildOverviewMarkdown(draft), [draft])
-  const jokes = useMemo(() => buildJokeMarkdown(draft.analysis), [draft.analysis])
-  const categories = useMemo(() => buildCategoryMarkdown(draft.analysis), [draft.analysis])
-  const topComments = useMemo(() => buildTopCommentsMarkdown(draft), [draft])
+  const viewer = useImageViewer()
+
+  const sourceItems = useMemo(
+    () =>
+      draft.imagePlan
+        .map((plan): LinkImageItem | null => {
+          const src = images[plan.index] || plan.sourceUrl || draft.source?.imageUrls[plan.index] || ''
+          return src
+            ? {
+                id: `preview-source-${plan.index}`,
+                src,
+                label: `原图 ${plan.index + 1}`,
+                alt: `原图 ${plan.index + 1}`,
+                downloadName: `source-${plan.index + 1}.png`,
+              }
+            : null
+        })
+        .filter((item): item is LinkImageItem => item !== null),
+    [draft.imagePlan, draft.source?.imageUrls, images],
+  )
+
+  const generatedItems = useMemo(
+    () =>
+      draft.imagePlan
+        .map((plan): LinkImageItem | null => {
+          const src = generated[plan.index]
+          return src
+            ? {
+                id: `preview-generated-${plan.index}`,
+                src,
+                label: `生成图 ${plan.index + 1}`,
+                alt: `生成图 ${plan.index + 1}`,
+                downloadName: `generated-${plan.index + 1}.png`,
+              }
+            : null
+        })
+        .filter((item): item is LinkImageItem => item !== null),
+    [draft.imagePlan, generated],
+  )
+
+  const openSource = (planIndex: number) => {
+    const target = sourceItems.findIndex((item) => item.id === `preview-source-${planIndex}`)
+    if (target >= 0) viewer.open(sourceItems, target, { allowDownload: true })
+  }
+
+  const openGenerated = (planIndex: number) => {
+    const target = generatedItems.findIndex((item) => item.id === `preview-generated-${planIndex}`)
+    if (target >= 0) viewer.open(generatedItems, target, { allowDownload: true })
+  }
 
   useEffect(
     () => () => {
@@ -83,7 +123,7 @@ export function ResultPreviewModal({ open, draft, onClose }: ResultPreviewModalP
     <Modal
       open={open}
       title="结果预览"
-      description="确认后的结构化结果；按分区查看或复制，不会下载文件。"
+      description="最终交付物；按交付、图片查看，或复制 Markdown / JSON。"
       onClose={onClose}
       widthClassName="max-w-5xl"
       footer={
@@ -111,7 +151,8 @@ export function ResultPreviewModal({ open, draft, onClose }: ResultPreviewModalP
             {copied === 'json' ? '已复制 JSON' : '复制 JSON'}
           </Button>
           <span className="text-[10px] text-ink-3">
-            {draft.comments.length} 条评论 · {draft.analysis?.jokePairs.length ?? 0} 组笑点
+            {delivery.paragraphs.length} 段正文 · {delivery.images.length} 张原图 · {Object.keys(generated).length}{' '}
+            张生成图
           </span>
         </div>
 
@@ -131,70 +172,139 @@ export function ResultPreviewModal({ open, draft, onClose }: ResultPreviewModalP
           ))}
         </div>
 
-        {tab === 'overview' ? (
+        {tab === 'delivery' ? (
           <div className="space-y-3">
-            {draft.source ? (
-              <SourceCard source={draft.source} />
-            ) : (
-              <EmptyState title="还没有内容" description="先完成抓取，再打开预览。" />
-            )}
-            {draft.warnings.length > 0 ? (
+            <div className="rounded-lg border border-line bg-subtle/25 px-3 py-2">
+              <h3 className="text-[13px] font-semibold text-ink">{delivery.title || '未命名内容'}</h3>
+              <p className="mt-1 text-[10px] text-ink-3">
+                {delivery.platform}
+                {delivery.author ? ` · ${delivery.author}` : ''}
+                {delivery.publishedAt ? ` · ${new Date(delivery.publishedAt).toLocaleDateString('zh-CN')}` : ''}
+              </p>
+              {delivery.tags.length > 0 ? (
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {delivery.tags.map((tag) => (
+                    <span key={tag} className="rounded-md bg-subtle/70 px-1.5 py-0.5 text-[9px] text-ink-2">
+                      #{tag}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            {delivery.paragraphs.length > 0 ? (
+              <section className="space-y-1.5">
+                <h4 className="text-[11px] font-semibold text-ink">正文</h4>
+                {delivery.paragraphs.map((paragraph) => (
+                  <p key={paragraph} className="whitespace-pre-wrap text-[11px] leading-5 text-ink-2">
+                    {paragraph}
+                  </p>
+                ))}
+              </section>
+            ) : null}
+
+            {draft.analysis ? <AnalysisPanels analysis={draft.analysis} /> : null}
+
+            {delivery.warnings.length > 0 ? (
               <div className="rounded-lg border border-warn/30 bg-warn-soft/50 px-2.5 py-2 text-[10px] leading-4 text-warn">
-                {draft.warnings.map((warning) => (
+                {delivery.warnings.map((warning) => (
                   <p key={warning}>{warning}</p>
                 ))}
               </div>
             ) : null}
-            <div className="flex justify-end">
+
+            <div className="flex justify-end gap-1.5">
               <Button
                 size="sm"
                 variant="secondary"
-                leftIcon={copyIcon('overview')}
-                onClick={() => void copy('overview', overview, '概览')}
+                leftIcon={copyIcon('title')}
+                onClick={() => void copy('title', delivery.title, '标题')}
               >
-                {copied === 'overview' ? '已复制概览' : '复制概览'}
+                {copied === 'title' ? '已复制标题' : '复制标题'}
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={copyIcon('markdown')}
+                onClick={() => void copy('markdown', markdown, ' Markdown')}
+              >
+                {copied === 'markdown' ? '已复制 Markdown' : '复制 Markdown'}
               </Button>
             </div>
           </div>
         ) : null}
 
-        {tab === 'analysis' ? (
-          <div className="space-y-3">
-            <div className="flex flex-wrap gap-1.5">
-              <Button
-                size="sm"
-                variant="secondary"
-                leftIcon={copyIcon('jokes')}
-                onClick={() => void copy('jokes', jokes, '笑点表')}
-              >
-                {copied === 'jokes' ? '已复制笑点表' : '复制笑点表'}
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                leftIcon={copyIcon('categories')}
-                onClick={() => void copy('categories', categories, '评论分类')}
-              >
-                {copied === 'categories' ? '已复制分类' : '复制分类'}
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                leftIcon={copyIcon('top')}
-                onClick={() => void copy('top', topComments, '热评')}
-              >
-                {copied === 'top' ? '已复制热评' : '复制热评'}
-              </Button>
+        {tab === 'images' ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] text-ink-3">
+                已生成 {Object.keys(generated).length} / {draft.imagePlan.length} 张
+              </span>
             </div>
-            {draft.analysis ? (
-              <AnalysisPanels analysis={draft.analysis} topComments={draft.stats?.topComments ?? []} />
+            {draft.imagePlan.length === 0 ? (
+              <EmptyState title="还没有生成计划" description="先完成图片解析，再生成样图。" />
             ) : (
-              <EmptyState title="还没有分析结果" description="先完成内容拆解，再打开预览。" />
+              <div className="space-y-2">
+                {draft.imagePlan.map((plan) => {
+                  const sourceSrc = images[plan.index] || plan.sourceUrl || draft.source?.imageUrls[plan.index] || ''
+                  return (
+                    <div
+                      key={plan.index}
+                      className="grid grid-cols-2 gap-2 rounded-lg border border-line bg-subtle/20 p-2"
+                    >
+                      <figure>
+                        <button
+                          type="button"
+                          className="block w-full cursor-zoom-in"
+                          disabled={!sourceSrc}
+                          onClick={() => openSource(plan.index)}
+                        >
+                          <img
+                            src={sourceSrc}
+                            alt={`原图 ${plan.index + 1}`}
+                            className="w-full rounded-md object-contain"
+                          />
+                        </button>
+                        <figcaption className="mt-1 text-[9px] text-ink-3">原图 {plan.index + 1}</figcaption>
+                      </figure>
+                      <figure>
+                        {generated[plan.index] ? (
+                          <>
+                            <button
+                              type="button"
+                              className="block w-full cursor-zoom-in"
+                              onClick={() => openGenerated(plan.index)}
+                            >
+                              <img
+                                src={generated[plan.index]}
+                                alt={`生成图 ${plan.index + 1}`}
+                                className="w-full rounded-md object-contain"
+                              />
+                            </button>
+                            <figcaption className="mt-1 flex items-center justify-between text-[9px] text-ink-3">
+                              <span>生成图 {plan.index + 1}</span>
+                              <a
+                                href={generated[plan.index]}
+                                download={`link-${draft.id}-${plan.index + 1}.png`}
+                                className="text-accent hover:underline"
+                              >
+                                下载
+                              </a>
+                            </figcaption>
+                          </>
+                        ) : (
+                          <div className="flex h-full min-h-24 items-center justify-center rounded-md border border-dashed border-line text-[10px] text-ink-3">
+                            {plan.status === 'error' ? '生成失败' : plan.status === 'done' ? '图片已生成' : '待生成'}
+                          </div>
+                        )}
+                      </figure>
+                    </div>
+                  )
+                })}
+              </div>
             )}
           </div>
         ) : null}
-
-        {tab === 'comments' ? <CommentTable comments={draft.comments} /> : null}
 
         {tab === 'copy' ? (
           <div className="grid gap-3 lg:grid-cols-2">

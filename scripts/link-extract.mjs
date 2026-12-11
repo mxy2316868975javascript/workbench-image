@@ -1,14 +1,13 @@
 /**
  * 小红书 / 抖音链接抓取（仅 dev/preview）。
- * 浏览器只贴链接，本地 Node 服务起 ego-browser 任务，滚动评论区、展开回复，
- * 把元数据和评论统一成 LinkSource / LinkComment。
+ * 浏览器只贴链接，本地 Node 服务起 ego-browser 任务，
+ * 读取作品元数据和配图，统一成 LinkSource。
  */
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { downloadImages, parseXhsHtml, parseXhsStats } from './xhs-extract.mjs'
+import { assertImageUrl, parseXhsHtml, parseXhsStats } from './xhs-extract.mjs'
 
 const MAX_BODY_BYTES = 8_192
-const MAX_COMMENTS = 2_000
 const MAX_RESULT_BYTES = 16 * 1024 * 1024
 const JOB_TTL = 30 * 60 * 1000
 const JOB_TIMEOUT = 10 * 60 * 1000
@@ -69,25 +68,6 @@ export function assertLinkUrl(value) {
   return { url: parsed.toString(), platform }
 }
 
-function clampNumber(value, min, max, fallback) {
-  const number = Number(value)
-  if (!Number.isFinite(number)) return fallback
-  return Math.max(min, Math.min(max, Math.trunc(number)))
-}
-
-function toNumber(value) {
-  if (typeof value === 'number' && Number.isFinite(value)) return Math.max(0, Math.trunc(value))
-  if (typeof value !== 'string') return 0
-  const text = value.trim()
-  if (!text) return 0
-  if (text.endsWith('万')) {
-    const number = Number.parseFloat(text.slice(0, -1))
-    return Number.isFinite(number) ? Math.round(number * 10_000) : 0
-  }
-  const match = text.match(/\d+/)
-  return match ? Number(match[0]) : 0
-}
-
 function readStat(value) {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : null
 }
@@ -106,85 +86,6 @@ function cleanText(value, maxLength = 2_000) {
     .slice(0, maxLength)
 }
 
-function normalizeDate(value) {
-  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
-    return new Date(value > 1e12 ? value : value * 1_000).toISOString()
-  }
-  return cleanText(value, 40)
-}
-
-function normalizeXhsApiComment(raw, parentId = null) {
-  const user = raw?.user_info ?? raw?.user ?? {}
-  return {
-    id: String(raw?.id ?? ''),
-    parentId: parentId ? String(parentId) : null,
-    author: cleanText(user.nickname ?? user.nick_name ?? '', 80),
-    userId: String(user.user_id ?? user.userId ?? ''),
-    content: cleanText(raw?.content ?? '', 2_000),
-    likeCount: toNumber(raw?.like_count ?? raw?.likeCount),
-    ipLocation: cleanText(raw?.ip_location ?? raw?.ipLocation ?? '', 40),
-    createdAt: normalizeDate(raw?.create_time ?? raw?.createTime),
-    isSub: Boolean(parentId),
-    replyCount: toNumber(raw?.sub_comment_count ?? raw?.subCommentCount),
-  }
-}
-
-function flattenXhsDom(groups) {
-  const out = []
-  for (const group of groups) {
-    if (!group || typeof group !== 'object') continue
-    const { subs, ...top } = group
-    out.push({ ...top, parentId: null, isSub: false })
-    for (const sub of subs ?? []) {
-      out.push({ ...sub, parentId: group.id, isSub: true })
-    }
-  }
-  return out
-}
-
-/** 合并 DOM 评论和接口评论，按 id 去重；DOM 版本优先，接口补字段。 */
-export function normalizeXhsComments(raw) {
-  const map = new Map()
-  for (const item of flattenXhsDom(raw?.comments ?? [])) {
-    if (!item.id || !item.content) continue
-    map.set(String(item.id), item)
-  }
-
-  for (const entry of raw?.api ?? []) {
-    const data = entry?.data?.data
-    if (!data || !Array.isArray(data.comments)) continue
-    let rootId = null
-    const url = String(entry.url ?? '')
-    if (url.includes('sub/page')) {
-      try {
-        const parsed = new URL(url.startsWith('//') ? `https:${url}` : url, 'https://www.xiaohongshu.com')
-        rootId = parsed.searchParams.get('root_comment_id')
-      } catch {
-        rootId = null
-      }
-    }
-    for (const comment of data.comments) {
-      const item = normalizeXhsApiComment(comment, rootId)
-      if (!item.id || !item.content) continue
-      const existing = map.get(item.id)
-      if (existing) {
-        if (!existing.userId && item.userId) existing.userId = item.userId
-        if (!existing.likeCount && item.likeCount) existing.likeCount = item.likeCount
-        if (!existing.ipLocation && item.ipLocation) existing.ipLocation = item.ipLocation
-        if (!existing.createdAt && item.createdAt) existing.createdAt = item.createdAt
-      } else {
-        map.set(item.id, item)
-      }
-      for (const sub of comment.sub_comments ?? []) {
-        const subItem = normalizeXhsApiComment(sub, item.id)
-        if (subItem.id && subItem.content && !map.has(subItem.id)) map.set(subItem.id, subItem)
-      }
-    }
-  }
-
-  return [...map.values()]
-}
-
 function normalizeXhsSource(job, raw) {
   const url = String(raw?.url ?? job.url)
   const idMatch = url.match(/\/(?:explore|discovery\/item)\/([0-9a-f]+)/i)
@@ -192,7 +93,7 @@ function normalizeXhsSource(job, raw) {
   if (raw?.source && typeof raw.source === 'object') {
     const source = raw.source
     const stats = source.stats ?? {}
-    const imageUrls = Array.isArray(source.imageUrls) ? source.imageUrls.filter(Boolean).slice(0, 18) : []
+    const imageUrls = Array.isArray(source.imageUrls) ? source.imageUrls.filter(Boolean) : []
     return {
       platform: 'xhs',
       url: job.url,
@@ -253,27 +154,7 @@ async function normalizeXhsResult(job, raw) {
   if (source.title.includes('安全限制') || source.caption.includes('安全限制')) {
     throw new Error('小红书返回安全限制页面，请稍后重试或换一条分享链接')
   }
-  const comments = normalizeXhsComments(raw).slice(0, job.options.maxComments)
-  const platformTotal = source.stats.comments ?? (Number(raw?.platformTotal) || null)
   const warnings = []
-
-  if (platformTotal !== null && comments.length < platformTotal) {
-    warnings.push(
-      `平台显示 ${platformTotal} 条评论，抓到 ${comments.length} 条，差 ${platformTotal - comments.length} 条（已删除、被过滤或网页端不返回）`,
-    )
-  }
-  if (comments.length === 0) {
-    warnings.push('没有抓到评论；可能是评论区关闭、需要登录或页面结构变化')
-  }
-
-  let imageData = []
-  if (source.imageUrls.length > 0) {
-    try {
-      imageData = await downloadImages(source.imageUrls.slice(0, 18))
-    } catch {
-      warnings.push('配图下载失败，笑点拆解会改用正文和评论')
-    }
-  }
 
   return {
     platform: 'xhs',
@@ -281,93 +162,34 @@ async function normalizeXhsResult(job, raw) {
     resolvedUrl: source.resolvedUrl,
     contentId: source.contentId,
     source,
-    comments,
-    platformTotal,
-    visibleTotal: comments.length,
     warnings,
     fetchedAt: new Date().toISOString(),
-    imageData,
   }
 }
 
-function normalizeDouyinComment(raw, parentId = null) {
-  const user = raw?.user ?? {}
-  const id = String(raw?.cid ?? raw?.reply_id ?? raw?.comment_id ?? '')
-  return {
-    id,
-    parentId: parentId ? String(parentId) : null,
-    author: cleanText(user.nickname ?? user.unique_id ?? '', 80),
-    userId: String(user.uid ?? user.sec_uid ?? ''),
-    content: cleanText(raw?.text ?? raw?.content ?? '', 2_000),
-    likeCount: toNumber(raw?.digg_count ?? raw?.like_count),
-    ipLocation: cleanText(raw?.ip_label ?? raw?.ip_location ?? '', 40),
-    createdAt: normalizeDate(raw?.create_time),
-    isSub: Boolean(parentId),
-    replyCount: toNumber(raw?.reply_comment_total ?? raw?.reply_count),
-  }
-}
-
-/** 抖音接口按 cid/reply_id 去重；顶层回复列表和 reply_comment 合并。 */
-export function normalizeDouyinComments(raw) {
-  const map = new Map()
-  for (const entry of raw?.api ?? []) {
-    const data = entry?.data
-    if (!data || !Array.isArray(data.comments)) continue
-    const url = String(entry.url ?? '')
-    let rootId = null
-    if (url.includes('/comment/list/reply/')) {
-      try {
-        const parsed = new URL(url.startsWith('//') ? `https:${url}` : url, 'https://www.douyin.com')
-        rootId = parsed.searchParams.get('comment_id')
-      } catch {
-        rootId = null
-      }
-    }
-    for (const comment of data.comments) {
-      const item = normalizeDouyinComment(comment, rootId)
-      if (!item.id || !item.content) continue
-      if (!map.has(item.id)) map.set(item.id, item)
-      for (const reply of comment.reply_comment ?? []) {
-        const sub = normalizeDouyinComment(reply, item.id)
-        if (sub.id && sub.content && !map.has(sub.id)) map.set(sub.id, sub)
-      }
-    }
-  }
-
-  for (const item of raw?.comments ?? []) {
-    if (!item || typeof item !== 'object') continue
-    const id = String(item.id ?? '')
-    if (!id || !item.content) continue
-    const parentId = item.parentId ? String(item.parentId) : null
-    if (map.has(id)) continue
-    map.set(id, {
-      id,
-      parentId,
-      author: cleanText(item.author, 80),
-      userId: String(item.userId ?? ''),
-      content: cleanText(item.content, 2_000),
-      likeCount: toNumber(item.likeCount),
-      ipLocation: cleanText(item.ipLocation, 40),
-      createdAt: normalizeDate(item.createdAt),
-      isSub: Boolean(item.isSub || parentId),
-      replyCount: toNumber(item.replyCount),
-    })
-  }
-
-  return [...map.values()]
+function parsePublished(value) {
+  const text = cleanText(value, 40)
+  if (!text) return ''
+  const date = new Date(text.replace(' ', 'T'))
+  return Number.isNaN(date.getTime()) ? text : date.toISOString()
 }
 
 function normalizeDouyinSource(job, raw) {
   const aweme = raw?.aweme ?? null
+  const dom = raw?.dom ?? {}
   const stats = aweme?.statistics ?? {}
+  const domStats = dom?.stats ?? {}
   const desc = cleanText(aweme?.desc ?? '', 3_000)
+  const domTitle = cleanText(dom?.title ?? '', 200)
   const extraTags = Array.isArray(aweme?.text_extra)
     ? aweme.text_extra.map((item) => cleanText(item?.hashtag_name ?? '', 40)).filter(Boolean)
     : []
-  const captionTags = [...desc.matchAll(/#([^\s#]+)/g)].map((match) => match[1])
-  const images = Array.isArray(aweme?.images)
+  const captionTags = [...(desc || domTitle).matchAll(/#([^\s#]+)/g)].map((match) => match[1])
+  const awemeImages = Array.isArray(aweme?.images)
     ? aweme.images.map((item) => item?.url_list?.[0]).filter(Boolean)
     : []
+  const domImages = Array.isArray(dom?.images) ? dom.images.map((item) => cleanText(item, 400)).filter(Boolean) : []
+  const images = [...new Set([...awemeImages, ...domImages])]
   const cover = aweme?.video?.cover?.url_list?.[0] ?? images[0] ?? ''
   const play = aweme?.video?.play_addr?.url_list?.[0] ?? ''
   const createTime = Number(aweme?.create_time ?? 0)
@@ -381,38 +203,34 @@ function normalizeDouyinSource(job, raw) {
     url: job.url,
     resolvedUrl: url,
     contentId,
-    title: desc.split('\n')[0].slice(0, 120) || bodyText.slice(0, 120) || '抖音内容',
-    author: cleanText(aweme?.author?.nickname ?? '', 80),
+    title: desc.split('\n')[0].slice(0, 120) || domTitle.slice(0, 120) || bodyText.slice(0, 120) || '抖音内容',
+    author: cleanText(aweme?.author?.nickname ?? '', 80) || cleanText(dom?.author ?? '', 80),
     authorId: String(aweme?.author?.uid ?? ''),
-    publishedAt: createTime > 0 ? new Date(createTime * 1_000).toISOString() : '',
-    stats: {
-      likes: readStat(stats.digg_count),
-      collects: readStat(stats.collect_count),
-      comments: readStat(stats.comment_count),
-      shares: readStat(stats.share_count),
-    },
+    publishedAt: createTime > 0 ? new Date(createTime * 1_000).toISOString() : parsePublished(dom?.publishedAt),
+    stats: aweme
+      ? {
+          likes: readStat(stats.digg_count ?? stats.diggCount),
+          collects: readStat(stats.collect_count ?? stats.collectCount),
+          comments: readStat(stats.comment_count ?? stats.commentCount),
+          shares: readStat(stats.share_count ?? stats.shareCount),
+        }
+      : {
+          likes: readStat(domStats.likes),
+          collects: readStat(domStats.collects),
+          comments: readStat(domStats.comments),
+          shares: readStat(domStats.shares),
+        },
     tags: [...new Set([...extraTags, ...captionTags])].slice(0, 12),
-    caption: desc || bodyText,
-    imageUrls: [cover, ...images].filter(Boolean).slice(0, 18),
+    caption: desc || domTitle || bodyText,
+    imageUrls: [...new Set([cover, ...images].filter(Boolean))],
     coverUrl: cover,
     videoUrl: play,
   }
 }
 
-function normalizeDouyinResult(job, raw) {
+async function normalizeDouyinResult(job, raw) {
   const source = normalizeDouyinSource(job, raw)
-  const comments = normalizeDouyinComments(raw).slice(0, job.options.maxComments)
-  const platformTotal = source.stats.comments ?? (Number(raw?.platformTotal) || null)
   const warnings = []
-
-  if (platformTotal !== null && comments.length < platformTotal) {
-    warnings.push(
-      `平台显示 ${platformTotal} 条评论，抓到 ${comments.length} 条，差 ${platformTotal - comments.length} 条（已删除、被过滤或网页端不返回）`,
-    )
-  }
-  if (comments.length === 0) {
-    warnings.push('没有抓到评论；可能需要登录、验证码，或页面结构变化')
-  }
 
   return {
     platform: 'douyin',
@@ -420,12 +238,8 @@ function normalizeDouyinResult(job, raw) {
     resolvedUrl: source.resolvedUrl,
     contentId: source.contentId,
     source,
-    comments,
-    platformTotal,
-    visibleTotal: comments.length,
     warnings,
     fetchedAt: new Date().toISOString(),
-    imageData: [],
   }
 }
 
@@ -435,13 +249,11 @@ async function normalizeLinkResult(job, raw) {
   return normalizeDouyinResult(job, raw)
 }
 
-function buildXhsScript(url, options) {
-  const maxComments = options.maxComments ?? MAX_COMMENTS
+function buildXhsScript(url) {
   return `
 const task = await taskSpace("link-xhs-" + Date.now());
 const page = task.page("p1");
 const emit = (event) => console.log("__LINK_EVENT__" + JSON.stringify(event));
-const MAX_COMMENTS = ${maxComments};
 const LOGIN_WAIT = ${LOGIN_WAIT};
 
 const isLoggedIn = async () => page.evaluate(() => {
@@ -549,102 +361,6 @@ try {
   await waitForGate();
   emit({ type: "phase", phase: "content", message: "读取页面" });
 
-  await page.evaluate(() => {
-    if (window.__linkHooked) return;
-    window.__linkHooked = true;
-    window.__linkApi = [];
-    const push = (url, data) => {
-      const value = String(url || "");
-      if (!value.includes("/api/sns/web/v2/comment/")) return;
-      window.__linkApi.push({ url: value, data });
-    };
-    const open = XMLHttpRequest.prototype.open;
-    const send = XMLHttpRequest.prototype.send;
-    XMLHttpRequest.prototype.open = function (method, target, ...rest) {
-      this.__linkUrl = target;
-      return open.call(this, method, target, ...rest);
-    };
-    XMLHttpRequest.prototype.send = function (...args) {
-      this.addEventListener("load", () => {
-        try { push(this.__linkUrl, JSON.parse(this.responseText)); } catch {}
-      });
-      return send.apply(this, args);
-    };
-    const originalFetch = window.fetch;
-    window.fetch = async function (...args) {
-      const response = await originalFetch.apply(this, args);
-      try {
-        const target = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url) || "";
-        if (String(target).includes("/api/sns/web/v2/comment/")) {
-          response.clone().json().then((data) => push(target, data)).catch(() => {});
-        }
-      } catch {}
-      return response;
-    };
-  });
-
-  const initialComments = await page.evaluate(() => {
-    const note = window.__INITIAL_STATE__?.noteData?.data?.noteData;
-    const countText = document.querySelector(".comments-container .total")?.innerText ||
-      document.querySelector(".chat-wrapper .count")?.innerText || "";
-    const domTotal = parseInt(countText.replace(/[^0-9]/g, ""), 10) || 0;
-    return {
-      items: document.querySelectorAll(".comment-item").length,
-      total: domTotal || Number(note?.interactInfo?.commentCount) || 0,
-      placeholder: Boolean(document.querySelector(".focus-comments")),
-    };
-  });
-  if (initialComments.items === 0 && initialComments.total > 0) {
-    emit({
-      type: "progress",
-      phase: "comments",
-      done: 0,
-      total: initialComments.total,
-      message: initialComments.placeholder ? "点击评论入口" : "等待评论区渲染",
-    });
-    try { await page.click('loc=css:.focus-comments'); } catch {}
-    await page.waitForTimeout(1000);
-    let loaded = await page.evaluate(() => document.querySelectorAll(".comment-item").length);
-    if (loaded === 0) {
-      try { await page.click('loc=css:.chat-wrapper'); } catch {}
-      for (let attempt = 0; attempt < 12 && loaded === 0; attempt += 1) {
-        await page.waitForTimeout(1000);
-        loaded = await page.evaluate(() => document.querySelectorAll(".comment-item").length);
-      }
-    }
-  }
-
-  emit({ type: "phase", phase: "comments", message: "抓取评论", done: initialComments.items, total: initialComments.total });
-
-  let lastCount = -1;
-  let stagnant = 0;
-  for (let round = 0; round < 120; round += 1) {
-    const clicked = await page.evaluate(() => {
-      const buttons = [...document.querySelectorAll(".show-more")].filter((el) => (el.textContent || "").trim().startsWith("展开"));
-      for (const button of buttons) button.click();
-      const scroller = document.querySelector(".note-scroller");
-      if (scroller) scroller.scrollTop = scroller.scrollHeight;
-      else window.scrollTo(0, document.body.scrollHeight);
-      return buttons.length;
-    });
-    await page.waitForTimeout(1200);
-    const state = await page.evaluate(() => {
-      const items = document.querySelectorAll(".comment-item").length;
-      const totalText = document.querySelector(".comments-container .total")?.innerText || "";
-      const domTotal = parseInt(totalText.replace(/[^0-9]/g, ""), 10) || 0;
-      const note = window.__INITIAL_STATE__?.noteData?.data?.noteData;
-      const total = domTotal || Number(note?.interactInfo?.commentCount) || 0;
-      const expand = [...document.querySelectorAll(".show-more")].filter((el) => (el.textContent || "").trim().startsWith("展开")).length;
-      return { items, total, expand };
-    });
-    if (state.total > 0) emit({ type: "progress", phase: "comments", done: state.items, total: state.total });
-    if (state.items === lastCount) stagnant += 1; else stagnant = 0;
-    lastCount = state.items;
-    if (state.items >= MAX_COMMENTS) break;
-    const waitingForFirstBatch = state.total > 0 && state.items === 0 && round < 20;
-    if (stagnant >= 6 && state.expand === 0 && !waitingForFirstBatch) break;
-  }
-
   const data = await page.evaluate(() => {
     const clean = (value) => String(value || "").split("\\u200b").join("").trim();
     const findNote = (root) => {
@@ -662,41 +378,9 @@ try {
       return walk(root, 0);
     };
     const note = findNote(window.__INITIAL_STATE__ || null);
-    const nodes = [...document.querySelectorAll(".comment-item")];
-    const groups = [];
-    for (const node of nodes) {
-      const isSub = node.classList.contains("comment-item-sub");
-      const nameEl = node.querySelector(".author .name");
-      const contentEl = node.querySelector(".content");
-      const emojiCount = contentEl ? contentEl.querySelectorAll("img.note-content-emoji").length : 0;
-      let content = clean(contentEl ? contentEl.innerText : "");
-      if (!content) content = emojiCount > 0 ? "[表情]" : "[空]";
-      const likeText = clean(node.querySelector(".like .count") ? node.querySelector(".like .count").innerText : "");
-      const replyText = clean(node.querySelector(".reply .count") ? node.querySelector(".reply .count").innerText : "");
-      const item = {
-        id: String(node.id || "").startsWith("comment-") ? String(node.id).slice(8) : String(node.id || ""),
-        parentId: null,
-        author: clean(nameEl ? nameEl.innerText : ""),
-        userId: nameEl ? nameEl.getAttribute("data-user-id") || "" : "",
-        content,
-        likeCount: parseInt(likeText, 10) || 0,
-        ipLocation: clean(node.querySelector(".info .location") ? node.querySelector(".info .location").innerText : ""),
-        createdAt: clean(node.querySelector(".info .date span") ? node.querySelector(".info .date span").innerText : ""),
-        isSub,
-        replyCount: parseInt(replyText, 10) || 0,
-      };
-      if (isSub && groups.length > 0) {
-        item.parentId = groups[groups.length - 1].id;
-        groups[groups.length - 1].subs.push(item);
-      } else {
-        groups.push({ ...item, subs: [] });
-      }
-    }
     const images = [...document.querySelectorAll(".note-slider img, .note-content img")]
       .map((img) => img.src)
       .filter((src) => String(src).includes("xhscdn.com"));
-    const totalText = document.querySelector(".comments-container .total")?.innerText || "";
-    const platformTotal = parseInt(totalText.replace(/[^0-9]/g, ""), 10) || 0;
     const noteImages = note && Array.isArray(note.imageList)
       ? note.imageList
           .map((item) => {
@@ -712,7 +396,7 @@ try {
           desc: clean(note.desc),
           author: clean(note.user && (note.user.nickName || note.user.nickname)),
           tags: (note.tagList || []).map((item) => clean(item.name)).filter(Boolean).slice(0, 12),
-          imageUrls: (noteImages.length > 0 ? noteImages : [...new Set(images)]).slice(0, 18),
+          imageUrls: noteImages.length > 0 ? noteImages : [...new Set(images)],
           stats: {
             likes: parseInt(note.interactInfo && note.interactInfo.likedCount, 10) || null,
             collects: parseInt(note.interactInfo && note.interactInfo.collectedCount, 10) || null,
@@ -726,8 +410,8 @@ try {
           desc: clean(document.querySelector(".note-text")?.innerText),
           author: clean(document.querySelector(".author-wrapper .name")?.innerText),
           tags: [],
-          imageUrls: [...new Set(images)].slice(0, 18),
-          stats: { likes: null, collects: null, comments: platformTotal || null, shares: null },
+          imageUrls: [...new Set(images)],
+          stats: { likes: null, collects: null, comments: null, shares: null },
           publishedAt: "",
         };
     if (location.href.includes("/user/profile/") || location.href.includes("/search_result")) {
@@ -740,8 +424,6 @@ try {
       platform: "xhs",
       url: location.href,
       source,
-      comments: groups,
-      platformTotal,
       restricted: sourceTitle.includes("安全限制") || sourceDesc.includes("安全限制"),
     };
   });
@@ -762,13 +444,11 @@ try {
 `
 }
 
-function buildDouyinScript(url, options) {
-  const maxComments = options.maxComments ?? MAX_COMMENTS
+function buildDouyinScript(url) {
   return `
 const task = await taskSpace("link-douyin-" + Date.now());
 const page = task.page("p1");
 const emit = (event) => console.log("__LINK_EVENT__" + JSON.stringify(event));
-const MAX_COMMENTS = ${maxComments};
 const LOGIN_WAIT = ${LOGIN_WAIT};
 
 const checkGate = async () => page.evaluate(() => {
@@ -786,7 +466,7 @@ const checkGate = async () => page.evaluate(() => {
 
 try {
   await page.goto(${JSON.stringify(url)}, { timeout: 60000 });
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(2000);
 
   const initial = await checkGate();
   if (initial.captcha || initial.login) {
@@ -809,157 +489,109 @@ try {
     await page.waitForTimeout(1500);
   }
 
-  await page.evaluate(() => {
-    const tab = document.querySelector('[data-e2e="comment-icon"], [data-e2e="feed-comment-icon"], [data-e2e="comment-tab"]');
-    if (tab) tab.click();
-  });
-  await page.waitForTimeout(1500);
-
-  await page.evaluate(() => {
-    if (window.__linkHooked) return;
-    window.__linkHooked = true;
-    window.__linkApi = [];
-    const push = (url, data) => {
-      const value = String(url || "");
-      if (!value.includes("/aweme/v1/web/comment/list")) return;
-      window.__linkApi.push({ url: value, data });
-    };
-    const open = XMLHttpRequest.prototype.open;
-    const send = XMLHttpRequest.prototype.send;
-    XMLHttpRequest.prototype.open = function (method, target, ...rest) {
-      this.__linkUrl = target;
-      return open.call(this, method, target, ...rest);
-    };
-    XMLHttpRequest.prototype.send = function (...args) {
-      this.addEventListener("load", () => {
-        try { push(this.__linkUrl, JSON.parse(this.responseText)); } catch {}
-      });
-      return send.apply(this, args);
-    };
-    const originalFetch = window.fetch;
-    window.fetch = async function (...args) {
-      const response = await originalFetch.apply(this, args);
-      try {
-        const target = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url) || "";
-        if (String(target).includes("/aweme/v1/web/comment/list")) {
-          response.clone().json().then((data) => push(target, data)).catch(() => {});
-        }
-      } catch {}
-      return response;
-    };
-  });
-
-  emit({ type: "phase", phase: "comments", message: "抓取评论", done: 0, total: 0 });
-
-  let lastCount = -1;
-  let stagnant = 0;
-  for (let round = 0; round < 160; round += 1) {
-    const clicked = await page.evaluate(() => {
-      const buttons = [...document.querySelectorAll("div, span, button")].filter((el) => {
-        const text = (el.textContent || "").trim();
-        return text.startsWith("展开") && el.children.length === 0;
-      });
-      for (const button of buttons) button.click();
-      const candidates = [...document.querySelectorAll("div")].filter((el) => {
-        const style = getComputedStyle(el);
-        return (style.overflowY === "auto" || style.overflowY === "scroll") && el.scrollHeight > el.clientHeight + 200;
-      });
-      const scroller = candidates.find((el) => el.querySelector('[data-e2e="comment-item"], .comment-item')) ||
-        candidates.sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
-      if (scroller) scroller.scrollTop = scroller.scrollHeight;
-      else window.scrollTo(0, document.body.scrollHeight);
-      return buttons.length;
-    });
-    await page.waitForTimeout(1200);
-    const state = await page.evaluate(() => ({
-      items: document.querySelectorAll('[data-e2e="comment-item"], .comment-item').length,
-    }));
-    emit({ type: "progress", phase: "comments", done: state.items, total: Math.max(state.items, 0) });
-    if (state.items === lastCount) stagnant += 1; else stagnant = 0;
-    lastCount = state.items;
-    if (state.items >= MAX_COMMENTS) break;
-    if (stagnant >= 8 && clicked === 0) break;
-  }
+  try {
+    await page.waitForSelector('[data-e2e="note-detail"], [data-e2e="video-player-digg"]', { timeout: 15000 });
+  } catch {}
+  await page.waitForTimeout(1200);
 
   const data = await page.evaluate(() => {
-    const findAweme = (root) => {
+    const targetId = ${JSON.stringify(new URL(url).searchParams.get('modal_id') || '')};
+    const findAweme = (roots) => {
       const seen = new Set();
+      let fallback = null;
       const walk = (node, depth) => {
-        if (!node || typeof node !== "object" || depth > 9 || seen.has(node)) return null;
+        if (!node || typeof node !== "object" || depth > 12 || seen.has(node)) return null;
         seen.add(node);
-        if (node.aweme_id && (node.desc !== undefined || node.statistics)) return node;
+        const id = node.aweme_id || node.awemeId || node.group_id || node.groupId || "";
+        const desc = node.desc ?? node.itemTitle ?? node.caption;
+        const stats = node.statistics || node.stats;
+        if (id && (desc !== undefined || stats)) {
+          if (!fallback) fallback = node;
+          if (!targetId || String(id) === targetId) return node;
+        }
         for (const key of Object.keys(node)) {
           const found = walk(node[key], depth + 1);
           if (found) return found;
         }
         return null;
       };
-      return walk(root, 0);
+      for (const root of roots) {
+        const found = walk(root, 0);
+        if (found && (!targetId || String(found.aweme_id || found.awemeId || found.group_id || found.groupId) === targetId)) return found;
+      }
+      return fallback;
     };
-    const aweme = findAweme(window._ROUTER_DATA || null);
-    const comments = [];
-    const seen = new Set();
-    for (const entry of window.__linkApi || []) {
-      const payload = entry && entry.data;
-      if (!payload || !Array.isArray(payload.comments)) continue;
-      let rootId = null;
-      const url = String((entry && entry.url) || "");
-      if (url.includes("/comment/list/reply/")) {
-        const match = url.match(/[?&]comment_id=([^&]+)/);
-        rootId = match ? decodeURIComponent(match[1]) : null;
-      }
-      for (const comment of payload.comments) {
-        const id = String(comment.cid || comment.reply_id || "");
-        if (!id || seen.has(id)) continue;
-        seen.add(id);
-        comments.push({
-          id,
-          parentId: rootId,
-          author: (comment.user && comment.user.nickname) || "",
-          userId: (comment.user && comment.user.uid) || "",
-          content: comment.text || "",
-          likeCount: Number(comment.digg_count) || 0,
-          ipLocation: comment.ip_label || "",
-          createdAt: comment.create_time ? new Date(Number(comment.create_time) * 1000).toISOString() : "",
-          isSub: Boolean(rootId),
-          replyCount: Number(comment.reply_comment_total) || 0,
-        });
-        for (const reply of comment.reply_comment || []) {
-          const replyId = String(reply.cid || reply.reply_id || "");
-          if (!replyId || seen.has(replyId)) continue;
-          seen.add(replyId);
-          comments.push({
-            id: replyId,
-            parentId: id,
-            author: (reply.user && reply.user.nickname) || "",
-            userId: (reply.user && reply.user.uid) || "",
-            content: reply.text || "",
-            likeCount: Number(reply.digg_count) || 0,
-            ipLocation: reply.ip_label || "",
-            createdAt: reply.create_time ? new Date(Number(reply.create_time) * 1000).toISOString() : "",
-            isSub: true,
-            replyCount: 0,
-          });
-        }
-        if (comments.length >= MAX_COMMENTS) break;
-      }
-      if (comments.length >= MAX_COMMENTS) break;
+    const aweme = findAweme([window._ROUTER_DATA, window.SSR_RENDER_DATA]);
+    const pick = (selector) => {
+      const el = document.querySelector(selector);
+      return el ? String(el.innerText || "").trim() : "";
+    };
+    const parseCount = (text) => {
+      const value = String(text || "").trim();
+      const match = value.match(/^([\\d.]+)\\s*([万亿wW])?$/);
+      if (!match) return null;
+      const base = Number.parseFloat(match[1]);
+      if (!Number.isFinite(base)) return null;
+      const unit = match[2];
+      if (unit === "万" || unit === "w" || unit === "W") return Math.round(base * 10000);
+      if (unit === "亿") return Math.round(base * 100000000);
+      return Math.round(base);
+    };
+    const noteDetail = document.querySelector('[data-e2e="note-detail"]');
+    const detailText = noteDetail ? String(noteDetail.innerText || "") : "";
+    const titleMatch = detailText.match(/关注\\s*([\\s\\S]*?)\\s*发布时间[:：]/);
+    const userInfo = document.querySelector('[data-e2e="user-info"]');
+    const userLines = userInfo ? String(userInfo.innerText || "").split("\\n").map((line) => line.trim()).filter(Boolean) : [];
+    const body = document.body.innerText || "";
+    const publishedMatch = body.match(/发布时间[:：]\\s*([0-9:\\- ]+)/);
+    const domImages = [];
+    const seenImages = new Set();
+    for (const img of document.querySelectorAll('img[src*="aweme-images"]')) {
+      const src = img.currentSrc || img.src || "";
+      const key = src.split("?")[0];
+      if (!key || seenImages.has(key) || img.naturalWidth < 1000) continue;
+      seenImages.add(key);
+      domImages.push(src);
     }
+    const dom = {
+      title: (titleMatch ? titleMatch[1] : document.title.replace(/\\s*-\\s*抖音$/, "")).trim().slice(0, 200),
+      author: (userLines[0] || "").slice(0, 80),
+      stats: {
+        likes: parseCount(pick('[data-e2e="video-player-digg"]')),
+        collects: parseCount(pick('[data-e2e="video-player-collect"]')),
+        comments: parseCount(pick('[data-e2e="feed-comment-icon"]')),
+        shares: parseCount(pick('[data-e2e="video-player-share"]')),
+      },
+      publishedAt: publishedMatch ? publishedMatch[1].trim() : "",
+      images: domImages,
+    };
     return {
       platform: "douyin",
       url: location.href,
       aweme: aweme ? {
-        aweme_id: aweme.aweme_id,
-        desc: aweme.desc || "",
-        create_time: aweme.create_time || 0,
-        author: aweme.author ? { nickname: aweme.author.nickname || "", uid: aweme.author.uid || "" } : null,
-        statistics: aweme.statistics || null,
-        video: aweme.video ? { cover: aweme.video.cover || null, play_addr: aweme.video.play_addr || null } : null,
+        aweme_id: aweme.aweme_id || aweme.awemeId || aweme.group_id || aweme.groupId || "",
+        desc: aweme.desc || aweme.itemTitle || aweme.caption || "",
+        create_time: aweme.create_time || aweme.createTime || 0,
+        author: aweme.author
+          ? { nickname: aweme.author.nickname || "", uid: aweme.author.uid || "" }
+          : aweme.authorInfo
+            ? { nickname: aweme.authorInfo.nickname || "", uid: aweme.authorInfo.uid || "" }
+            : null,
+        statistics: aweme.statistics || aweme.stats || null,
+        video: aweme.video
+          ? {
+              cover: aweme.video.cover || { url_list: aweme.video.coverUrlList || [] },
+              play_addr: aweme.video.play_addr || { url_list: (aweme.video.playAddr || []).map((item) => item.src).filter(Boolean) },
+            }
+          : null,
         images: Array.isArray(aweme.images) ? aweme.images : null,
-        text_extra: Array.isArray(aweme.text_extra) ? aweme.text_extra : null,
+        text_extra: Array.isArray(aweme.text_extra)
+          ? aweme.text_extra
+          : Array.isArray(aweme.textExtra)
+            ? aweme.textExtra.map((item) => ({ hashtag_name: item.hashtag_name || item.hashtagName || "" }))
+            : null,
       } : null,
-      comments,
-      platformTotal: Number((aweme && aweme.statistics && aweme.statistics.comment_count) || 0) || 0,
+      dom,
       bodyText: (document.body.innerText || "").slice(0, 6000),
     };
   });
@@ -1104,12 +736,11 @@ function applyEvent(job, event) {
   }
 }
 
-function createJob({ url, platform, options }) {
+function createJob({ url, platform }) {
   const job = {
     id: randomUUID(),
     url,
     platform,
-    options,
     status: 'queued',
     phase: 'link',
     progress: null,
@@ -1144,7 +775,7 @@ async function executeJob(job) {
   job.phase = 'link'
   job.message = '打开页面'
   job.updatedAt = Date.now()
-  const script = job.platform === 'xhs' ? buildXhsScript(job.url, job.options) : buildDouyinScript(job.url, job.options)
+  const script = job.platform === 'xhs' ? buildXhsScript(job.url) : buildDouyinScript(job.url)
   const run = () =>
     runEgoJob(script, {
       timeoutMs: JOB_TIMEOUT,
@@ -1171,7 +802,7 @@ async function executeJob(job) {
   job.result = result
   job.status = 'done'
   job.phase = 'done'
-  job.message = `完成：${result.visibleTotal} 条评论`
+  job.message = '完成：作品信息已读取'
   job.updatedAt = Date.now()
 }
 
@@ -1238,6 +869,35 @@ function snapshot(job) {
   }
 }
 
+const IMAGE_PROXY_TIMEOUT_MS = 20_000
+const MAX_IMAGE_BYTES = 8_000_000
+const IMAGE_PROXY_UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
+
+/** 按需下载单张配图：只放行平台图片域名，跟随重定向后再校验落点。 */
+async function proxyImage(target) {
+  if (!target) throw new Error('缺少图片地址')
+  const parsed = assertImageUrl(target)
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('只支持 http(s) 图片')
+  const response = await fetch(parsed, {
+    headers: {
+      'user-agent': IMAGE_PROXY_UA,
+      referer: parsed.hostname.endsWith('xhscdn.com') ? 'https://www.xiaohongshu.com/' : 'https://www.douyin.com/',
+      accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+    },
+    signal: AbortSignal.timeout(IMAGE_PROXY_TIMEOUT_MS),
+  })
+  if (!response.ok) throw new Error(`图片 HTTP ${response.status}`)
+  // 跟随重定向后必须仍落在白名单内，避免被引到任意地址。
+  assertImageUrl(response.url || parsed.toString())
+  const declared = Number(response.headers.get('content-length') ?? 0)
+  if (declared > MAX_IMAGE_BYTES) throw new Error('图片过大')
+  const buffer = Buffer.from(await response.arrayBuffer())
+  if (buffer.length > MAX_IMAGE_BYTES) throw new Error('图片过大')
+  const headerType = (response.headers.get('content-type') ?? '').split(';')[0]
+  return { buffer, mime: headerType.startsWith('image/') ? headerType : 'image/jpeg' }
+}
+
 export function linkHealth() {
   return new Promise((resolve) => {
     execFile('ego-browser', ['skill'], { timeout: 5_000, maxBuffer: 1024 * 1024 }, (error) => {
@@ -1285,6 +945,24 @@ export async function linkMiddleware(req, res, next) {
     return
   }
 
+  if (path === '/api/link/image') {
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { error: '只支持 GET' })
+      return
+    }
+    try {
+      const image = await proxyImage(parsed.searchParams.get('url') ?? '')
+      res.statusCode = 200
+      res.setHeader('content-type', image.mime)
+      res.setHeader('content-length', String(image.buffer.length))
+      res.setHeader('cache-control', 'private, max-age=3600')
+      res.end(image.buffer)
+    } catch (error) {
+      sendJson(res, 403, { error: error instanceof Error ? error.message : String(error) })
+    }
+    return
+  }
+
   if (path === '/api/link/jobs') {
     if (req.method !== 'POST') {
       sendJson(res, 405, { error: '只支持 POST' })
@@ -1295,17 +973,13 @@ export async function linkMiddleware(req, res, next) {
       const link = extractUrlFromText(typeof payload.url === 'string' ? payload.url : '')
       if (!link) throw new Error('没有找到链接')
       const info = assertLinkUrl(link)
-      const options = {
-        maxComments: clampNumber(payload.options?.maxComments, 100, 5_000, MAX_COMMENTS),
-        includeReplies: payload.options?.includeReplies !== false,
-      }
       const force = payload.options?.force === true
       const reusable = force ? null : findReusableJob(info.url)
       if (reusable) {
         sendJson(res, 200, { jobId: reusable.id, status: reusable.status, reused: true })
         return
       }
-      const job = createJob({ url: info.url, platform: info.platform, options })
+      const job = createJob({ url: info.url, platform: info.platform })
       pumpQueue()
       sendJson(res, 202, { jobId: job.id, status: job.status })
     } catch (error) {

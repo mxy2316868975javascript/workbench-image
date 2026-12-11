@@ -2,32 +2,18 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { deriveLinkNodes, isConfirmed, isPreviewed } from './model.ts'
 
-function comment(id, content, likeCount = 0, extra = {}) {
-  return {
-    id,
-    parentId: null,
-    author: `用户${id}`,
-    userId: `u-${id}`,
-    content,
-    likeCount,
-    ipLocation: '广东',
-    createdAt: '2026-10-15',
-    isSub: false,
-    replyCount: 0,
-    flags: { emojiOnly: false, empty: false, mentionOnly: false, ad: false },
-    ...extra,
-  }
-}
-
 function draft(overrides = {}) {
   return {
     id: 'p1',
     platform: 'xhs',
     url: 'https://xhslink.com/o/1',
     source: null,
-    comments: [],
-    stats: null,
     analysis: null,
+    noteContent: null,
+    noteVisionVersion: '',
+    imagePlan: [],
+    sampleVersion: '',
+    confirmedSampleVersion: '',
     warnings: [],
     contentVersion: '',
     analysisVersion: '',
@@ -52,34 +38,62 @@ function source() {
     stats: { likes: 10, collects: 2, comments: 167, shares: 1 },
     tags: [],
     caption: '',
-    imageUrls: [],
+    imageUrls: ['https://example.com/1.webp'],
     coverUrl: '',
     videoUrl: '',
   }
 }
 
-function stats() {
+function noteContent() {
   return {
-    visibleTotal: 2,
-    platformTotal: 167,
-    missing: 165,
-    topLevel: 1,
-    replies: 1,
-    topIps: [],
-    dateBuckets: [],
-    topComments: [],
-    emojiOnly: 0,
-    empty: 0,
-    mentionOnly: 0,
-    adCount: 0,
+    source: { url: '', title: '', author: '', tags: [], imageCount: 1, noteType: '' },
+    caption: { raw: '', cleaned: '', isEmpty: true },
+    images: [
+      {
+        id: 'note-image-1',
+        index: 0,
+        dataUrl: '',
+        role: 'slide',
+        textBlocks: [],
+        description: '',
+        characters: [],
+        style: '',
+        props: [],
+        confidence: 0.8,
+      },
+    ],
+    segments: [],
+    characters: [],
+    style: { style: '', palette: '', props: [], atmosphere: '' },
+    structure: {
+      contentType: 'other',
+      sections: [],
+      keyPoints: [],
+      quotes: [],
+      cta: '',
+      delivery: { recommended: 'verbatim', estimatedPages: 1 },
+    },
+    quality: { chars: 0, sentences: 0, ocrCoverage: 0.5, warnings: [], usable: true },
   }
+}
+
+function imagePlan(status = 'idle') {
+  return [
+    {
+      index: 0,
+      sourceUrl: 'https://example.com/1.webp',
+      illustration: '',
+      textLines: [],
+      imageId: status === 'done' || status === 'sample' ? 'img-1' : null,
+      status,
+    },
+  ]
 }
 
 function analysis() {
   return {
     summary: '摘要',
     jokePairs: [],
-    categories: [],
     insights: [],
     source: 'rules',
     model: '',
@@ -96,31 +110,21 @@ test('empty draft starts at link and keeps downstream idle', () => {
   assert.equal(view(nodes, 'link').status, 'success')
   assert.equal(view(nodes, 'login').status, 'ready')
   assert.equal(view(nodes, 'content').status, 'ready')
-  assert.equal(view(nodes, 'comments').status, 'idle')
+  assert.equal(view(nodes, 'clean').status, 'idle')
   assert.equal(view(nodes, 'analyze').status, 'idle')
 })
 
-test('source moves login/content to success and enables comments', () => {
+test('source moves login/content to success and enables clean', () => {
   const nodes = deriveLinkNodes({ draft: draft({ source: source() }), run: {} })
   assert.equal(view(nodes, 'login').status, 'success')
   assert.equal(view(nodes, 'content').status, 'success')
-  assert.equal(view(nodes, 'comments').status, 'ready')
+  assert.equal(view(nodes, 'clean').status, 'success')
 })
 
-test('comments with a gap are a warning; analysis waits for review', () => {
-  const nodes = deriveLinkNodes({
-    draft: draft({ source: source(), comments: [comment('1', '我母鸡是什么意思？')], stats: stats() }),
-    run: {},
-  })
-  assert.equal(view(nodes, 'comments').status, 'warning')
-  assert.equal(view(nodes, 'clean').status, 'success')
-  assert.equal(view(nodes, 'analyze').status, 'ready')
-
+test('analysis waits for review; confirm enables preview', () => {
   const analyzed = deriveLinkNodes({
     draft: draft({
       source: source(),
-      comments: [comment('1', '我母鸡是什么意思？')],
-      stats: stats(),
       analysis: analysis(),
       contentVersion: 'v1',
       analysisVersion: 'v1',
@@ -130,13 +134,9 @@ test('comments with a gap are a warning; analysis waits for review', () => {
   assert.equal(view(analyzed, 'analyze').status, 'success')
   assert.equal(view(analyzed, 'review').status, 'waiting_human')
   assert.equal(view(analyzed, 'preview').status, 'idle')
-})
 
-test('confirm enables preview; previewedAt marks it done; stale analysis warns', () => {
   const base = {
     source: source(),
-    comments: [comment('1', '我母鸡是什么意思？')],
-    stats: stats(),
     analysis: analysis(),
     contentVersion: 'v1',
     analysisVersion: 'v1',
@@ -159,36 +159,79 @@ test('confirm enables preview; previewedAt marks it done; stale analysis warns',
   assert.equal(view(stale, 'preview').status, 'warning')
 })
 
-test('zero comments and blocked source surface as warnings', () => {
-  const zeroStats = { ...stats(), visibleTotal: 0, platformTotal: 0, missing: 0, topLevel: 0, replies: 0 }
+test('blocked source surfaces as warning', () => {
   const nodes = deriveLinkNodes({
-    draft: draft({
-      source: { ...source(), title: '安全限制', author: '' },
-      comments: [],
-      stats: zeroStats,
-      analysis: analysis(),
-      contentVersion: 'v1',
-      analysisVersion: 'v1',
-    }),
+    draft: draft({ source: { ...source(), title: '安全限制', author: '' } }),
     run: {},
   })
   assert.equal(view(nodes, 'content').status, 'warning')
-  assert.equal(view(nodes, 'comments').status, 'warning')
-  assert.equal(view(nodes, 'clean').status, 'warning')
-  assert.equal(view(nodes, 'analyze').status, 'warning')
-  assert.equal(view(nodes, 'review').status, 'warning')
 })
 
-test('login waiting and comments progress map to the shared statuses', () => {
+test('login waiting maps to the shared status', () => {
   const nodes = deriveLinkNodes({
     draft: draft({ source: source() }),
     run: {
       login: { status: 'waiting', substep: 'scan', done: null, total: null, error: null, startedAt: 1 },
-      comments: { status: 'running', substep: 'load', done: 5, total: 16, error: null, startedAt: 1 },
     },
   })
   assert.equal(view(nodes, 'login').status, 'waiting_human')
-  assert.equal(view(nodes, 'comments').status, 'running')
-  assert.deepEqual(view(nodes, 'comments').progress, { done: 5, total: 16 })
-  assert.equal(view(nodes, 'comments').substeps[0].status, 'running')
+})
+
+test('vision waits for source images and completes after ocr', () => {
+  const ready = deriveLinkNodes({ draft: draft({ source: source() }), run: {} })
+  assert.equal(view(ready, 'vision').status, 'ready')
+
+  const done = deriveLinkNodes({
+    draft: draft({ source: source(), noteContent: noteContent(), noteVisionVersion: 'v1' }),
+    run: {},
+  })
+  assert.equal(view(done, 'vision').status, 'success')
+})
+
+test('sample waits for confirmed analysis, then human confirmation', () => {
+  const base = {
+    source: source(),
+    noteContent: noteContent(),
+    analysis: analysis(),
+    contentVersion: 'v1',
+    analysisVersion: 'v1',
+    confirmedVersion: 'v1',
+    imagePlan: imagePlan('idle'),
+  }
+  const ready = deriveLinkNodes({ draft: draft(base), run: {} })
+  assert.equal(view(ready, 'sample').status, 'ready')
+  assert.equal(view(ready, 'batch').status, 'idle')
+
+  const sampled = deriveLinkNodes({
+    draft: draft({ ...base, sampleVersion: 's1', imagePlan: imagePlan('sample') }),
+    run: {},
+  })
+  assert.equal(view(sampled, 'sample').status, 'waiting_human')
+  assert.equal(view(sampled, 'batch').status, 'idle')
+
+  const confirmed = deriveLinkNodes({
+    draft: draft({
+      ...base,
+      sampleVersion: 's1',
+      confirmedSampleVersion: 's1',
+      imagePlan: imagePlan('sample'),
+    }),
+    run: {},
+  })
+  assert.equal(view(confirmed, 'sample').status, 'success')
+  assert.equal(view(confirmed, 'batch').status, 'ready')
+})
+
+test('batch completes when every plan is generated', () => {
+  const done = deriveLinkNodes({
+    draft: draft({
+      source: source(),
+      noteContent: noteContent(),
+      sampleVersion: 's1',
+      confirmedSampleVersion: 's1',
+      imagePlan: imagePlan('done'),
+    }),
+    run: {},
+  })
+  assert.equal(view(done, 'batch').status, 'success')
 })

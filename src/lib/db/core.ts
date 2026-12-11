@@ -7,6 +7,7 @@ import type {
   JobRecord,
   LabSessionImageRecord,
   LabSessionRecord,
+  LinkImageRecord,
   LinkProjectRecord,
   ProjectDraftRecord,
   ProjectRecord,
@@ -24,6 +25,7 @@ import type {
  * v8 加入独立生图的生成记录与图片表。
  * v9 加入链接拆解记录表。
  * v10 移除图文、拼豆和独立生图模块，删除它们遗留的对象表。
+ * v11 加入链接拆解重新生成图。
  */
 export interface WorkbenchDB extends DBSchema {
   settings: {
@@ -104,10 +106,18 @@ export interface WorkbenchDB extends DBSchema {
       'by-updated': number
     }
   }
+  linkImages: {
+    key: string
+    value: LinkImageRecord
+    indexes: {
+      'by-draft': string
+      'by-created': number
+    }
+  }
 }
 
 export const DB_NAME = 'workbench'
-export const DB_VERSION = 10
+export const DB_VERSION = 11
 
 /** v10 下线模块遗留的对象表；升级时物理删除，顺带释放其中图片占用的空间。 */
 const REMOVED_STORES = [
@@ -138,6 +148,7 @@ type WorkbenchStoreName =
   | 'labSessions'
   | 'labSessionImages'
   | 'linkProjects'
+  | 'linkImages'
 
 interface StoreSpec {
   name: WorkbenchStoreName
@@ -205,6 +216,14 @@ const STORE_SPECS: StoreSpec[] = [
     name: 'linkProjects',
     options: { keyPath: 'id' },
     indexes: [['by-updated', 'updatedAt']],
+  },
+  {
+    name: 'linkImages',
+    options: { keyPath: 'id' },
+    indexes: [
+      ['by-draft', 'draftId'],
+      ['by-created', 'createdAt'],
+    ],
   },
 ]
 

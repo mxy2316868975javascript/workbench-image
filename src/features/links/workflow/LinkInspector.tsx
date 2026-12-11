@@ -1,20 +1,25 @@
 import { AlertTriangle, Check, Eye, Play, RefreshCw, Sparkles, Square } from 'lucide-react'
 import { useMemo } from 'react'
+import { useImageViewer } from '@/components/image-viewer'
 import { Badge, Button, EmptyState, Field, Input, Spinner } from '@/components/ui'
 import { Elapsed } from '@/components/workflow/Elapsed'
 import { SubstepTimeline } from '@/components/workflow/SubstepTimeline'
 import { WorkflowInspectorHeader } from '@/components/workflow/WorkflowInspectorHeader'
 import { WorkflowInspectorSection } from '@/components/workflow/WorkflowInspectorSection'
+import type { GenerationConfig } from '@/lib/link/generate'
 import type { LinkDraft } from '@/lib/link/types'
 import { platformLabel } from '@/lib/link/types'
 import { AnalysisPanels } from '../components/AnalysisPanels'
-import { CommentTable } from '../components/CommentTable'
+import { LinkImageGrid, type LinkImageItem } from '../components/LinkImageGrid'
 import { LoginPanel } from '../components/LoginPanel'
 import { SourceCard } from '../components/SourceCard'
 import {
   deriveLinkNodes,
+  generationProgress,
+  hasSampleImage,
   hasStaleAnalysis,
   isConfirmed,
+  isSampleConfirmed,
   LINK_STATUS_LABEL,
   type LinkNodeId,
   type LinkRunMap,
@@ -24,10 +29,12 @@ const BODY_TITLE: Record<LinkNodeId, string> = {
   link: '链接输入',
   login: '登录说明',
   content: '内容概览',
-  comments: '评论列表',
-  clean: '清洗统计',
+  clean: '内容归档',
+  vision: '图片解析',
   analyze: '分析结果',
   review: '确认',
+  sample: '生成样图',
+  batch: '批量生成',
   preview: '结果预览',
 }
 
@@ -38,11 +45,18 @@ export interface LinkInspectorProps {
   running: boolean
   error: string | null
   hasImageCache: boolean
+  images: string[]
+  generated: Record<number, string>
+  generatedPartial: Record<number, string>
+  generationConfig: GenerationConfig
   onSetUrl: (value: string) => void
   onStart: () => void
   onStop: () => void
   onRetry: (id: LinkNodeId) => void
+  onRetryImage: (index: number) => void
   onConfirm: () => void
+  onConfirmSample: () => void
+  onUpdateConfig: (patch: Partial<GenerationConfig>) => void
   onPreview: () => void
   onNew: () => void
 }
@@ -54,16 +68,75 @@ export function LinkInspector({
   running,
   error,
   hasImageCache,
+  images,
+  generated,
+  generatedPartial,
+  generationConfig,
   onSetUrl,
   onStart,
   onStop,
   onRetry,
+  onRetryImage,
   onConfirm,
+  onConfirmSample,
+  onUpdateConfig,
   onPreview,
   onNew,
 }: LinkInspectorProps) {
   const nodes = useMemo(() => deriveLinkNodes({ draft, run }), [draft, run])
   const node = nodes.find((item) => item.id === nodeId) ?? nodes[0]
+  const viewer = useImageViewer()
+  const sourceItems = useMemo<LinkImageItem[]>(
+    () =>
+      (draft.source?.imageUrls ?? [])
+        .map((url, index): LinkImageItem | null => {
+          const src = images[index] || url
+          return src
+            ? {
+                id: `source-${index}`,
+                src,
+                label: `原图 ${index + 1}`,
+                alt: `原图 ${index + 1}`,
+                downloadName: `source-${index + 1}.png`,
+              }
+            : null
+        })
+        .filter((item): item is LinkImageItem => item !== null),
+    [draft.source?.imageUrls, images],
+  )
+  const sampleImage = generated[0] ?? generatedPartial[0]
+  const sampleItems = useMemo<LinkImageItem[]>(() => {
+    const items: LinkImageItem[] = []
+    if (sourceItems[0]) items.push({ ...sourceItems[0], id: 'sample-source-0', label: '原图 1' })
+    if (sampleImage) {
+      items.push({
+        id: 'sample-0',
+        src: sampleImage,
+        label: generated[0] ? '样图 1' : '生成中 1',
+        alt: '样图 1',
+        downloadName: 'sample-1.png',
+      })
+    }
+    return items
+  }, [sourceItems, generated, sampleImage])
+  const generatedItems = useMemo<LinkImageItem[]>(
+    () =>
+      draft.imagePlan
+        .map((plan): LinkImageItem | null => {
+          const src = generated[plan.index] ?? generatedPartial[plan.index]
+          return src
+            ? {
+                id: `generated-${plan.index}`,
+                src,
+                label: generated[plan.index] ? `生成 ${plan.index + 1}` : `生成中 ${plan.index + 1}`,
+                alt: `生成图 ${plan.index + 1}`,
+                downloadName: `generated-${plan.index + 1}.png`,
+              }
+            : null
+        })
+        .filter((item): item is LinkImageItem => item !== null),
+    [draft.imagePlan, generated, generatedPartial],
+  )
   if (!node) return null
   const confirmed = isConfirmed(draft)
   const stale = hasStaleAnalysis(draft)
@@ -144,71 +217,58 @@ export function LinkInspector({
           <EmptyState title="还没有内容" description="抓取完成后会显示标题、作者、互动和配图。" />
         )
 
-      case 'comments':
+      case 'vision':
         return (
           <div className="space-y-3">
-            {draft.stats ? (
-              <div className="grid grid-cols-3 gap-1.5">
-                {[
-                  { label: '可见', value: draft.stats.visibleTotal },
-                  { label: '主评论', value: draft.stats.topLevel },
-                  { label: '回复', value: draft.stats.replies },
-                ].map((item) => (
-                  <div key={item.label} className="rounded-lg border border-line bg-subtle/35 px-2 py-1.5">
-                    <p className="font-mono text-[13px] font-semibold tabular-nums text-ink">{item.value}</p>
-                    <p className="mt-0.5 text-[9px] text-ink-3">{item.label}</p>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
-            {node.progress ? (
+            {node.status === 'running' ? (
               <div className="flex items-center gap-2 text-[10px] text-ink-3">
                 <Spinner className="h-3 w-3" />
-                已加载 {node.progress.done} / {node.progress.total}
+                逐图识别 {node.progress ? `${node.progress.done}/${node.progress.total}` : '…'}
               </div>
             ) : null}
-
-            {draft.warnings.length > 0 ? (
-              <div className="rounded-lg border border-warn/30 bg-warn-soft/50 px-2.5 py-2 text-[10px] leading-4 text-warn">
-                {draft.warnings.map((warning) => (
-                  <p key={warning}>{warning}</p>
-                ))}
-              </div>
+            {sourceItems.length > 0 ? (
+              <LinkImageGrid
+                items={sourceItems}
+                onOpen={(index) => viewer.open(sourceItems, index, { allowDownload: true })}
+              />
             ) : null}
-
-            <CommentTable comments={draft.comments} />
-
-            <div className="flex flex-wrap gap-2">
-              {running ? (
-                <Button size="sm" variant="secondary" leftIcon={<Square className="h-3.5 w-3.5" />} onClick={onStop}>
-                  停止
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-                  onClick={() => onRetry('comments')}
-                >
-                  重新抓取
-                </Button>
-              )}
-            </div>
+            {draft.noteContent ? (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-1.5">
+                  <Badge tone="accent">{draft.noteContent.images.length} 张图</Badge>
+                  <Badge tone="info">{draft.noteContent.segments.length} 段文案</Badge>
+                  <Badge tone={draft.noteContent.quality.usable ? 'success' : 'warn'}>
+                    {draft.noteContent.quality.usable ? '文案可用' : '文案偏少'}
+                  </Badge>
+                </div>
+                <div className="space-y-1.5">
+                  {draft.noteContent.images.slice(0, 6).map((image) => (
+                    <div
+                      key={image.id}
+                      className="rounded-lg border border-line bg-subtle/25 px-2.5 py-2 text-[10px] leading-4"
+                    >
+                      <p className="font-medium text-ink">第 {image.index + 1} 张</p>
+                      <p className="mt-0.5 line-clamp-3 whitespace-pre-wrap text-ink-3">
+                        {image.textBlocks.map((block) => block.text).join(' / ') || '没有识别到文字'}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <EmptyState title="还没有解析图片" description="抓取完成后会自动逐图识别文字和画面。" />
+            )}
           </div>
         )
 
       case 'clean':
-        return draft.stats ? (
+        return draft.source ? (
           <div className="space-y-3">
             <div className="grid grid-cols-3 gap-1.5">
               {[
-                { label: '可见', value: draft.stats.visibleTotal },
-                { label: '主评论', value: draft.stats.topLevel },
-                { label: '回复', value: draft.stats.replies },
-                { label: '平台差', value: draft.stats.missing ?? '—' },
-                { label: '广告', value: draft.stats.adCount },
-                { label: '表情/空', value: draft.stats.emojiOnly + draft.stats.empty },
+                { label: '配图', value: draft.source.imageUrls.length },
+                { label: '标签', value: draft.source.tags.length },
+                { label: '点赞', value: draft.source.stats.likes ?? '—' },
               ].map((item) => (
                 <div key={item.label} className="rounded-lg border border-line bg-subtle/35 px-2 py-1.5">
                   <p className="font-mono text-[13px] font-semibold tabular-nums text-ink">{item.value}</p>
@@ -217,26 +277,13 @@ export function LinkInspector({
               ))}
             </div>
 
-            {draft.stats.topIps.length > 0 ? (
-              <WorkflowInspectorSection title="地域">
+            {draft.source.tags.length > 0 ? (
+              <WorkflowInspectorSection title="标签">
                 <div className="flex flex-wrap gap-1">
-                  {draft.stats.topIps.map((item) => (
-                    <span key={item.name} className="rounded-md bg-subtle/70 px-1.5 py-0.5 text-[10px] text-ink-2">
-                      {item.name} {item.count}
+                  {draft.source.tags.map((tag) => (
+                    <span key={tag} className="rounded-md bg-subtle/70 px-1.5 py-0.5 text-[10px] text-ink-2">
+                      #{tag}
                     </span>
-                  ))}
-                </div>
-              </WorkflowInspectorSection>
-            ) : null}
-
-            {draft.stats.dateBuckets.length > 0 ? (
-              <WorkflowInspectorSection title="日期">
-                <div className="space-y-1">
-                  {draft.stats.dateBuckets.map((item) => (
-                    <div key={item.date} className="flex items-center justify-between text-[10px] text-ink-2">
-                      <span>{item.date}</span>
-                      <span className="font-mono tabular-nums text-ink-3">{item.count}</span>
-                    </div>
                   ))}
                 </div>
               </WorkflowInspectorSection>
@@ -252,7 +299,7 @@ export function LinkInspector({
             </Button>
           </div>
         ) : (
-          <EmptyState title="还没有统计数据" description="评论抓取完成后会自动去重、打标和统计。" />
+          <EmptyState title="还没有作品信息" description="抓取完成后会自动整理配图和元数据。" />
         )
 
       case 'analyze':
@@ -276,12 +323,12 @@ export function LinkInspector({
               </p>
             ) : null}
             {draft.analysis ? (
-              <AnalysisPanels analysis={draft.analysis} topComments={draft.stats?.topComments ?? []} />
+              <AnalysisPanels analysis={draft.analysis} />
             ) : (
               <EmptyState
                 icon={<Sparkles className="h-6 w-6" />}
                 title="还没有分析"
-                description="抓取评论后会自动做规则分析；配置文本模型后会补上笑点拆解和洞察。"
+                description="抓取作品后会自动做规则分析；配置文本模型后会补上摘要和洞察。"
               />
             )}
             <Button
@@ -303,10 +350,7 @@ export function LinkInspector({
               <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
                 <p className="text-[11px] leading-5 text-ink-2">{draft.analysis.summary}</p>
                 <div className="flex flex-wrap gap-1.5">
-                  <Badge tone="accent">{draft.analysis.jokePairs.length} 组笑点</Badge>
-                  <Badge tone="info">
-                    {draft.analysis.categories.filter((item) => item.key !== 'other' && item.count > 0).length} 类评论
-                  </Badge>
+                  <Badge tone="info">{draft.analysis.insights.length} 条观察</Badge>
                   <Badge tone={draft.analysis.source === 'llm' ? 'success' : 'muted'}>
                     {draft.analysis.source === 'llm' ? '模型分析' : '规则分析'}
                   </Badge>
@@ -331,6 +375,167 @@ export function LinkInspector({
           </div>
         )
 
+      case 'sample':
+        return (
+          <div className="space-y-3">
+            <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
+              <label className="flex items-center gap-2 text-[10px] text-ink-2">
+                <input
+                  type="checkbox"
+                  checked={generationConfig.useReference}
+                  onChange={(event) => onUpdateConfig({ useReference: event.target.checked })}
+                />
+                参考原图（图生图）
+              </label>
+              <input
+                value={generationConfig.styleNote}
+                onChange={(event) => onUpdateConfig({ styleNote: event.target.value })}
+                placeholder="画风补充，例如：手绘插画、牛皮纸底色"
+                className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
+              />
+            </div>
+            {sampleImage ? (
+              <LinkImageGrid
+                items={sampleItems}
+                columns={2}
+                onOpen={(index) => viewer.open(sampleItems, index, { allowDownload: true })}
+              />
+            ) : sourceItems[0] ? (
+              <div className="space-y-2">
+                <LinkImageGrid
+                  items={sourceItems.slice(0, 1)}
+                  columns={2}
+                  onOpen={(index) => viewer.open(sourceItems.slice(0, 1), index, { allowDownload: true })}
+                />
+                <p className="text-[9px] text-ink-3">还没有样图，点「生成样图」先出第 1 张。</p>
+              </div>
+            ) : (
+              <EmptyState title="还没有样图" description="按第 1 张原图生成一张，确认质量后再批量生成。" />
+            )}
+            {draft.sampleCheck ? (
+              <div className="rounded-lg border border-line bg-subtle/25 px-2.5 py-2 text-[10px] leading-4">
+                <p className={draft.sampleCheck.matched ? 'text-success' : 'text-warn'}>
+                  {draft.sampleCheck.matched
+                    ? '文字校对通过'
+                    : `文字校对：缺 ${draft.sampleCheck.missing.length} 行 · 错 ${draft.sampleCheck.mismatched.length} 处 · 多 ${draft.sampleCheck.extra.length} 行`}
+                </p>
+                {draft.sampleCheck.mismatched.slice(0, 3).map((item) => (
+                  <p key={`${item.expected}-${item.actual}`} className="mt-1 text-ink-3">
+                    应为「{item.expected}」→ 实际「{item.actual}」
+                  </p>
+                ))}
+                {draft.sampleCheck.missing.slice(0, 3).map((line) => (
+                  <p key={line} className="mt-1 text-ink-3">
+                    缺少「{line}」
+                  </p>
+                ))}
+              </div>
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={<Check className="h-3.5 w-3.5" />}
+                disabled={!generated[0] || isSampleConfirmed(draft)}
+                onClick={onConfirmSample}
+              >
+                确认样图
+              </Button>
+            </div>
+            {isSampleConfirmed(draft) ? (
+              <p className="text-[10px] text-success">样图已确认，可以批量生成。</p>
+            ) : generated[0] ? (
+              <p className="text-[9px] leading-4 text-ink-3">
+                检查文字是否清晰、内容是否对应原图；确认后才会生成剩余图片。
+              </p>
+            ) : null}
+          </div>
+        )
+
+      case 'batch': {
+        const progress = generationProgress(draft)
+        return (
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-1.5">
+              {[
+                { label: '已生成', value: progress.done },
+                { label: '总数', value: progress.total },
+                { label: '失败', value: draft.imagePlan.filter((plan) => plan.status === 'error').length },
+              ].map((item) => (
+                <div key={item.label} className="rounded-lg border border-line bg-subtle/35 px-2 py-1.5">
+                  <p className="font-mono text-[13px] font-semibold tabular-nums text-ink">{item.value}</p>
+                  <p className="mt-0.5 text-[9px] text-ink-3">{item.label}</p>
+                </div>
+              ))}
+            </div>
+            {generatedItems.length > 0 ? (
+              <LinkImageGrid
+                items={generatedItems}
+                onOpen={(index) => viewer.open(generatedItems, index, { allowDownload: true })}
+              />
+            ) : null}
+            {draft.imagePlan.some((plan) => plan.status === 'generating') ? (
+              <p className="flex items-center gap-1.5 text-[10px] text-ink-3">
+                <Spinner className="h-3 w-3" />
+                生成中：
+                {draft.imagePlan
+                  .filter((plan) => plan.status === 'generating')
+                  .map((plan) => `第 ${plan.index + 1} 张`)
+                  .join('、')}
+              </p>
+            ) : null}
+            {draft.imagePlan.some((plan) => plan.status === 'error' || plan.status === 'idle') ? (
+              <div className="space-y-1">
+                {draft.imagePlan
+                  .filter((plan) => plan.status === 'error' || plan.status === 'idle')
+                  .slice(0, 10)
+                  .map((plan) => (
+                    <div
+                      key={plan.index}
+                      className="flex items-center justify-between rounded-lg border border-line bg-subtle/25 px-2.5 py-1.5"
+                    >
+                      <span className="text-[10px] text-ink-2">
+                        第 {plan.index + 1} 张 · {plan.status === 'error' ? '生成失败' : '待生成'}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={running || !isSampleConfirmed(draft)}
+                        onClick={() => onRetryImage(plan.index)}
+                      >
+                        重新生成
+                      </Button>
+                    </div>
+                  ))}
+              </div>
+            ) : null}
+            {!isSampleConfirmed(draft) ? (
+              <p className="text-[9px] leading-4 text-warn">
+                {hasSampleImage(draft)
+                  ? '样图配置已变化，请回到「生成样图」重新确认后再批量生成。'
+                  : '先确认样图，再批量生成。'}
+              </p>
+            ) : null}
+            {node.progress ? (
+              <div className="flex items-center gap-2 text-[10px] text-ink-3">
+                {running ? <Spinner className="h-3 w-3" /> : null}
+                进度 {node.progress.done}/{node.progress.total}
+              </div>
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              {running ? (
+                <Button size="sm" variant="secondary" leftIcon={<Square className="h-3.5 w-3.5" />} onClick={onStop}>
+                  停止
+                </Button>
+              ) : null}
+            </div>
+            <p className="text-[9px] leading-4 text-ink-3">
+              每张生成图对应一张原图；先确认样图，再生成剩余 {Math.max(progress.total - progress.done, 0)} 张。
+            </p>
+          </div>
+        )
+      }
+
       case 'preview':
         return (
           <div className="space-y-3">
@@ -340,8 +545,8 @@ export function LinkInspector({
                 <p className="text-[12px] font-medium text-ink">结果已经备好</p>
               </div>
               <p className="mt-1 text-[10px] leading-4 text-ink-3">
-                {draft.comments.length} 条评论，{draft.analysis?.jokePairs.length ?? 0}{' '}
-                组笑点。弹窗里可以按概览、分析、评论查看，并复制 Markdown / JSON。
+                {draft.source?.imageUrls.length ?? 0} 张原图，{Object.keys(generated).length} 张生成图。弹窗里
+                可以按交付、图片查看，并复制 Markdown / JSON。
               </p>
             </div>
             {draft.previewedAt ? (
@@ -397,6 +602,7 @@ export function LinkInspector({
               status: item.status,
               done: item.done,
               total: item.total,
+              detail: item.detail,
             }))}
           />
         </WorkflowInspectorSection>

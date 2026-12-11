@@ -1,4 +1,6 @@
 /** 链接拆解的数据契约：服务端只返回标准化数据，客户端负责展示、分析和预览复制。 */
+import type { ParsedNoteContent } from '../noteContent.ts'
+import type { TextVerifyResult } from './text-compare.ts'
 
 export type LinkPlatform = 'xhs' | 'douyin'
 
@@ -26,77 +28,28 @@ export interface LinkSource {
   videoUrl: string
 }
 
-export interface LinkCommentFlags {
-  emojiOnly: boolean
-  empty: boolean
-  mentionOnly: boolean
-  ad: boolean
-}
-
-export interface LinkComment {
-  id: string
-  parentId: string | null
-  author: string
-  userId: string
-  content: string
-  likeCount: number
-  ipLocation: string
-  createdAt: string
-  isSub: boolean
-  replyCount: number
-  flags: LinkCommentFlags
-}
-
-export type LinkRawComment = Omit<LinkComment, 'flags'> & { flags?: LinkCommentFlags }
-
-export type LinkCategoryKey =
-  | 'ask'
-  | 'remix'
-  | 'debate'
-  | 'chain'
-  | 'summary'
-  | 'negative'
-  | 'positive'
-  | 'ad'
-  | 'other'
-
-export interface LinkCategory {
-  key: LinkCategoryKey
-  label: string
-  count: number
-  examples: string[]
-}
-
-export interface LinkStats {
-  visibleTotal: number
-  platformTotal: number | null
-  missing: number | null
-  topLevel: number
-  replies: number
-  topIps: Array<{ name: string; count: number }>
-  dateBuckets: Array<{ date: string; count: number }>
-  topComments: LinkComment[]
-  emojiOnly: number
-  empty: number
-  mentionOnly: number
-  adCount: number
-}
-
-export interface LinkJokePair {
-  setup: string
-  punchline: string
-  mechanism: string
-  source: 'image' | 'caption' | 'comment'
-}
-
 export interface LinkAnalysis {
   summary: string
-  jokePairs: LinkJokePair[]
-  categories: LinkCategory[]
   insights: string[]
   source: 'rules' | 'llm'
   model: string
   createdAt: string
+}
+
+export type LinkImagePlanStatus = 'idle' | 'sample' | 'generating' | 'done' | 'error'
+
+/** 一张原图对应一条生成计划；index 与原图顺序一致。 */
+export interface LinkImagePlan {
+  index: number
+  /** 原图 URL（远程），用于预览和参考图下载 */
+  sourceUrl: string
+  /** 文本模型整理出的画面描述 */
+  illustration: string
+  /** 要求画进图里的文字行 */
+  textLines: string[]
+  /** 生成结果，linkImages.id */
+  imageId: string | null
+  status: LinkImagePlanStatus
 }
 
 export interface LinkDraft {
@@ -104,9 +57,18 @@ export interface LinkDraft {
   platform: LinkPlatform | null
   url: string
   source: LinkSource | null
-  comments: LinkComment[]
-  stats: LinkStats | null
   analysis: LinkAnalysis | null
+  /** 逐图 OCR 和结构化结果，持久化时剥离 dataUrl */
+  noteContent: ParsedNoteContent | null
+  /** OCR 完成时对应的 contentVersion */
+  noteVisionVersion: string
+  /** 逐图生成计划，与 source.imageUrls 一一对应 */
+  imagePlan: LinkImagePlan[]
+  /** 样图生成配置版本，配置变化会让确认失效 */
+  sampleVersion: string
+  confirmedSampleVersion: string
+  /** 样图的文字校对结果 */
+  sampleCheck: TextVerifyResult | null
   warnings: string[]
   contentVersion: string
   analysisVersion: string
@@ -130,13 +92,8 @@ export interface LinkJobResult {
   resolvedUrl: string
   contentId: string
   source: LinkSource
-  comments: LinkRawComment[]
-  platformTotal: number | null
-  visibleTotal: number
   warnings: string[]
   fetchedAt: string
-  /** 视觉分析用的 data URL，只在内存里用，不写 IndexedDB */
-  imageData: string[]
 }
 
 export interface LinkJobSnapshot {
@@ -160,8 +117,6 @@ export interface LinkHealth {
 }
 
 export interface LinkJobOptions {
-  maxComments?: number
-  includeReplies?: boolean
   /** true 时跳过后端 10 分钟结果缓存，强制重新抓取 */
   force?: boolean
 }

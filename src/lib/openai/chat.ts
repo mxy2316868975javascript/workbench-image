@@ -281,9 +281,13 @@ export async function chatText(
   let finishReason: string | null = null
 
   for await (const event of streamChat(endpoint, request, options)) {
-    if (event.type === 'content') content += event.delta
-    else if (event.type === 'reasoning') reasoning += event.delta
-    else if (event.type === 'usage') usage = event.usage
+    if (event.type === 'content') {
+      content += event.delta
+      options.onDelta?.({ content: event.delta })
+    } else if (event.type === 'reasoning') {
+      reasoning += event.delta
+      options.onDelta?.({ reasoning: event.delta })
+    } else if (event.type === 'usage') usage = event.usage
     else if (event.type === 'finish') finishReason = event.reason
   }
 

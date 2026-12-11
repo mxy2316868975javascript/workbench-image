@@ -203,6 +203,25 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复"版本号已
 - 画布一次渲染一页两格；页面条只切换已应用的分镜页，不做增删/排序/批量导出。`ComicDraft.pages` 是数组，后续加完整页面管理不需要迁移草稿。
 - 角色卡通过 `lib/characters` 的 `buildCharacterPrompt` 和 `getCharacterImage` 导入，不直接依赖 `features/characters`。
 
+### 链接拆解（/links）
+
+`features/links` 是 `/links` 的固定节点工作流，只读取作品信息，不抓评论。流程固定为 10 个节点：
+
+`链接解析 → 登录平台 → 读取内容 → 清洗归档 → 解析图片 → 内容拆解 → 人工确认 → 生成样图 → 批量生成 → 结果预览`
+
+- 后端 `scripts/link-extract.mjs` 通过 Vite 中间件提供 `/api/link/jobs`，每个任务起一个 ego-browser 子进程，按 `__LINK_EVENT__` / `__LINK_DATA__` 行协议回传状态和结果。
+- 读取内容阶段只取标题、作者、发布时间、互动数、标签和图片 URL；图片不内联进 job 结果，前端通过 `/api/link/image` 本地代理逐张下载（白名单校验 + 重定向落点校验），按需转 data URL，因此张数不设上限。
+- 原图和生成图都以 Blob 存入 `linkImages`（`kind: 'source' | 'sample' | 'generated'`），草稿只留 URL 和 `imageId`；刷新或从历史打开时由 `loadSourceImages` / `refreshGeneratedImages` 恢复，生成图按 kind 分组避免与原图同序号覆盖。
+- 清洗归档只做配图去重和元数据整理，不做评论处理。
+- 解析图片复用 `lib/noteVision` 的 `parseNoteImages` / `parseNoteStructure`，逐图 OCR 后用 `buildNoteContent` 整理成文案包，结果写 `draft.noteContent`（剥离 dataUrl）；结构化失败时保留 OCR 文字，走内容包兜底。
+- 内容拆解先用规则摘要兜底，配置文本模型后补充 `summary` / `insights`。
+- 所有 LLM 调用都有真实进度：`chatJson` 的 `onProgress` 通过流式 delta 上报首 token、已接收字符数和耗时，驱动 OCR、结构整理、内容分析和生成计划的子步骤；不伪造 `done/total`。
+- 生成样图按第 1 张原图生成一张，`sampleVersion` 记录生成配置，人工确认写 `confirmedSampleVersion`；批量生成按原图逐张一一对应，并发 2 张，`onPartial` 流式 partial 图实时显示在节点网格里。
+- 生成图上文字会剔除作者署名、账号、水印行（`lib/link/author-filter.ts`），提示词逐行用「」列出文字并要求逐字一致、禁止增删、禁止署名/水印/logo/二维码。
+- 样图生成后调用 `lib/link/verify.ts` 做一次文字校对，用视觉模型 OCR 生成图并与预期文字逐行比对，结果写 `draft.sampleCheck`，缺行、多行和错字都会展示。
+- 最终交付物由 `lib/link/preview.ts` 的 `buildDelivery` 统一派生：标题、正文段落（`noteContent.segments` 选中项，回退 `source.caption`）、标签、图片清单、摘要和观察；预览弹窗按「交付 / 图片 / 复制」组织，导出 Markdown 和 JSON。
+- `analysisVersion === contentVersion` 才允许人工确认，重新抓取会让已有分析和确认失效；生成配置变化会清空样图确认。
+
 ### 创作工作流（/lab）
 
 `features/lab` 是 `/lab` 的固定节点工作流，用 `@xyflow/react`（React Flow 13）绘制。流程固定为 7 个节点、6 条边，不提供增删节点或改连线：

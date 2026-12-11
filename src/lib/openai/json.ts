@@ -1,8 +1,15 @@
 /** 统一 JSON 请求：预算阶梯重试、reasoning 兜底、截断诊断。 */
 
-import { AppError } from '../errors.ts'
+import { AppError, messageOf } from '../errors.ts'
 import { type ChatRequest, type ChatResult, chatText, type OpenAIEndpoint, type StreamOptions } from './index.ts'
 import { jsonAttemptPlans } from './jsonRetry.ts'
+
+export interface ChatJsonProgress {
+  phase: 'first_token' | 'streaming'
+  contentChars: number
+  reasoningChars: number
+  elapsedMs: number
+}
 
 export interface ChatJsonOptions<T> extends StreamOptions {
   /** 第一次请求的 max_tokens */
@@ -14,6 +21,8 @@ export interface ChatJsonOptions<T> extends StreamOptions {
   parse: (raw: string) => T
   /** 测试注入；默认 chatText */
   chat?: typeof chatText
+  /** 流式进度：首 token、已接收字符数、耗时。用于驱动真实进度条。 */
+  onProgress?: (progress: ChatJsonProgress) => void
 }
 
 export interface ChatJsonResult<T> {
@@ -57,6 +66,25 @@ export async function chatJson<T>(
   let lastParseError: unknown = null
   let attempts = 0
   const plans = jsonAttemptPlans({ base, max, attempts: MAX_ATTEMPTS, extra: request.extra })
+  const startedAt = Date.now()
+  let contentChars = 0
+  let reasoningChars = 0
+  let firstDelta = false
+
+  const onDelta = options.onProgress
+    ? (delta: { content?: string; reasoning?: string }) => {
+        if (delta.content) contentChars += delta.content.length
+        if (delta.reasoning) reasoningChars += delta.reasoning.length
+        const phase = firstDelta ? 'streaming' : 'first_token'
+        firstDelta = true
+        options.onProgress?.({
+          phase,
+          contentChars,
+          reasoningChars,
+          elapsedMs: Date.now() - startedAt,
+        })
+      }
+    : undefined
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     attempts = attempt
@@ -84,7 +112,7 @@ export async function chatJson<T>(
         stream: request.stream ?? false,
         includeUsage: request.stream === true ? true : request.includeUsage,
       },
-      { ...options, logLabel: options.logLabel },
+      { ...options, onDelta, logLabel: options.logLabel },
     )
     last = result
 
@@ -121,6 +149,14 @@ export async function chatJson<T>(
     }
   }
 
-  if (lastParseError && last?.content.trim()) throw lastParseError
+  if (lastParseError && last?.content.trim()) {
+    const detail = lastParseError instanceof AppError ? lastParseError.detail : ''
+    throw new AppError({
+      kind: 'validation',
+      message: messageOf(lastParseError),
+      detail: `${detail ?? ''}\nfinish=${last.finishReason ?? 'unknown'}，raw=${last.content.slice(0, 300)}`,
+      cause: lastParseError,
+    })
+  }
   throw diagnostics(last ?? { content: '', reasoning: '', usage: null, finishReason: null }, attempts, options.logLabel)
 }

@@ -39,9 +39,10 @@ function assertAllowedUrl(value) {
   return parsed
 }
 
-function assertImageUrl(value) {
+export function assertImageUrl(value) {
   const parsed = new URL(value)
-  if (!parsed.hostname.toLowerCase().endsWith('xhscdn.com')) {
+  const host = parsed.hostname.toLowerCase()
+  if (!host.endsWith('xhscdn.com') && !host.endsWith('douyinpic.com') && !host.endsWith('douyin.com')) {
     throw new Error('配图域名不在允许范围')
   }
   return parsed
@@ -289,7 +290,10 @@ export async function downloadImages(urls) {
       const response = await fetch(url, {
         headers: {
           'user-agent': MOBILE_UA,
-          referer: 'https://www.xiaohongshu.com/',
+          referer:
+            url.includes('douyinpic.com') || url.includes('douyin.com')
+              ? 'https://www.douyin.com/'
+              : 'https://www.xiaohongshu.com/',
           accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
         },
         signal: AbortSignal.timeout(20_000),

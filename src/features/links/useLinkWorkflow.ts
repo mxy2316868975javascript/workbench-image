@@ -1,16 +1,30 @@
 import { create } from 'zustand'
+import { deleteLinkImagesByDraft, listLinkImages, putLinkImage, putLinkImageDataUrl } from '@/lib/db/linkImages'
 import { deleteLinkProject, getLinkProject, listLinkProjects, saveLinkProject } from '@/lib/db/linkRepo'
 import type { LinkProjectRecord } from '@/lib/db/types'
 import { AppError, messageOf } from '@/lib/errors'
-import { analyzeLink, computeStats, type LinkLlmInsight, normalizeComments } from '@/lib/link/analyze'
-import { cancelLinkJob, checkLinkHealth, createLinkJob, pollLinkJob } from '@/lib/link/api'
-import { analyzeLinkText, analyzeXhsJokePairs, isLinkLlmConfigured } from '@/lib/link/llm'
-import type { LinkDraft, LinkHealth, LinkJobResult, LinkJobSnapshot, LinkJokePair } from '@/lib/link/types'
+import { blobToDataUrl } from '@/lib/image-data'
+import { analyzeLink, type LinkLlmInsight } from '@/lib/link/analyze'
+import { cancelLinkJob, checkLinkHealth, createLinkJob, fetchLinkImage, pollLinkJob } from '@/lib/link/api'
+import {
+  buildImagePlans,
+  DEFAULT_GENERATION_CONFIG,
+  type GenerationConfig,
+  generateLinkImage,
+  type ImagePlanDraft,
+} from '@/lib/link/generate'
+import { analyzeLinkText, isLinkLlmConfigured } from '@/lib/link/llm'
+import type { LinkDraft, LinkHealth, LinkImagePlan, LinkJobResult, LinkJobSnapshot } from '@/lib/link/types'
 import { parseLinkInput } from '@/lib/link/url'
+import { type TextVerifyResult, verifyImageText } from '@/lib/link/verify'
+import { runLinkVision } from '@/lib/link/vision'
+import type { ParsedNoteContent } from '@/lib/noteContent'
 import {
   deriveLinkNodes,
+  hasSampleImage,
   hasStaleAnalysis,
   isConfirmed,
+  isSampleConfirmed,
   type LinkNodeId,
   type LinkNodeRun,
   type LinkNodeRunStatus,
@@ -21,6 +35,59 @@ function nowIso(): string {
   return new Date().toISOString()
 }
 
+function formatSeconds(ms: number): string {
+  return `${Math.max(1, Math.round(ms / 1000))}s`
+}
+
+const CURRENT_KEY = 'workbench-link-current'
+
+function rememberCurrent(id: string): void {
+  try {
+    localStorage.setItem(CURRENT_KEY, id)
+  } catch {
+    /* 隐私模式等场景写不了 localStorage，不阻塞流程 */
+  }
+}
+
+function forgetCurrent(): void {
+  try {
+    localStorage.removeItem(CURRENT_KEY)
+  } catch {
+    /* 同上 */
+  }
+}
+
+export function currentLinkDraftId(): string | null {
+  try {
+    return localStorage.getItem(CURRENT_KEY)
+  } catch {
+    return null
+  }
+}
+
+function stripNoteContent(content: ParsedNoteContent): ParsedNoteContent {
+  return { ...content, images: content.images.map((image) => ({ ...image, dataUrl: '' })) }
+}
+
+function applyPlanDrafts(plans: LinkImagePlan[], drafts: ImagePlanDraft[]): LinkImagePlan[] {
+  const byIndex = new Map(drafts.map((draft) => [draft.index, draft]))
+  return plans.map((plan) => {
+    const draft = byIndex.get(plan.index)
+    return draft ? { ...plan, illustration: draft.illustration, textLines: draft.textLines } : plan
+  })
+}
+
+/** 轻量 FNV-1a，用来给生成配置做版本号。 */
+function configHash(input: unknown): string {
+  const text = JSON.stringify(input)
+  let hash = 2166136261
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return (hash >>> 0).toString(36)
+}
+
 export function createEmptyLinkDraft(): LinkDraft {
   const now = nowIso()
   return {
@@ -28,9 +95,13 @@ export function createEmptyLinkDraft(): LinkDraft {
     platform: null,
     url: '',
     source: null,
-    comments: [],
-    stats: null,
     analysis: null,
+    noteContent: null,
+    noteVisionVersion: '',
+    imagePlan: [],
+    sampleVersion: '',
+    confirmedSampleVersion: '',
+    sampleCheck: null,
     warnings: [],
     contentVersion: '',
     analysisVersion: '',
@@ -47,6 +118,7 @@ function runEntry(status: LinkNodeRunStatus, substep: string | null, extra: Part
     substep,
     done: extra.done ?? null,
     total: extra.total ?? null,
+    detail: extra.detail ?? null,
     error: extra.error ?? null,
     startedAt: extra.startedAt ?? Date.now(),
   }
@@ -60,29 +132,18 @@ function isAbort(error: unknown): boolean {
   return error instanceof AppError && error.kind === 'aborted'
 }
 
-function dedupePairs(pairs: LinkJokePair[]): LinkJokePair[] {
-  const seen = new Set<string>()
-  const result: LinkJokePair[] = []
-  for (const pair of pairs) {
-    const key = pair.punchline.replace(/\s+/g, '').toLowerCase()
-    if (!key || seen.has(key)) continue
-    seen.add(key)
-    result.push(pair)
-    if (result.length >= 30) break
-  }
-  return result
-}
-
 function phaseNode(phase: string): LinkNodeId {
   if (phase === 'login') return 'login'
   if (phase === 'content') return 'content'
-  if (phase === 'comments') return 'comments'
   if (phase === 'clean') return 'clean'
   return 'link'
 }
 
 let activePoll: AbortController | null = null
 let analyzeAbort: AbortController | null = null
+let visionAbort: AbortController | null = null
+let generateAbort: AbortController | null = null
+let downloadAbort: AbortController | null = null
 
 export interface LinkWorkflowState {
   draft: LinkDraft
@@ -93,16 +154,31 @@ export interface LinkWorkflowState {
   error: string | null
   jobId: string | null
   images: string[]
+  /** index → 生成图 data URL / object URL */
+  generated: Record<number, string>
+  /** 生成中的流式 partial 图，按原图序号存放 */
+  generatedPartial: Record<number, string>
+  generationConfig: GenerationConfig
   history: LinkProjectRecord[]
   health: LinkHealth | null
   setUrl: (value: string) => void
   select: (id: LinkNodeId) => void
   start: (inputUrl?: string) => Promise<void>
+  continueRun: () => Promise<void>
   stop: () => void
   retry: (id: LinkNodeId) => void
   runClean: () => Promise<void>
+  downloadSourceImages: () => Promise<void>
+  loadSourceImages: () => Promise<void>
+  runVision: () => Promise<void>
   runAnalyze: () => Promise<void>
   confirmAnalysis: () => Promise<void>
+  updateGenerationConfig: (patch: Partial<GenerationConfig>) => void
+  generateSample: () => Promise<void>
+  confirmSample: () => void
+  runBatch: () => Promise<void>
+  regenerateImage: (index: number) => Promise<void>
+  refreshGeneratedImages: () => Promise<void>
   previewOpen: boolean
   openPreview: () => Promise<void>
   closePreview: () => void
@@ -118,6 +194,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
   const persistDraft = async (draft: LinkDraft): Promise<void> => {
     try {
       await saveLinkProject(draft)
+      rememberCurrent(draft.id)
       const history = await listLinkProjects()
       set({ history })
     } catch (error) {
@@ -157,19 +234,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         run.link = doneRun('platform')
         run.login = doneRun('scan')
         run.content = runEntry('running', 'metadata')
-      } else if (snapshot.phase === 'comments') {
-        run.link = doneRun('platform')
-        run.login = doneRun('scan')
-        run.content = doneRun('media')
-        run.comments = runEntry('running', 'load', {
-          done: snapshot.progress?.done ?? null,
-          total: snapshot.progress?.total ?? null,
-        })
       } else if (snapshot.phase === 'clean') {
         run.link = doneRun('platform')
         run.login = doneRun('scan')
         run.content = doneRun('media')
-        run.comments = doneRun('collect')
         run.clean = runEntry('running', 'stats')
       }
       set({ run, error: null, statusMessage: snapshot.message || '抓取中' })
@@ -203,39 +271,41 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
   }
 
   const finishJob = async (result: LinkJobResult): Promise<void> => {
-    const comments = normalizeComments(result.comments)
     const source = result.source
-    const stats = computeStats(source, comments, result.platformTotal ?? null)
     const contentVersion = result.fetchedAt || nowIso()
     set((state) => ({
       draft: {
         ...state.draft,
         source,
-        comments,
-        stats,
         warnings: result.warnings.slice(),
         contentVersion,
         analysis: null,
+        noteContent: null,
+        noteVisionVersion: '',
+        imagePlan: [],
+        sampleVersion: '',
+        confirmedSampleVersion: '',
         analysisVersion: '',
         confirmedVersion: '',
         previewedAt: '',
         updatedAt: nowIso(),
       },
-      images: result.imageData ?? [],
+      images: [],
+      generated: {},
+      generatedPartial: {},
       run: {
         link: doneRun('platform'),
         login: doneRun('scan'),
-        content: doneRun('media'),
-        comments: doneRun('collect'),
+        content: runEntry('running', 'media', { done: 0, total: source.imageUrls.length }),
       },
       selected: 'clean',
       previewOpen: false,
-      statusMessage: '抓取完成，开始分析',
+      statusMessage: '抓取完成，开始下载配图',
       error: null,
     }))
     await persistDraft(get().draft)
     await get().runClean()
-    await get().runAnalyze()
+    await get().downloadSourceImages()
   }
 
   const beginJob = async (target: LinkDraft, force = false): Promise<void> => {
@@ -248,7 +318,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       selected: 'login',
     })
     try {
-      const { jobId } = await createLinkJob(target.url, { maxComments: 2_000, force })
+      const { jobId } = await createLinkJob(target.url, { force })
       set({ jobId })
       activePoll = new AbortController()
       await pollLinkJob(jobId, { onSnapshot: applySnapshot, signal: activePoll.signal })
@@ -275,6 +345,9 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     error: null,
     jobId: null,
     images: [],
+    generated: {},
+    generatedPartial: {},
+    generationConfig: DEFAULT_GENERATION_CONFIG,
     history: [],
     health: null,
     previewOpen: false,
@@ -320,9 +393,64 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         statusMessage: '',
         jobId: null,
         images: [],
+        generated: {},
+        generatedPartial: {},
         previewOpen: false,
       })
+      await persistDraft(draft)
       await beginJob(draft, true)
+    },
+
+    continueRun: async () => {
+      if (get().running) {
+        set({ error: '当前任务还在运行，先点「停止」再继续', statusMessage: '任务运行中' })
+        return
+      }
+      const current = get().draft
+      if (!current.url) {
+        set({ error: '先粘贴链接', selected: 'link' })
+        return
+      }
+      // 没有作品信息：从头抓取。
+      if (!current.source) {
+        await beginJob(current, true)
+        return
+      }
+      // 有作品信息但没有 OCR：补下载配图并解析。
+      if (!current.noteContent) {
+        if (get().images.length === 0) {
+          await get().downloadSourceImages()
+        } else {
+          await get().runVision()
+        }
+        return
+      }
+      // 有 OCR 但没有分析，或分析已过期：重新分析。
+      if (!current.analysis || hasStaleAnalysis(current)) {
+        await get().runAnalyze()
+        return
+      }
+      // 分析待人工确认：只提示，不自动越过。
+      if (!isConfirmed(current)) {
+        set({ selected: 'review', statusMessage: '文案已就绪，请确认后再生成', error: null })
+        return
+      }
+      // 已确认但还没有样图：生成样图。
+      if (!hasSampleImage(current)) {
+        await get().generateSample()
+        return
+      }
+      // 样图待人工确认：只提示。
+      if (!isSampleConfirmed(current)) {
+        set({ selected: 'sample', statusMessage: '样图已生成，请确认质量后再批量生成', error: null })
+        return
+      }
+      // 还有未生成的图：批量生成剩余。
+      if (current.imagePlan.some((plan) => plan.status !== 'done')) {
+        await get().runBatch()
+        return
+      }
+      set({ selected: 'preview', statusMessage: '所有步骤已完成，可以打开预览', error: null })
     },
 
     stop: () => {
@@ -330,6 +458,12 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       activePoll = null
       analyzeAbort?.abort()
       analyzeAbort = null
+      visionAbort?.abort()
+      visionAbort = null
+      generateAbort?.abort()
+      generateAbort = null
+      downloadAbort?.abort()
+      downloadAbort = null
       const jobId = get().jobId
       if (jobId) void cancelLinkJob(jobId)
       set((state) => {
@@ -350,12 +484,24 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         void get().runClean()
         return
       }
+      if (id === 'vision') {
+        void get().runVision()
+        return
+      }
       if (id === 'analyze') {
         void get().runAnalyze()
         return
       }
       if (id === 'review') {
         void get().confirmAnalysis()
+        return
+      }
+      if (id === 'sample') {
+        void get().generateSample()
+        return
+      }
+      if (id === 'batch') {
+        void get().runBatch()
         return
       }
       if (id === 'preview') {
@@ -371,24 +517,256 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       if (!current.source) return
       set((state) => ({
         running: true,
-        statusMessage: '清洗评论',
+        statusMessage: '清洗内容',
         error: null,
         selected: 'clean',
         run: { ...state.run, clean: runEntry('running', 'dedupe'), analyze: undefined },
       }))
-      const comments = normalizeComments(current.comments)
-      const stats = computeStats(current.source, comments, current.stats?.platformTotal ?? null)
+      const imageUrls = [...new Set(current.source.imageUrls)]
+      const source = {
+        ...current.source,
+        imageUrls,
+        coverUrl: current.source.coverUrl || imageUrls[0] || '',
+      }
       set((state) => ({
-        draft: { ...state.draft, comments, stats, updatedAt: nowIso() },
+        draft: { ...state.draft, source, updatedAt: nowIso() },
         run: { ...state.run, clean: doneRun('stats'), analyze: undefined },
       }))
       await persistDraft(get().draft)
       set({ running: false, statusMessage: '清洗完成' })
     },
 
+    downloadSourceImages: async () => {
+      const current = get().draft
+      const urls = current.source?.imageUrls ?? []
+      if (!current.source || urls.length === 0) {
+        set((state) => ({ run: { ...state.run, content: doneRun('media') } }))
+        await get().runAnalyze()
+        return
+      }
+      downloadAbort?.abort()
+      downloadAbort = new AbortController()
+      const signal = downloadAbort.signal
+      const images: string[] = new Array(urls.length).fill('')
+      const failures: string[] = []
+      let done = 0
+      const queue = urls.map((url, index) => ({ url, index }))
+
+      const worker = async (): Promise<void> => {
+        for (;;) {
+          const item = queue.shift()
+          if (!item || signal.aborted) return
+          try {
+            const blob = await fetchLinkImage(item.url, signal)
+            let width = 0
+            let height = 0
+            try {
+              const bitmap = await createImageBitmap(blob)
+              width = bitmap.width
+              height = bitmap.height
+              bitmap.close()
+            } catch {
+              /* 宽高只用于展示，取不到不影响流程 */
+            }
+            await putLinkImage({
+              id: crypto.randomUUID(),
+              draftId: current.id,
+              index: item.index,
+              kind: 'source',
+              blob,
+              mime: blob.type || 'image/webp',
+              width,
+              height,
+              createdAt: Date.now(),
+            })
+            images[item.index] = await blobToDataUrl(blob)
+          } catch (error) {
+            if (signal.aborted) return
+            failures.push(`第 ${item.index + 1} 张配图下载失败：${messageOf(error)}`)
+            // 兜底用远程地址，保证序号对齐；视觉模型侧仍可能访问成功。
+            images[item.index] = item.url
+          } finally {
+            done += 1
+            set((state) => ({
+              images: [...images],
+              statusMessage: `下载配图 ${done}/${urls.length}`,
+              run: {
+                ...state.run,
+                content: runEntry('running', 'media', {
+                  done,
+                  total: urls.length,
+                  startedAt: state.run.content?.startedAt ?? Date.now(),
+                }),
+              },
+            }))
+          }
+        }
+      }
+
+      await Promise.all(Array.from({ length: Math.min(4, urls.length) }, () => worker()))
+      if (signal.aborted) {
+        set((state) => ({
+          running: false,
+          run: { ...state.run, content: runEntry('aborted', 'media') },
+          statusMessage: '已停止',
+        }))
+        return
+      }
+      set((state) => ({
+        images: [...images],
+        draft: {
+          ...state.draft,
+          warnings: [...new Set([...state.draft.warnings, ...failures])].slice(0, 20),
+          updatedAt: nowIso(),
+        },
+        run: { ...state.run, content: doneRun('media') },
+        statusMessage: failures.length > 0 ? `配图下载完成，${failures.length} 张失败` : '配图下载完成',
+        error: null,
+      }))
+      await persistDraft(get().draft)
+      if (images.some(Boolean)) {
+        await get().runVision()
+      } else {
+        await get().runAnalyze()
+      }
+    },
+
+    loadSourceImages: async () => {
+      const current = get().draft
+      const urls = current.source?.imageUrls ?? []
+      try {
+        const rows = await listLinkImages(current.id)
+        const sources = rows.filter((row) => row.kind === 'source')
+        if (sources.length === 0) {
+          set({ images: urls })
+          return
+        }
+        const images: string[] = urls.slice()
+        for (const row of sources) {
+          try {
+            images[row.index] = await blobToDataUrl(row.blob)
+          } catch {
+            /* 单个 Blob 损坏时保留远程兜底 */
+          }
+        }
+        set({ images })
+      } catch {
+        set({ images: urls })
+      }
+    },
+
+    runVision: async () => {
+      const current = get().draft
+      if (!current.source) return
+      if (get().running) {
+        set({ error: '当前任务还在运行，先点「停止」再开始' })
+        return
+      }
+      if (get().images.length === 0) {
+        set({ error: '没有可解析的配图；抖音链接请重新抓取' })
+        return
+      }
+      visionAbort?.abort()
+      visionAbort = new AbortController()
+      const signal = visionAbort.signal
+      set((state) => ({
+        running: true,
+        statusMessage: '逐图解析中',
+        error: null,
+        selected: 'vision',
+        run: { ...state.run, vision: runEntry('running', 'ocr') },
+      }))
+      try {
+        const result = await runLinkVision({
+          source: current.source,
+          images: get().images,
+          signal,
+          onPhase: (phase) => {
+            set((state) => ({
+              run: {
+                ...state.run,
+                vision: runEntry('running', phase, {
+                  startedAt: state.run.vision?.startedAt ?? Date.now(),
+                }),
+              },
+              statusMessage: phase === 'ocr' ? '逐图解析中' : '整理文案中',
+            }))
+          },
+          onProgress: (done, total) => {
+            set((state) => ({
+              run: {
+                ...state.run,
+                vision: runEntry('running', 'ocr', {
+                  done,
+                  total,
+                  startedAt: state.run.vision?.startedAt ?? Date.now(),
+                }),
+              },
+              statusMessage: `逐图解析 ${done}/${total}`,
+            }))
+          },
+          onStructureProgress: (progress) => {
+            set((state) => ({
+              run: {
+                ...state.run,
+                vision: runEntry('running', 'structure', {
+                  detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
+                  startedAt: state.run.vision?.startedAt ?? Date.now(),
+                }),
+              },
+              statusMessage: `整理文案 · 已接收 ${progress.contentChars} 字`,
+            }))
+          },
+        })
+        const content = stripNoteContent(result.content)
+        const plans: LinkImagePlan[] = content.images.map((image) => ({
+          index: image.index,
+          sourceUrl: current.source?.imageUrls[image.index] ?? '',
+          illustration: '',
+          textLines: [],
+          imageId: null,
+          status: 'idle' as const,
+        }))
+        set((state) => ({
+          draft: {
+            ...state.draft,
+            noteContent: content,
+            noteVisionVersion: state.draft.contentVersion,
+            imagePlan: plans,
+            sampleVersion: '',
+            confirmedSampleVersion: '',
+            warnings: [...new Set([...state.draft.warnings, ...result.warnings])].slice(0, 20),
+            updatedAt: nowIso(),
+          },
+          run: { ...state.run, vision: doneRun('structure') },
+          statusMessage: '图片解析完成',
+          error: null,
+          running: false,
+        }))
+        await persistDraft(get().draft)
+        await get().runAnalyze()
+      } catch (error) {
+        if (isAbort(error)) {
+          set((state) => ({
+            running: false,
+            run: { ...state.run, vision: runEntry('aborted', 'ocr') },
+            statusMessage: '已停止',
+          }))
+          return
+        }
+        const message = messageOf(error)
+        set((state) => ({
+          running: false,
+          statusMessage: message,
+          error: message,
+          run: { ...state.run, vision: runEntry('error', 'ocr', { error: message }) },
+        }))
+      }
+    },
+
     runAnalyze: async () => {
       const current = get().draft
-      if (!current.source || !current.stats) return
+      if (!current.source) return
       const contentVersion = current.contentVersion || nowIso()
       analyzeAbort?.abort()
       analyzeAbort = new AbortController()
@@ -401,53 +779,37 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         run: { ...state.run, analyze: runEntry('running', 'rules') },
       }))
 
-      const base = analyzeLink(current.source, current.comments, current.stats.platformTotal)
       const warnings = [...current.warnings]
       let llm: LinkLlmInsight | undefined
 
       if (isLinkLlmConfigured()) {
-        let visionPairs: LinkJokePair[] = []
-        if (current.platform === 'xhs' && get().images.length > 0) {
-          try {
-            const result = await analyzeXhsJokePairs({
-              images: get().images,
-              source: current.source,
-              signal,
-              onProgress: (done, total) => {
-                set((state) => ({
-                  run: {
-                    ...state.run,
-                    analyze: runEntry('running', 'llm', {
-                      done,
-                      total,
-                      startedAt: state.run.analyze?.startedAt ?? Date.now(),
-                    }),
-                  },
-                }))
-              },
-            })
-            visionPairs = result.pairs
-          } catch (error) {
-            if (isAbort(error)) {
-              set((state) => ({ running: false, run: { ...state.run, analyze: runEntry('aborted', 'llm') } }))
-              return
-            }
-            warnings.push(`配图笑点拆解失败：${messageOf(error)}`)
-          }
-        }
-
+        set((state) => ({
+          run: {
+            ...state.run,
+            analyze: runEntry('running', 'llm', { startedAt: state.run.analyze?.startedAt ?? Date.now() }),
+          },
+        }))
         try {
           const text = await analyzeLinkText({
             source: current.source,
-            comments: base.comments,
-            stats: base.stats,
             platform: current.source.platform,
             signal,
+            onProgress: (progress) => {
+              set((state) => ({
+                run: {
+                  ...state.run,
+                  analyze: runEntry('running', 'llm', {
+                    detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
+                    startedAt: state.run.analyze?.startedAt ?? Date.now(),
+                  }),
+                },
+                statusMessage: `内容分析 · 已接收 ${progress.contentChars} 字`,
+              }))
+            },
           })
           llm = {
             summary: text.summary,
             insights: text.insights,
-            jokePairs: dedupePairs([...visionPairs, ...text.jokePairs]),
             model: text.model,
           }
         } catch (error) {
@@ -456,21 +818,20 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             return
           }
           warnings.push(`模型洞察失败，已用规则分析：${messageOf(error)}`)
-          if (visionPairs.length > 0) llm = { jokePairs: dedupePairs(visionPairs) }
         }
       } else {
         warnings.push('未配置文本模型，使用规则分析')
       }
 
-      const result = analyzeLink(current.source, base.comments, base.stats.platformTotal, llm)
+      const analysis = analyzeLink(current.source, llm)
       set((state) => ({
         draft: {
           ...state.draft,
-          comments: result.comments,
-          stats: result.stats,
-          analysis: result.analysis,
+          analysis,
           contentVersion,
           analysisVersion: contentVersion,
+          sampleVersion: '',
+          confirmedSampleVersion: '',
           confirmedVersion: '',
           previewedAt: '',
           warnings: [...new Set(warnings)].slice(0, 20),
@@ -504,6 +865,461 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       }))
       await persistDraft(get().draft)
       await get().openPreview()
+    },
+
+    updateGenerationConfig: (patch) => {
+      set((state) => ({ generationConfig: { ...state.generationConfig, ...patch } }))
+      const current = get().draft
+      if (hasSampleImage(current) && current.confirmedSampleVersion) {
+        set((state) => ({
+          draft: { ...state.draft, confirmedSampleVersion: '', updatedAt: nowIso() },
+          statusMessage: '生成配置已修改，请重新生成并确认样图',
+        }))
+        void persistDraft(get().draft)
+      }
+    },
+
+    generateSample: async () => {
+      const current = get().draft
+      if (!current.source || !current.noteContent) {
+        set({ error: '先完成图片解析' })
+        return
+      }
+      if (!current.confirmedVersion) {
+        set({ error: '先在人工确认节点确认文案' })
+        return
+      }
+      if (get().running) {
+        set({ error: '当前任务还在运行，先点「停止」再开始' })
+        return
+      }
+      const first = current.imagePlan[0]
+      if (!first) {
+        set({ error: '没有可生成的图片' })
+        return
+      }
+      generateAbort?.abort()
+      generateAbort = new AbortController()
+      const signal = generateAbort.signal
+      set((state) => ({
+        running: true,
+        statusMessage: '整理画面并生成样图',
+        error: null,
+        selected: 'sample',
+        run: { ...state.run, sample: runEntry('running', 'plan') },
+      }))
+      try {
+        const drafts = await buildImagePlans({
+          source: current.source,
+          images: current.noteContent.images,
+          signal,
+          onProgress: (progress) => {
+            set((state) => ({
+              run: {
+                ...state.run,
+                sample: runEntry('running', 'plan', {
+                  detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
+                  startedAt: state.run.sample?.startedAt ?? Date.now(),
+                }),
+              },
+              statusMessage: `整理画面 · 已接收 ${progress.contentChars} 字`,
+            }))
+          },
+        })
+        const plans = applyPlanDrafts(current.imagePlan, drafts)
+        const samplePlan = plans[0]
+        if (!samplePlan) {
+          throw new AppError({ kind: 'validation', message: '生成计划为空' })
+        }
+        set((state) => ({
+          draft: {
+            ...state.draft,
+            imagePlan: state.draft.imagePlan.map((item) =>
+              item.index === samplePlan.index ? { ...item, status: 'generating' as const } : item,
+            ),
+          },
+          run: { ...state.run, sample: runEntry('running', 'generate', { done: 0, total: 1 }) },
+        }))
+        const result = await generateLinkImage({
+          source: current.source,
+          plan: samplePlan,
+          config: get().generationConfig,
+          referenceDataUrl: get().images[samplePlan.index],
+          signal,
+          onPartial: (dataUrl) => {
+            set((state) => ({
+              generatedPartial: { ...state.generatedPartial, [samplePlan.index]: dataUrl },
+            }))
+          },
+        })
+        const saved = await putLinkImageDataUrl({
+          draftId: current.id,
+          index: samplePlan.index,
+          kind: 'sample',
+          dataUrl: result.dataUrl,
+          prompt: result.prompt,
+          seed: result.seed,
+        })
+        const nextPlans = plans.map((plan, index) =>
+          index === 0 ? { ...plan, imageId: saved?.id ?? null, status: 'sample' as const } : plan,
+        )
+        set((state) => ({
+          statusMessage: '校对样图文字',
+          run: {
+            ...state.run,
+            sample: runEntry('running', 'generate', {
+              detail: '逐字校对中',
+              startedAt: state.run.sample?.startedAt ?? Date.now(),
+            }),
+          },
+        }))
+        let sampleCheck: TextVerifyResult | null = null
+        const warnings = [...current.warnings]
+        try {
+          sampleCheck = await verifyImageText({
+            dataUrl: result.dataUrl,
+            expectedLines: samplePlan.textLines,
+            signal,
+          })
+        } catch (error) {
+          if (isAbort(error)) {
+            set((state) => ({
+              running: false,
+              generatedPartial: {},
+              run: { ...state.run, sample: runEntry('aborted', 'generate') },
+              statusMessage: '已停止',
+            }))
+            return
+          }
+          warnings.push(`样图文字校对失败：${messageOf(error)}`)
+        }
+        const sampleVersion = `v1-${configHash({
+          analysisVersion: current.analysisVersion,
+          config: get().generationConfig,
+          plans: nextPlans.map((plan) => ({
+            index: plan.index,
+            illustration: plan.illustration,
+            textLines: plan.textLines,
+          })),
+        })}`
+        set((state) => ({
+          draft: {
+            ...state.draft,
+            imagePlan: nextPlans,
+            sampleVersion,
+            confirmedSampleVersion: '',
+            sampleCheck,
+            warnings: [...new Set(warnings)].slice(0, 20),
+            updatedAt: nowIso(),
+          },
+          generated: { ...state.generated, [samplePlan.index]: result.dataUrl },
+          generatedPartial: {},
+          run: { ...state.run, sample: runEntry('waiting', 'confirm') },
+          statusMessage: sampleCheck?.matched ? '样图已生成，文字校对通过' : '样图已生成，请检查校对结果',
+          error: null,
+          running: false,
+        }))
+        await persistDraft(get().draft)
+      } catch (error) {
+        if (isAbort(error)) {
+          set((state) => ({
+            running: false,
+            generatedPartial: {},
+            draft: {
+              ...state.draft,
+              imagePlan: state.draft.imagePlan.map((item) =>
+                item.status === 'generating' ? { ...item, status: 'idle' as const } : item,
+              ),
+            },
+            run: { ...state.run, sample: runEntry('aborted', 'generate') },
+            statusMessage: '已停止',
+          }))
+          return
+        }
+        const message = messageOf(error)
+        set((state) => ({
+          running: false,
+          statusMessage: message,
+          error: message,
+          generatedPartial: {},
+          draft: {
+            ...state.draft,
+            imagePlan: state.draft.imagePlan.map((item) =>
+              item.status === 'generating' ? { ...item, status: 'error' as const } : item,
+            ),
+          },
+          run: { ...state.run, sample: runEntry('error', 'generate', { error: message }) },
+        }))
+      }
+    },
+
+    confirmSample: () => {
+      const current = get().draft
+      if (!hasSampleImage(current)) {
+        set({ error: '还没有生成样图' })
+        return
+      }
+      if (!current.sampleVersion) {
+        set({ error: '样图版本缺失，请重新生成' })
+        return
+      }
+      set((state) => ({
+        draft: { ...state.draft, confirmedSampleVersion: state.draft.sampleVersion, updatedAt: nowIso() },
+        run: { ...state.run, sample: doneRun('confirm') },
+        error: null,
+        statusMessage: '样图已确认，可以批量生成',
+      }))
+      void persistDraft(get().draft)
+    },
+
+    runBatch: async () => {
+      const current = get().draft
+      const source = current.source
+      if (!source) return
+      if (!current.confirmedSampleVersion || current.confirmedSampleVersion !== current.sampleVersion) {
+        set({ error: '先确认样图再批量生成' })
+        return
+      }
+      if (get().running) {
+        set({ error: '当前任务还在运行，先点「停止」再开始' })
+        return
+      }
+      const targets = current.imagePlan.filter((plan) => plan.status !== 'done')
+      if (targets.length === 0) {
+        set({ statusMessage: '所有图片都已生成' })
+        return
+      }
+      generateAbort?.abort()
+      generateAbort = new AbortController()
+      const signal = generateAbort.signal
+      const config = get().generationConfig
+      set((state) => ({
+        running: true,
+        statusMessage: `批量生成 0/${targets.length}`,
+        error: null,
+        selected: 'batch',
+        run: { ...state.run, batch: runEntry('running', 'generate', { done: 0, total: targets.length }) },
+      }))
+      let done = 0
+      const failures: string[] = []
+      const queue = targets.slice()
+      const worker = async (): Promise<void> => {
+        for (;;) {
+          if (signal.aborted) return
+          const plan = queue.shift()
+          if (!plan) return
+          set((state) => ({
+            draft: {
+              ...state.draft,
+              imagePlan: state.draft.imagePlan.map((item) =>
+                item.index === plan.index ? { ...item, status: 'generating' as const } : item,
+              ),
+            },
+          }))
+          try {
+            const result = await generateLinkImage({
+              source,
+              plan,
+              config,
+              referenceDataUrl: get().images[plan.index],
+              signal,
+              onPartial: (dataUrl) => {
+                set((state) => ({
+                  generatedPartial: { ...state.generatedPartial, [plan.index]: dataUrl },
+                }))
+              },
+            })
+            const saved = await putLinkImageDataUrl({
+              draftId: current.id,
+              index: plan.index,
+              kind: 'generated',
+              dataUrl: result.dataUrl,
+              prompt: result.prompt,
+              seed: result.seed,
+            })
+            done += 1
+            set((state) => {
+              const { [plan.index]: _partial, ...restPartials } = state.generatedPartial
+              return {
+                draft: {
+                  ...state.draft,
+                  imagePlan: state.draft.imagePlan.map((item) =>
+                    item.index === plan.index ? { ...item, imageId: saved?.id ?? null, status: 'done' as const } : item,
+                  ),
+                  updatedAt: nowIso(),
+                },
+                generated: { ...state.generated, [plan.index]: result.dataUrl },
+                generatedPartial: restPartials,
+                statusMessage: `批量生成 ${done}/${targets.length}`,
+                run: {
+                  ...state.run,
+                  batch: runEntry('running', 'generate', {
+                    done,
+                    total: targets.length,
+                    startedAt: state.run.batch?.startedAt ?? Date.now(),
+                  }),
+                },
+              }
+            })
+            await persistDraft(get().draft)
+          } catch (error) {
+            if (isAbort(error)) return
+            const message = messageOf(error)
+            failures.push(`第 ${plan.index + 1} 张：${message}`)
+            set((state) => {
+              const { [plan.index]: _partial, ...restPartials } = state.generatedPartial
+              return {
+                draft: {
+                  ...state.draft,
+                  imagePlan: state.draft.imagePlan.map((item) =>
+                    item.index === plan.index ? { ...item, status: 'error' as const } : item,
+                  ),
+                },
+                generatedPartial: restPartials,
+                run: {
+                  ...state.run,
+                  batch: runEntry('running', 'generate', {
+                    done,
+                    total: targets.length,
+                    startedAt: state.run.batch?.startedAt ?? Date.now(),
+                  }),
+                },
+              }
+            })
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(2, targets.length) }, () => worker()))
+      await persistDraft(get().draft)
+      if (signal.aborted) {
+        set((state) => ({
+          running: false,
+          statusMessage: '已停止',
+          generatedPartial: {},
+          draft: {
+            ...state.draft,
+            imagePlan: state.draft.imagePlan.map((item) =>
+              item.status === 'generating' ? { ...item, status: 'idle' as const } : item,
+            ),
+          },
+          run: { ...state.run, batch: runEntry('aborted', 'generate') },
+        }))
+        return
+      }
+      set((state) => ({
+        running: false,
+        statusMessage: failures.length > 0 ? `批量完成，${failures.length} 张失败` : '批量生成完成',
+        error: failures[0] ?? null,
+        generatedPartial: {},
+        run: { ...state.run, batch: doneRun('generate') },
+      }))
+    },
+
+    regenerateImage: async (index) => {
+      const current = get().draft
+      if (!current.source) return
+      if (get().running) {
+        set({ error: '当前任务还在运行，先点「停止」再继续' })
+        return
+      }
+      if (!isSampleConfirmed(current)) {
+        set({ error: '样图配置已变化，请回到「生成样图」重新确认后再重试' })
+        return
+      }
+      const plan = current.imagePlan.find((item) => item.index === index)
+      if (!plan) return
+      generateAbort?.abort()
+      generateAbort = new AbortController()
+      const signal = generateAbort.signal
+      const config = get().generationConfig
+      set((state) => ({
+        running: true,
+        statusMessage: `重新生成第 ${index + 1} 张`,
+        error: null,
+        selected: 'batch',
+        run: { ...state.run, batch: runEntry('running', 'generate', { done: 0, total: 1 }) },
+      }))
+      try {
+        const result = await generateLinkImage({
+          source: current.source,
+          plan,
+          config,
+          referenceDataUrl: get().images[index],
+          signal,
+          onPartial: (dataUrl) => {
+            set((state) => ({ generatedPartial: { ...state.generatedPartial, [index]: dataUrl } }))
+          },
+        })
+        const saved = await putLinkImageDataUrl({
+          draftId: current.id,
+          index,
+          kind: 'generated',
+          dataUrl: result.dataUrl,
+          prompt: result.prompt,
+          seed: result.seed,
+        })
+        set((state) => ({
+          draft: {
+            ...state.draft,
+            imagePlan: state.draft.imagePlan.map((item) =>
+              item.index === index ? { ...item, imageId: saved?.id ?? null, status: 'done' as const } : item,
+            ),
+            updatedAt: nowIso(),
+          },
+          generated: { ...state.generated, [index]: result.dataUrl },
+          generatedPartial: {},
+          run: { ...state.run, batch: doneRun('generate') },
+          statusMessage: `第 ${index + 1} 张已重新生成`,
+          error: null,
+          running: false,
+        }))
+        await persistDraft(get().draft)
+      } catch (error) {
+        if (isAbort(error)) {
+          set((state) => ({
+            running: false,
+            generatedPartial: {},
+            run: { ...state.run, batch: runEntry('aborted', 'generate') },
+            statusMessage: '已停止',
+          }))
+          return
+        }
+        const message = messageOf(error)
+        set((state) => ({
+          running: false,
+          statusMessage: message,
+          error: message,
+          generatedPartial: {},
+          run: { ...state.run, batch: runEntry('error', 'generate', { error: message }) },
+          draft: {
+            ...state.draft,
+            imagePlan: state.draft.imagePlan.map((item) =>
+              item.index === index ? { ...item, status: 'error' as const } : item,
+            ),
+          },
+        }))
+        await persistDraft(get().draft)
+      }
+    },
+
+    refreshGeneratedImages: async () => {
+      const current = get().draft
+      if (!current.id) return
+      try {
+        const rows = await listLinkImages(current.id)
+        const generated: Record<number, string> = {}
+        for (const url of Object.values(get().generated)) {
+          if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+        }
+        for (const row of rows) {
+          // 原图和生成图同属一张表，这里只恢复生成结果，避免同序号互相覆盖。
+          if (row.kind === 'source') continue
+          generated[row.index] = URL.createObjectURL(row.blob)
+        }
+        set({ generated })
+      } catch {
+        /* 读取失败不阻塞流程 */
+      }
     },
 
     openPreview: async () => {
@@ -545,6 +1361,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       try {
         const record = await getLinkProject(id)
         if (!record) {
+          forgetCurrent()
           set({ error: '记录不存在或已删除' })
           return
         }
@@ -554,17 +1371,22 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           nodes.find((node) => node.status === 'waiting_human') ??
           nodes.find((node) => node.status === 'ready') ??
           nodes[nodes.length - 1]
+        rememberCurrent(record.draft.id)
         set({
           draft: record.draft,
           run: {},
           selected: target?.id ?? 'link',
           images: [],
+          generated: {},
+          generatedPartial: {},
           jobId: null,
           running: false,
           previewOpen: false,
           statusMessage: '',
           error: null,
         })
+        void get().refreshGeneratedImages()
+        void get().loadSourceImages()
       } catch (error) {
         set({ error: `打开记录失败：${messageOf(error)}` })
       }
@@ -573,6 +1395,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     deleteProject: async (id) => {
       try {
         await deleteLinkProject(id)
+        await deleteLinkImagesByDraft(id)
         await get().loadHistory()
         if (get().draft.id === id) get().newDraft()
       } catch (error) {
@@ -582,11 +1405,14 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
 
     newDraft: () => {
       get().stop()
+      forgetCurrent()
       set({
         draft: createEmptyLinkDraft(),
         run: {},
         selected: 'link',
         images: [],
+        generated: {},
+        generatedPartial: {},
         jobId: null,
         running: false,
         previewOpen: false,

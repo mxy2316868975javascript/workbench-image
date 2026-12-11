@@ -1,59 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { analyzeLink, classifyComment, computeStats, normalizeComments } from './analyze.ts'
+import { analyzeLink, buildRuleSummary } from './analyze.ts'
 
-function rawComment(id, content, likeCount = 0, extra = {}) {
+function source(overrides = {}) {
   return {
-    id,
-    parentId: null,
-    author: `用户${id}`,
-    userId: `u-${id}`,
-    content,
-    likeCount,
-    ipLocation: '广东',
-    createdAt: '10-15',
-    isSub: false,
-    replyCount: 0,
-    ...extra,
-  }
-}
-
-test('classifies representative comments into one primary category', () => {
-  assert.equal(classifyComment(normalizeComments([rawComment('1', '我母鸡是什么意思？')])[0]), 'ask')
-  assert.equal(classifyComment(normalizeComments([rawComment('2', '我以为小唧唧')])[0]), 'remix')
-  assert.equal(classifyComment(normalizeComments([rawComment('3', '耐心有限，不是应该馒头更有耐心吗')])[0]), 'debate')
-  assert.equal(classifyComment(normalizeComments([rawComment('4', '开啤酒要带什么动物')])[0]), 'chain')
-  assert.equal(classifyComment(normalizeComments([rawComment('5', '好尬啊 全是谐音梗')])[0]), 'negative')
-  assert.equal(classifyComment(normalizeComments([rawComment('6', '北京中💊，专调马尾神经损伤等疾病')])[0]), 'ad')
-  assert.equal(classifyComment(normalizeComments([rawComment('7', '哈哈哈哈')])[0]), 'positive')
-  assert.equal(classifyComment(normalizeComments([rawComment('8', '[表情]')])[0]), 'other')
-})
-
-test('dedupes comments and marks emoji/mention/ad flags', () => {
-  const comments = normalizeComments([
-    rawComment('1', '重复'),
-    rawComment('1', '重复'),
-    rawComment('2', '[表情]'),
-    rawComment('3', '@小明 @小红'),
-    rawComment('4', '北京中💊，专调马尾神经损伤等疾病'),
-  ])
-  assert.equal(comments.length, 4)
-  assert.equal(comments.find((item) => item.id === '2')?.flags.emojiOnly, true)
-  assert.equal(comments.find((item) => item.id === '3')?.flags.mentionOnly, true)
-  assert.equal(comments.find((item) => item.id === '4')?.flags.ad, true)
-})
-
-test('computes stats and merges LLM summary', () => {
-  const comments = [
-    rawComment('1', '我母鸡是什么意思？', 14),
-    rawComment('2', '我以为小唧唧', 27),
-    {
-      ...rawComment('2-1', '你比笔记有笑点', 5),
-      parentId: '2',
-      isSub: true,
-    },
-  ]
-  const source = {
     platform: 'xhs',
     url: 'https://xhslink.com/o/1',
     resolvedUrl: 'https://www.xiaohongshu.com/explore/1',
@@ -68,17 +18,28 @@ test('computes stats and merges LLM summary', () => {
     imageUrls: [],
     coverUrl: '',
     videoUrl: '',
+    ...overrides,
   }
-  const stats = computeStats(source, normalizeComments(comments), 167)
-  assert.equal(stats.visibleTotal, 3)
-  assert.equal(stats.topLevel, 2)
-  assert.equal(stats.replies, 1)
-  assert.equal(stats.missing, 164)
-  assert.equal(stats.topComments[0]?.content, '我以为小唧唧')
+}
 
-  const result = analyzeLink(source, comments, 167, { summary: '模型摘要', insights: ['有代沟'], model: 'test' })
-  assert.equal(result.analysis.summary, '模型摘要')
-  assert.equal(result.analysis.source, 'llm')
-  assert.deepEqual(result.analysis.insights, ['有代沟'])
-  assert.ok(result.analysis.categories.some((item) => item.key === 'ask' && item.count === 1))
+test('rule summary uses source metadata', () => {
+  const summary = buildRuleSummary(source())
+  assert.ok(summary.includes('小红书'))
+  assert.ok(summary.includes('豚个自在'))
+  assert.ok(summary.includes('6943'))
+  assert.ok(summary.includes('谐音梗'))
+})
+
+test('analyzeLink merges LLM insight', () => {
+  const result = analyzeLink(source(), { summary: '模型摘要', insights: ['配图是谜面'], model: 'test' })
+  assert.equal(result.summary, '模型摘要')
+  assert.equal(result.source, 'llm')
+  assert.deepEqual(result.insights, ['配图是谜面'])
+  assert.equal(result.model, 'test')
+})
+
+test('empty source falls back to rule text', () => {
+  const result = analyzeLink(null)
+  assert.equal(result.source, 'rules')
+  assert.ok(result.summary.includes('还没有作品信息'))
 })

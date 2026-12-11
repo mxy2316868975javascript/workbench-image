@@ -35,7 +35,7 @@ export function HistoryMenu({
       ) : (
         <div className="space-y-2">
           {history.map((record) => {
-            const visible = record.draft.stats?.visibleTotal ?? record.draft.comments.length
+            const images = record.draft.source?.imageUrls.length ?? 0
             const updated = new Date(record.updatedAt).toLocaleString('zh-CN')
             return (
               <div
@@ -52,7 +52,7 @@ export function HistoryMenu({
                   </div>
                   <p className="mt-1 truncate text-[12px] font-medium text-ink">{record.title || '未命名内容'}</p>
                   <p className="mt-0.5 truncate text-[10px] text-ink-3">
-                    {record.author || '未知作者'} · {visible} 条评论
+                    {record.author || '未知作者'} · {images} 张配图
                   </p>
                 </div>
                 <div className="flex shrink-0 flex-col gap-1">

@@ -1,11 +1,34 @@
 /** 链接拆解工作流：节点定义、状态推导和连线；draft 是唯一数据源，run 只记录进行中状态。 */
 import type { XYPosition } from '@xyflow/react'
-import { Eye, FileText, Filter, Link2, LogIn, type LucideIcon, MessagesSquare, Sparkles, UserCheck } from 'lucide-react'
+import {
+  Eye,
+  FileText,
+  Filter,
+  ImagePlus,
+  Images,
+  Link2,
+  LogIn,
+  type LucideIcon,
+  ScanText,
+  Sparkles,
+  UserCheck,
+} from 'lucide-react'
 import type { WorkflowStatusKey } from '../../../components/workflow/WorkflowStatus.ts'
 import type { LinkDraft } from '../../../lib/link/types.ts'
 import { platformLabel } from '../../../lib/link/types.ts'
 
-export const LINK_NODE_IDS = ['link', 'login', 'content', 'comments', 'clean', 'analyze', 'review', 'preview'] as const
+export const LINK_NODE_IDS = [
+  'link',
+  'login',
+  'content',
+  'clean',
+  'vision',
+  'analyze',
+  'review',
+  'sample',
+  'batch',
+  'preview',
+] as const
 
 export type LinkNodeId = (typeof LINK_NODE_IDS)[number]
 export type LinkNodeRunStatus = 'running' | 'waiting' | 'done' | 'error' | 'aborted'
@@ -69,35 +92,35 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     substeps: [sub('metadata', '读取元数据'), sub('media', '准备配图')],
     review: false,
   },
-  comments: {
-    id: 'comments',
-    index: 4,
-    title: '抓取评论',
-    hint: '滚动 + 展开回复',
-    icon: MessagesSquare,
-    position: { x: 768, y: 200 },
-    handles: { target: 'top', source: 'left' },
-    substeps: [sub('load', '加载评论'), sub('expand', '展开回复'), sub('collect', '收集结果')],
-    review: false,
-  },
   clean: {
     id: 'clean',
-    index: 5,
+    index: 4,
     title: '清洗归档',
-    hint: '去重、打标、统计',
+    hint: '去重配图、整理元数据',
     icon: Filter,
-    position: { x: 384, y: 200 },
+    position: { x: 768, y: 180 },
+    handles: { target: 'top', source: 'left' },
+    substeps: [sub('dedupe', '去重'), sub('stats', '归档')],
+    review: false,
+  },
+  vision: {
+    id: 'vision',
+    index: 5,
+    title: '解析图片',
+    hint: '逐图 OCR + 整理文案',
+    icon: ScanText,
+    position: { x: 384, y: 180 },
     handles: { target: 'right', source: 'left' },
-    substeps: [sub('dedupe', '去重'), sub('flag', '打标'), sub('stats', '统计')],
+    substeps: [sub('ocr', '逐图识别'), sub('structure', '整理文案')],
     review: false,
   },
   analyze: {
     id: 'analyze',
     index: 6,
     title: '内容拆解',
-    hint: '笑点对照 + 评论分类',
+    hint: '规则摘要 + 模型洞察',
     icon: Sparkles,
-    position: { x: 0, y: 200 },
+    position: { x: 0, y: 180 },
     handles: { target: 'right', source: 'bottom' },
     substeps: [sub('rules', '规则分析'), sub('llm', '模型洞察')],
     review: false,
@@ -106,21 +129,43 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     id: 'review',
     index: 7,
     title: '人工确认',
-    hint: '确认后打开预览',
+    hint: '确认文案后再生成',
     icon: UserCheck,
-    position: { x: 0, y: 400 },
+    position: { x: 0, y: 360 },
     handles: { target: 'top', source: 'right' },
     substeps: [sub('confirm', '确认分析')],
     review: true,
   },
+  sample: {
+    id: 'sample',
+    index: 8,
+    title: '生成样图',
+    hint: '先出一张，确认质量',
+    icon: ImagePlus,
+    position: { x: 384, y: 360 },
+    handles: { target: 'left', source: 'right' },
+    substeps: [sub('plan', '整理画面'), sub('generate', '生成样图'), sub('confirm', '确认样图')],
+    review: true,
+  },
+  batch: {
+    id: 'batch',
+    index: 9,
+    title: '批量生成',
+    hint: '按原图逐张生成',
+    icon: Images,
+    position: { x: 768, y: 360 },
+    handles: { target: 'left', source: 'bottom' },
+    substeps: [sub('generate', '逐张生成')],
+    review: false,
+  },
   preview: {
     id: 'preview',
-    index: 8,
+    index: 10,
     title: '结果预览',
-    hint: '弹窗查看，结构化可复制',
+    hint: '原图与生成图对照',
     icon: Eye,
-    position: { x: 384, y: 400 },
-    handles: { target: 'left', source: null },
+    position: { x: 768, y: 540 },
+    handles: { target: 'top', source: null },
     substeps: [sub('open', '打开预览'), sub('copy', '复制结果')],
     review: false,
   },
@@ -163,6 +208,8 @@ export interface LinkNodeRun {
   substep: string | null
   done: number | null
   total: number | null
+  /** 真实进度文案，例如「已接收 320 字 · 6s」 */
+  detail: string | null
   error: string | null
   startedAt: number | null
 }
@@ -173,6 +220,7 @@ export interface LinkNodeSubstep extends LinkNodeSubstepDefinition {
   status: WorkflowStatusKey
   done: number | null
   total: number | null
+  detail: string | null
 }
 
 export interface LinkNodeView {
@@ -198,6 +246,21 @@ export function hasStaleAnalysis(draft: LinkDraft): boolean {
   return Boolean(draft.analysis && draft.analysisVersion !== draft.contentVersion)
 }
 
+export function isSampleConfirmed(draft: LinkDraft): boolean {
+  return Boolean(draft.sampleVersion && draft.confirmedSampleVersion === draft.sampleVersion)
+}
+
+export function hasSampleImage(draft: LinkDraft): boolean {
+  return draft.imagePlan.some((plan) => plan.status === 'sample' || plan.status === 'done')
+}
+
+export function generationProgress(draft: LinkDraft): { done: number; total: number } {
+  return {
+    done: draft.imagePlan.filter((plan) => plan.status === 'done').length,
+    total: draft.imagePlan.length,
+  }
+}
+
 export function canRunNode(id: LinkNodeId, draft: LinkDraft): boolean {
   switch (id) {
     case 'link':
@@ -205,13 +268,18 @@ export function canRunNode(id: LinkNodeId, draft: LinkDraft): boolean {
     case 'login':
     case 'content':
       return Boolean(draft.platform)
-    case 'comments':
-      return Boolean(draft.source)
     case 'clean':
+      return Boolean(draft.source)
+    case 'vision':
+      return Boolean(draft.source && draft.source.imageUrls.length > 0)
     case 'analyze':
-      return Boolean(draft.stats)
+      return Boolean(draft.noteContent || draft.source)
     case 'review':
       return Boolean(draft.analysis) && !isConfirmed(draft)
+    case 'sample':
+      return Boolean(draft.noteContent && draft.confirmedVersion)
+    case 'batch':
+      return isSampleConfirmed(draft)
     case 'preview':
       return Boolean(draft.analysis) && isConfirmed(draft) && !hasStaleAnalysis(draft)
   }
@@ -225,14 +293,18 @@ function hasDoneData(id: LinkNodeId, draft: LinkDraft): boolean {
       return Boolean(draft.source)
     case 'content':
       return Boolean(draft.source)
-    case 'comments':
-      return Boolean(draft.stats)
     case 'clean':
-      return Boolean(draft.stats)
+      return Boolean(draft.source)
+    case 'vision':
+      return Boolean(draft.noteContent)
     case 'analyze':
       return Boolean(draft.analysis)
     case 'review':
       return isConfirmed(draft)
+    case 'sample':
+      return hasSampleImage(draft)
+    case 'batch':
+      return draft.imagePlan.length > 0 && draft.imagePlan.every((plan) => plan.status === 'done')
     case 'preview':
       return Boolean(draft.previewedAt)
   }
@@ -240,6 +312,7 @@ function hasDoneData(id: LinkNodeId, draft: LinkDraft): boolean {
 
 function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
   const source = draft.source
+  const generation = generationProgress(draft)
   switch (id) {
     case 'link':
       if (!draft.url) return '粘贴链接开始'
@@ -249,22 +322,24 @@ function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
       return draft.platform ? '等待扫码' : '等待链接'
     case 'content':
       return source ? `${source.author || '未知作者'} · ${source.title || '未命名'}` : '等待读取'
-    case 'comments':
-      if (!draft.stats) return '等待抓取'
-      return `${draft.stats.visibleTotal} 条${draft.stats.platformTotal !== null ? ` / 平台 ${draft.stats.platformTotal}` : ''}`
     case 'clean':
-      if (!draft.stats) return '等待清洗'
-      return `${draft.stats.topLevel} 主 + ${draft.stats.replies} 回复`
+      if (!source) return '等待清洗'
+      return `${source.imageUrls.length} 张图 · ${source.tags.length} 个标签`
+    case 'vision':
+      if (!draft.noteContent) return '等待解析'
+      return `${draft.noteContent.images.length} 张图 · ${draft.noteContent.segments.length} 段文案`
     case 'analyze': {
       if (!draft.analysis) return '等待分析'
-      const active = draft.analysis.categories.filter(
-        (category) => category.key !== 'other' && category.count > 0,
-      ).length
-      return `${draft.analysis.jokePairs.length} 组笑点 · ${active} 类评论`
+      return `${draft.analysis.insights.length} 条观察`
     }
     case 'review':
       if (isConfirmed(draft)) return '已确认'
       return draft.analysis ? '待确认' : '等待分析'
+    case 'sample':
+      if (!hasSampleImage(draft)) return '等待生成'
+      return isSampleConfirmed(draft) ? '已确认样图' : '等待确认'
+    case 'batch':
+      return `${generation.done}/${generation.total} 张 · ${draft.imagePlan.filter((plan) => plan.status === 'error').length} 失败`
     case 'preview':
       if (draft.previewedAt) return '已打开预览'
       return isConfirmed(draft) ? '打开弹窗预览' : '等待确认'
@@ -281,9 +356,7 @@ function nodeStatus(id: LinkNodeId, draft: LinkDraft, run: LinkNodeRun | undefin
   const stale = hasStaleAnalysis(draft)
 
   if (id === 'review') {
-    if (draft.analysis && !isConfirmed(draft)) {
-      return (draft.stats?.visibleTotal ?? 0) === 0 ? 'warning' : 'waiting_human'
-    }
+    if (draft.analysis && !isConfirmed(draft)) return 'waiting_human'
     if (isConfirmed(draft)) return stale ? 'warning' : 'success'
     return canRunNode(id, draft) ? 'ready' : 'idle'
   }
@@ -292,18 +365,21 @@ function nodeStatus(id: LinkNodeId, draft: LinkDraft, run: LinkNodeRun | undefin
     return canRunNode(id, draft) ? 'ready' : 'idle'
   }
   if (id === 'analyze') {
-    if (done) return stale || (draft.stats?.visibleTotal ?? 0) === 0 ? 'warning' : 'success'
+    if (done) return stale ? 'warning' : 'success'
     return canRunNode(id, draft) ? 'ready' : 'idle'
   }
-  if (id === 'comments') {
-    if (draft.stats && ((draft.stats.missing ?? 0) > 0 || draft.stats.visibleTotal === 0)) return 'warning'
+  if (id === 'sample') {
+    if (!hasSampleImage(draft)) return canRunNode(id, draft) ? 'ready' : 'idle'
+    return isSampleConfirmed(draft) ? 'success' : 'waiting_human'
+  }
+  if (id === 'batch') {
     if (done) return 'success'
+    if (draft.imagePlan.some((plan) => plan.status === 'error')) return 'warning'
     return canRunNode(id, draft) ? 'ready' : 'idle'
   }
   if (id === 'content' && draft.source && /安全限制|访问频繁|异常访问/.test(draft.source.title)) {
     return 'warning'
   }
-  if (id === 'clean' && draft.stats?.visibleTotal === 0) return 'warning'
   if (done) return 'success'
   return canRunNode(id, draft) ? 'ready' : 'idle'
 }
@@ -350,6 +426,7 @@ export function deriveLinkNodes(input: { draft: LinkDraft; run: LinkRunMap }): L
         status: substepStatus(definition, index, run, status),
         done: run?.done ?? null,
         total: run?.total ?? null,
+        detail: run?.substep === item.id ? (run.detail ?? null) : null,
       })),
       error: run?.status === 'error' ? (run.error ?? '运行失败') : null,
       progress,

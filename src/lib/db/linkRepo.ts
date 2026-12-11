@@ -1,6 +1,8 @@
-/** 链接拆解仓储：草稿整条存，评论和分析都在 draft 里；读取时做一次清洗。 */
-import { computeStats, normalizeComments } from '../link/analyze.ts'
-import type { LinkAnalysis, LinkDraft, LinkRawComment, LinkSource, LinkStats } from '../link/types'
+/** 链接拆解仓储：草稿整条存，作品信息和分析都在 draft 里；读取时做一次清洗。 */
+
+import type { TextVerifyResult } from '../link/text-compare.ts'
+import type { LinkAnalysis, LinkDraft, LinkImagePlan, LinkSource } from '../link/types'
+import type { ParsedNoteContent } from '../noteContent.ts'
 import { getDB } from './core.ts'
 import type { LinkProjectRecord } from './types'
 
@@ -37,7 +39,7 @@ function sanitizeSource(value: unknown): LinkSource | null {
     },
     tags: readStringArray(value.tags).slice(0, 12),
     caption: readString(value.caption).slice(0, 5_000),
-    imageUrls: readStringArray(value.imageUrls).slice(0, 18),
+    imageUrls: readStringArray(value.imageUrls),
     coverUrl: readString(value.coverUrl),
     videoUrl: readString(value.videoUrl),
   }
@@ -47,12 +49,57 @@ function sanitizeAnalysis(value: unknown): LinkAnalysis | null {
   if (!isRecord(value)) return null
   return {
     summary: readString(value.summary),
-    jokePairs: Array.isArray(value.jokePairs) ? (value.jokePairs as LinkAnalysis['jokePairs']) : [],
-    categories: Array.isArray(value.categories) ? (value.categories as LinkAnalysis['categories']) : [],
     insights: readStringArray(value.insights),
     source: value.source === 'llm' ? 'llm' : 'rules',
     model: readString(value.model),
     createdAt: readString(value.createdAt),
+  }
+}
+
+function sanitizeNoteContent(value: unknown): ParsedNoteContent | null {
+  if (!isRecord(value)) return null
+  const content = value as unknown as ParsedNoteContent
+  const images = Array.isArray(content.images) ? content.images.map((image) => ({ ...image, dataUrl: '' })) : []
+  return { ...content, images }
+}
+
+function sanitizeImagePlan(value: unknown): LinkImagePlan[] {
+  if (!Array.isArray(value)) return []
+  const plans: LinkImagePlan[] = []
+  for (const item of value) {
+    if (!isRecord(item)) continue
+    const index = Number(item.index)
+    if (!Number.isFinite(index) || index < 0) continue
+    const status =
+      item.status === 'sample' || item.status === 'generating' || item.status === 'done' || item.status === 'error'
+        ? item.status
+        : 'idle'
+    plans.push({
+      index: Math.trunc(index),
+      sourceUrl: readString(item.sourceUrl),
+      illustration: readString(item.illustration),
+      textLines: readStringArray(item.textLines).slice(0, 40),
+      imageId: readString(item.imageId) || null,
+      status,
+    })
+  }
+  return plans.sort((a, b) => a.index - b.index)
+}
+
+function sanitizeSampleCheck(value: unknown): TextVerifyResult | null {
+  if (!isRecord(value)) return null
+  const mismatched = Array.isArray(value.mismatched)
+    ? value.mismatched
+        .filter(isRecord)
+        .map((item) => ({ expected: readString(item.expected), actual: readString(item.actual) }))
+        .filter((item) => item.expected || item.actual)
+        .slice(0, 40)
+    : []
+  return {
+    matched: value.matched === true,
+    missing: readStringArray(value.missing).slice(0, 40),
+    extra: readStringArray(value.extra).slice(0, 40),
+    mismatched,
   }
 }
 
@@ -62,20 +109,18 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
   if (!id) return null
   const platform = value.platform === 'xhs' || value.platform === 'douyin' ? value.platform : null
   const source = sanitizeSource(value.source)
-  const comments = normalizeComments(Array.isArray(value.comments) ? (value.comments as LinkRawComment[]) : [])
-  const stats = isRecord(value.stats)
-    ? (value.stats as unknown as LinkStats)
-    : source
-      ? computeStats(source, comments, null)
-      : null
   return {
     id,
     platform,
     url: readString(value.url),
     source,
-    comments,
-    stats,
     analysis: sanitizeAnalysis(value.analysis),
+    noteContent: sanitizeNoteContent(value.noteContent),
+    noteVisionVersion: readString(value.noteVisionVersion),
+    imagePlan: sanitizeImagePlan(value.imagePlan),
+    sampleVersion: readString(value.sampleVersion),
+    confirmedSampleVersion: readString(value.confirmedSampleVersion),
+    sampleCheck: sanitizeSampleCheck(value.sampleCheck),
     warnings: readStringArray(value.warnings).slice(0, 20),
     contentVersion: readString(value.contentVersion),
     analysisVersion: readString(value.analysisVersion),

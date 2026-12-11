@@ -18,6 +18,8 @@ export interface StreamOptions {
   idleTimeoutMs?: number
   /** 调用日志里显示的业务名，例如「情绪曲线」。不参与请求。 */
   logLabel?: string
+  /** 收到流式 delta 时回调，用于驱动真实进度；不传不影响请求。 */
+  onDelta?: (delta: { content?: string; reasoning?: string }) => void
 }
 
 export type ChatRole = 'system' | 'user' | 'assistant' | 'developer' | 'tool'

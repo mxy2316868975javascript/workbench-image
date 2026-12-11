@@ -2,8 +2,9 @@
 
 import { AppError } from './errors.ts'
 import type { NoteImageContent, NoteStructureDraft } from './noteContent.ts'
+import { extractJson } from './openai/extract-json.ts'
 import type { ChatContentPart, OpenAIEndpoint } from './openai/index.ts'
-import { chatJson } from './openai/json.ts'
+import { type ChatJsonProgress, chatJson } from './openai/json.ts'
 
 export interface NoteVisionContext {
   endpoint: OpenAIEndpoint
@@ -47,26 +48,6 @@ function asStringArray(value: unknown, maxItems: number): string[] {
         .filter(Boolean)
         .slice(0, maxItems)
     : []
-}
-
-function extractJson(raw: string): unknown {
-  const text = raw
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim()
-  const candidates = [text]
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start >= 0 && end > start) candidates.push(text.slice(start, end + 1))
-  for (const candidate of candidates) {
-    try {
-      return JSON.parse(candidate) as unknown
-    } catch {
-      // 继续尝试。
-    }
-  }
-  throw new AppError({ kind: 'validation', message: '视觉模型没有返回可解析的 JSON', detail: raw.slice(0, 800) })
 }
 
 function readKind(value: unknown): NoteImageContent['textBlocks'][number]['type'] {
@@ -119,7 +100,9 @@ function readCharacters(value: unknown, fallbackIndex: number): NoteImageContent
 }
 
 function parseVisionResponse(raw: string, startIndex: number, endIndex: number): NoteImageContent[] {
-  const root = asRecord(extractJson(raw), '视觉解析结果')
+  const value = extractJson(raw, '视觉模型')
+  // 兼容模型直接返回 images 数组的情况。
+  const root = Array.isArray(value) ? { images: value } : asRecord(value, '视觉解析结果')
   const rawImages = asArray(root.images, 'images')
   const byIndex = new Map<number, NoteImageContent>()
   for (const item of rawImages) {
@@ -182,6 +165,8 @@ async function requestVisionBatch(
     {
       baseMaxTokens: 4000,
       maxMaxTokens: 8000,
+      retryPrompt:
+        '上次输出无法解析。请只输出一个 JSON 对象：{"images":[{"index":0,"textBlocks":[{"type":"title|bullet|paragraph","text":"..."}],"description":"...","style":"...","confidence":0.9}]}。不要 Markdown 代码块，不要解释，字符串用双引号。',
       signal: ctx.signal,
       logLabel: '笔记图片解析',
       connectTimeoutMs: 60_000,
@@ -198,7 +183,7 @@ export async function parseNoteImages(
   options: NoteVisionOptions = {},
 ): Promise<NoteVisionResult> {
   if (!ctx.model.trim()) throw new AppError({ kind: 'validation', message: '请先配置视觉模型' })
-  const sourceImages = note.images.slice(0, 18)
+  const sourceImages = note.images
   const warnings: string[] = []
   const results: NoteImageContent[] = []
 
@@ -270,6 +255,7 @@ export async function parseNoteStructure(
   ctx: NoteVisionContext,
   note: { title: string; author: string; tags: string[]; desc: string },
   images: NoteImageContent[],
+  options: { onProgress?: (progress: ChatJsonProgress) => void } = {},
 ): Promise<NoteStructureDraft> {
   const prompt = `你是内容编辑。根据笔记标题、标签、说明文案和逐图解析，整理成可编辑的内容包。
 
@@ -304,7 +290,9 @@ ${images.map(imageSummary).join('\n\n')}
 - keyPoints 可以总结；quotes 必须逐字。
 - 课件类推荐 outline 或 summary；情感类推荐 verbatim；故事类推荐 story。
 - 角色描述只写外观/服装/标志物，不写剧情动作。
-- 如果图片里没有角色，characters 返回空数组。`
+- 如果图片里没有角色，characters 返回空数组。
+- segments 最多 40 条，sections 最多 12 条，characters 最多 8 个；超出时合并相近条目。
+- 只输出一个 JSON 对象，不要数组包裹，不要 Markdown 代码块，不要解释。`
 
   const result = await chatJson(
     ctx.endpoint,
@@ -321,13 +309,21 @@ ${images.map(imageSummary).join('\n\n')}
       extra: { thinking: { type: 'disabled' } },
     },
     {
-      baseMaxTokens: 4000,
-      maxMaxTokens: 8000,
+      baseMaxTokens: 6000,
+      maxMaxTokens: 10_000,
+      retryPrompt:
+        '上次输出无法解析。请只输出一个 JSON 对象，不要 Markdown 代码块，不要解释；segments 最多 40 条，sections 最多 12 条。',
       signal: ctx.signal,
+      onProgress: options.onProgress,
       logLabel: '笔记内容结构化',
       connectTimeoutMs: 60_000,
       idleTimeoutMs: 180_000,
-      parse: (raw) => asRecord(extractJson(raw), '内容结构') as unknown as NoteStructureDraft,
+      parse: (raw) => {
+        const value = extractJson(raw, '视觉模型')
+        // 兼容模型直接返回 segments 数组的情况。
+        const root = Array.isArray(value) ? { segments: value } : asRecord(value, '内容结构')
+        return root as unknown as NoteStructureDraft
+      },
     },
   )
   return result.data
