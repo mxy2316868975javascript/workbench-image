@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildDelivery, buildJson, buildMarkdown } from './preview.ts'
+import { buildDelivery, buildEnglishMarkdown, buildJson, buildMarkdown } from './preview.ts'
 
 function draft() {
   return {
@@ -88,6 +88,8 @@ function draft() {
     contentVersion: 'v1',
     analysisVersion: 'v1',
     confirmedVersion: 'v1',
+    translation: null,
+    translationVersion: '',
     previewedAt: '2026-12-09T10:00:00.000Z',
     createdAt: '2026-12-09T00:00:00.000Z',
     updatedAt: '2026-12-09T00:00:00.000Z',
@@ -121,4 +123,34 @@ test('json delivery has stable shape without joke fields', () => {
   assert.deepEqual(parsed.paragraphs, ['第一段正文'])
   assert.equal(parsed.images.length, 2)
   assert.equal('jokePairs' in parsed, false)
+})
+
+test('english delivery and markdown appear when translation exists', () => {
+  const base = draft()
+  assert.equal(buildDelivery(base).english, null)
+  assert.equal(buildEnglishMarkdown(base), '')
+
+  const translated = {
+    ...base,
+    translation: {
+      title: 'A generation, a punchline',
+      paragraphs: [{ id: 's1', text: 'First paragraph' }],
+      tags: ['pun'],
+      summary: 'A note about homophone jokes.',
+      insights: ['The images are the riddle'],
+      imageLines: { 0: ['line'] },
+    },
+  }
+  const delivery = buildDelivery(translated)
+  assert.equal(delivery.english?.title, 'A generation, a punchline')
+  assert.deepEqual(delivery.english?.paragraphs, ['First paragraph'])
+  assert.deepEqual(delivery.english?.tags, ['pun'])
+
+  const markdown = buildEnglishMarkdown(translated)
+  assert.ok(markdown.includes('# A generation, a punchline'))
+  assert.ok(markdown.includes('Tags: pun'))
+  assert.ok(markdown.includes('## Content'))
+  assert.ok(markdown.includes('## Summary'))
+  assert.ok(markdown.includes('## Insights'))
+  assert.ok(markdown.includes('The images are the riddle'))
 })

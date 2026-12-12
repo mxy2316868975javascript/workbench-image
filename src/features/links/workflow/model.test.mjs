@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { deriveLinkNodes, isConfirmed, isPreviewed } from './model.ts'
+import {
+  deriveLinkNodes,
+  hasEnSampleImage,
+  hasStaleTranslation,
+  isConfirmed,
+  isEnSampleConfirmed,
+  isPreviewed,
+  LINK_EDGES,
+  LINK_NODE_IDS,
+} from './model.ts'
 
 function draft(overrides = {}) {
   return {
@@ -12,8 +21,13 @@ function draft(overrides = {}) {
     noteContent: null,
     noteVisionVersion: '',
     imagePlan: [],
+    enImagePlan: [],
+    translation: null,
+    translationVersion: '',
     sampleVersion: '',
     confirmedSampleVersion: '',
+    enSampleVersion: '',
+    confirmedEnSampleVersion: '',
     warnings: [],
     contentVersion: '',
     analysisVersion: '',
@@ -234,4 +248,87 @@ test('batch completes when every plan is generated', () => {
     run: {},
   })
   assert.equal(view(done, 'batch').status, 'success')
+})
+
+test('workflow keeps 11 nodes with translate between sample and batch', () => {
+  assert.equal(LINK_NODE_IDS.length, 11)
+  const sample = LINK_NODE_IDS.indexOf('sample')
+  const translate = LINK_NODE_IDS.indexOf('translate')
+  const batch = LINK_NODE_IDS.indexOf('batch')
+  assert.ok(sample < translate && translate < batch)
+})
+
+test('review forks into parallel sample and translate branches', () => {
+  const pairs = LINK_EDGES.map((item) => `${item.source}->${item.target}`)
+  assert.ok(pairs.includes('review->sample'))
+  assert.ok(pairs.includes('review->translate'))
+  assert.ok(pairs.includes('sample->batch'))
+  assert.ok(pairs.includes('translate->batch'))
+  assert.equal(LINK_EDGES.filter((item) => item.source === 'review').length, 2)
+  assert.equal(LINK_EDGES.filter((item) => item.target === 'batch').length, 2)
+})
+
+function translation() {
+  return {
+    title: 'A generation, a punchline',
+    paragraphs: [],
+    tags: ['pun'],
+    summary: '',
+    insights: [],
+    imageLines: { 0: [] },
+  }
+}
+
+test('translate becomes ready after confirmation and warns when content changes', () => {
+  const base = {
+    source: source(),
+    noteContent: noteContent(),
+    analysis: analysis(),
+    contentVersion: 'v1',
+    analysisVersion: 'v1',
+    confirmedVersion: 'v1',
+  }
+  const ready = deriveLinkNodes({ draft: draft(base), run: {} })
+  assert.equal(view(ready, 'translate').status, 'ready')
+
+  const translatedDraft = draft({ ...base, translation: translation(), translationVersion: 'v1' })
+  const translated = deriveLinkNodes({ draft: translatedDraft, run: {} })
+  assert.equal(view(translated, 'translate').status, 'success')
+  assert.equal(hasStaleTranslation(translatedDraft), false)
+
+  const staleDraft = draft({ ...base, translation: translation(), translationVersion: 'v1', contentVersion: 'v2' })
+  const stale = deriveLinkNodes({ draft: staleDraft, run: {} })
+  assert.equal(view(stale, 'translate').status, 'warning')
+  assert.equal(hasStaleTranslation(staleDraft), true)
+})
+
+test('english sample keeps its own version chain', () => {
+  const enPlan = [
+    {
+      index: 0,
+      sourceUrl: '',
+      illustration: '',
+      textLines: ['line'],
+      imageId: 'en-1',
+      status: 'sample',
+    },
+  ]
+  const confirmed = draft({ enImagePlan: enPlan, enSampleVersion: 'e1', confirmedEnSampleVersion: 'e1' })
+  assert.equal(hasEnSampleImage(confirmed), true)
+  assert.equal(isEnSampleConfirmed(confirmed), true)
+  assert.equal(isEnSampleConfirmed({ ...confirmed, enSampleVersion: 'e2' }), false)
+})
+
+test('batch completes when every english plan is generated', () => {
+  const done = deriveLinkNodes({
+    draft: draft({
+      source: source(),
+      noteContent: noteContent(),
+      imagePlan: imagePlan('idle'),
+      enImagePlan: imagePlan('done'),
+    }),
+    run: {},
+  })
+  assert.equal(view(done, 'batch').status, 'success')
+  assert.ok(view(done, 'batch').summary.includes('英文 1/1'))
 })

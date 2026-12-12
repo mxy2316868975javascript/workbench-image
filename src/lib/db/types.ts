@@ -137,7 +137,7 @@ export interface LinkProjectRecord {
   draft: LinkDraft
 }
 
-export type LinkImageKind = 'source' | 'sample' | 'generated'
+export type LinkImageKind = 'source' | 'sample' | 'generated' | 'sample-en' | 'generated-en'
 
 /** 链接拆解重新生成图：一张原图对应一条，草稿只留 id。 */
 export interface LinkImageRecord {

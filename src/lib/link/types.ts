@@ -36,6 +36,18 @@ export interface LinkAnalysis {
   createdAt: string
 }
 
+/** 英文翻译结果：文案与每图文字行。 */
+export interface LinkTranslation {
+  title: string
+  /** segment.id → 英文段落 */
+  paragraphs: Array<{ id: string; text: string }>
+  tags: string[]
+  summary: string
+  insights: string[]
+  /** plan.index → 英文文字行 */
+  imageLines: Record<number, string[]>
+}
+
 export type LinkImagePlanStatus = 'idle' | 'sample' | 'generating' | 'done' | 'error'
 
 /** 一张原图对应一条生成计划；index 与原图顺序一致。 */
@@ -64,11 +76,22 @@ export interface LinkDraft {
   noteVisionVersion: string
   /** 逐图生成计划，与 source.imageUrls 一一对应 */
   imagePlan: LinkImagePlan[]
+  /** 英文生成计划，与 imagePlan 并行的一套 */
+  enImagePlan: LinkImagePlan[]
+  /** 英文翻译结果 */
+  translation: LinkTranslation | null
+  /** 翻译完成时对应的 contentVersion */
+  translationVersion: string
   /** 样图生成配置版本，配置变化会让确认失效 */
   sampleVersion: string
   confirmedSampleVersion: string
+  /** 英文样图版本链 */
+  enSampleVersion: string
+  confirmedEnSampleVersion: string
   /** 样图的文字校对结果 */
   sampleCheck: TextVerifyResult | null
+  /** 英文样图的文字校对结果 */
+  enSampleCheck: TextVerifyResult | null
   warnings: string[]
   contentVersion: string
   analysisVersion: string

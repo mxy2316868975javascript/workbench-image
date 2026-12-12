@@ -11,23 +11,45 @@ function normalize(value: string): string {
   return value.replace(/[\s.,!?;:'"()[\]{}<>《》〈〉【】（）「」『』·…—\-—，。！？、；：""'']/g, '').toLowerCase()
 }
 
+/**
+ * OCR 常把一行拆成几行、把几行并成一行，或在中间插入 logo 文字。
+ * 因此按「归一化字符池」判断：整行是对方池的子串即视为已出现。
+ */
+function poolOf(keys: string[]): string {
+  return keys.join('')
+}
+
 /** 缺行、多行、长度接近的错字行。 */
 export function compareLines(expectedLines: string[], actualLines: string[]): TextVerifyResult {
   const expected = expectedLines.map((line) => line.trim()).filter(Boolean)
   const actual = actualLines.map((line) => line.trim()).filter(Boolean)
-  const actualKeys = new Set(actual.map(normalize))
-  const expectedKeys = new Set(expected.map(normalize))
-  const missing = expected.filter((line) => !actualKeys.has(normalize(line)))
-  const extra = actual.filter((line) => !expectedKeys.has(normalize(line)))
+  const expectedKeys = expected.map(normalize)
+  const actualKeys = actual.map(normalize)
+  const expectedPool = poolOf(expectedKeys)
+  const actualPool = poolOf(actualKeys)
+
+  const missing = expected.filter((_, index) => {
+    const key = expectedKeys[index] ?? ''
+    return key.length > 0 && !actualPool.includes(key)
+  })
+  const extra = actual.filter((_, index) => {
+    const key = actualKeys[index] ?? ''
+    return key.length > 0 && !expectedPool.includes(key)
+  })
   const mismatched: Array<{ expected: string; actual: string }> = []
+  const usedExtra = new Set<number>()
 
   for (const line of missing) {
     const key = normalize(line)
-    const candidate = actual.find((item) => {
+    const candidate = extra.findIndex((item, index) => {
+      if (usedExtra.has(index)) return false
       const actualKey = normalize(item)
-      return actualKey.length > 0 && !expectedKeys.has(actualKey) && Math.abs(actualKey.length - key.length) <= 2
+      return actualKey.length > 0 && Math.abs(actualKey.length - key.length) <= 2
     })
-    if (candidate) mismatched.push({ expected: line, actual: candidate })
+    if (candidate >= 0) {
+      usedExtra.add(candidate)
+      mismatched.push({ expected: line, actual: extra[candidate] ?? '' })
+    }
   }
 
   return {

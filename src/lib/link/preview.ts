@@ -9,6 +9,14 @@ export interface LinkDeliveryImage {
   generated: string | null
 }
 
+export interface LinkDeliveryEnglish {
+  title: string
+  paragraphs: string[]
+  tags: string[]
+  summary: string
+  insights: string[]
+}
+
 export interface LinkDelivery {
   title: string
   author: string
@@ -20,6 +28,7 @@ export interface LinkDelivery {
   summary: string
   insights: string[]
   images: LinkDeliveryImage[]
+  english: LinkDeliveryEnglish | null
   warnings: string[]
 }
 
@@ -55,6 +64,15 @@ export function buildDelivery(draft: LinkDraft): LinkDelivery {
         ? `generated-${index + 1}.png`
         : null,
     })),
+    english: draft.translation
+      ? {
+          title: draft.translation.title,
+          paragraphs: draft.translation.paragraphs.map((item) => item.text),
+          tags: draft.translation.tags,
+          summary: draft.translation.summary,
+          insights: draft.translation.insights,
+        }
+      : null,
     warnings: draft.warnings,
   }
 }
@@ -84,6 +102,24 @@ export function buildMarkdown(draft: LinkDraft): string {
     for (const image of delivery.images) {
       lines.push(`- 第 ${image.index + 1} 张：${image.source}${image.generated ? ` / ${image.generated}` : ''}`)
     }
+  }
+  return lines.join('\n').trim()
+}
+
+export function buildEnglishMarkdown(draft: LinkDraft): string {
+  const english = buildDelivery(draft).english
+  if (!english) return ''
+  const lines: string[] = [`# ${english.title || 'Untitled'}`, '']
+  if (english.tags.length > 0) lines.push(`Tags: ${english.tags.join(', ')}`, '')
+  if (english.paragraphs.length > 0) {
+    lines.push('## Content', '')
+    for (const paragraph of english.paragraphs) lines.push(paragraph, '')
+  }
+  if (english.summary) lines.push('## Summary', '', english.summary, '')
+  if (english.insights.length > 0) {
+    lines.push('## Insights', '')
+    for (const insight of english.insights) lines.push(`- ${insight}`)
+    lines.push('')
   }
   return lines.join('\n').trim()
 }

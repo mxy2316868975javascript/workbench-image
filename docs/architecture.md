@@ -205,23 +205,29 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复"版本号已
 
 ### 链接拆解（/links）
 
-`features/links` 是 `/links` 的固定节点工作流，只读取作品信息，不抓评论。流程固定为 10 个节点：
+`features/links` 是 `/links` 的固定节点工作流，只读取作品信息，不抓评论。流程固定为 11 个节点，人工确认后分成中英文两条并行分支：
 
-`链接解析 → 登录平台 → 读取内容 → 清洗归档 → 解析图片 → 内容拆解 → 人工确认 → 生成样图 → 批量生成 → 结果预览`
+```
+链接解析 → 登录平台 → 读取内容 → 清洗归档 → 解析图片 → 内容拆解 → 人工确认 ─┬→ 生成样图 ─┐
+                                                                       └→ 英文翻译 ─┴→ 批量生成 → 结果预览
+```
+
+连线由 `workflow/model.ts` 的 `LINK_EDGES` 显式定义（`review→sample`、`review→translate`、`sample→batch`、`translate→batch`），不再按节点顺序相邻自动生成。
 
 - 后端 `scripts/link-extract.mjs` 通过 Vite 中间件提供 `/api/link/jobs`，每个任务起一个 ego-browser 子进程，按 `__LINK_EVENT__` / `__LINK_DATA__` 行协议回传状态和结果。
 - 读取内容阶段只取标题、作者、发布时间、互动数、标签和图片 URL；图片不内联进 job 结果，前端通过 `/api/link/image` 本地代理逐张下载（白名单校验 + 重定向落点校验），按需转 data URL，因此张数不设上限。
-- 原图和生成图都以 Blob 存入 `linkImages`（`kind: 'source' | 'sample' | 'generated'`），草稿只留 URL 和 `imageId`；刷新或从历史打开时由 `loadSourceImages` / `refreshGeneratedImages` 恢复，生成图按 kind 分组避免与原图同序号覆盖。
+- 原图、中文图和英文图都以 Blob 存入 `linkImages`（`kind: 'source' | 'sample' | 'generated' | 'sample-en' | 'generated-en'`），草稿只留 URL 和 `imageId`；刷新或从历史打开时由 `loadSourceImages` / `refreshGeneratedImages` 恢复，生成图按 kind 分组避免与原图同序号覆盖。
 - 清洗归档只做配图去重和元数据整理，不做评论处理。
 - 解析图片复用 `lib/noteVision` 的 `parseNoteImages` / `parseNoteStructure`，逐图 OCR 后用 `buildNoteContent` 整理成文案包，结果写 `draft.noteContent`（剥离 dataUrl）；结构化失败时保留 OCR 文字，走内容包兜底。
 - 内容拆解先用规则摘要兜底，配置文本模型后补充 `summary` / `insights`。
 - 所有 LLM 调用都有真实进度：`chatJson` 的 `onProgress` 通过流式 delta 上报首 token、已接收字符数和耗时，驱动 OCR、结构整理、内容分析和生成计划的子步骤；不伪造 `done/total`。
-- 生成样图按第 1 张原图生成一张，`sampleVersion` 记录生成配置，人工确认写 `confirmedSampleVersion`；批量生成按原图逐张一一对应，并发 2 张，`onPartial` 流式 partial 图实时显示在节点网格里。
-- 生成图上文字会剔除作者署名、账号、水印行（`lib/link/author-filter.ts`），提示词逐行用「」列出文字并要求逐字一致、禁止增删、禁止署名/水印/logo/二维码。
-- 样图生成后调用 `lib/link/verify.ts` 做一次文字校对，用视觉模型 OCR 生成图并与预期文字逐行比对，结果写 `draft.sampleCheck`，缺行、多行和错字都会展示。
-- 最终交付物由 `lib/link/preview.ts` 的 `buildDelivery` 统一派生：标题、正文段落（`noteContent.segments` 选中项，回退 `source.caption`）、标签、图片清单、摘要和观察；预览弹窗按「交付 / 图片 / 复制」组织，导出 Markdown 和 JSON。
-- 结果预览的「导出 ZIP」由 `features/links/exportPackage.ts` 组装：生成图（同序号缺 generated 时用 sample 兜底）、`result.md`、`result.json`、`manifest.json`，复用 `lib/zip` 的 `buildZip` / `downloadBlob`；缺图记入 manifest 的 `missing` 并在 toast 提示，不阻断导出。
-- `analysisVersion === contentVersion` 才允许人工确认，重新抓取会让已有分析和确认失效；生成配置变化会清空样图确认。
+- 英文翻译由 `lib/link/translate.ts` 完成：输入标题、选中段落（带 id）、标签、摘要/观察和每图文字行，输出 `LinkTranslation`（标题、逐段英文、英文标签、摘要、观察、`imageLines`）；翻译预算 12k、重试上限 24k，`assertTranslationComplete` 校验段落覆盖和每图文字行，推理模型输出被截断时会触发重试而不是静默写入空行。
+- 生成样图按第 1 张原图生成一张，`sampleVersion` 记录生成配置，人工确认写 `confirmedSampleVersion`；英文图独立一套 `enImagePlan` 和 `enSampleVersion` / `confirmedEnSampleVersion`。批量生成按原图逐张一一对应，并发 2 张，`onPartial` 流式 partial 图实时显示在节点网格里；中英文批量可分别触发。
+- 生成图上文字会剔除作者署名、账号、水印行（`lib/link/author-filter.ts`），提示词逐行用「」列出文字并要求逐字一致、禁止增删、禁止署名/水印/logo/二维码；英文图提示词全英文。
+- 样图生成后调用 `lib/link/verify.ts` 做一次文字校对，用视觉模型 OCR 生成图并与预期文字比对，中文写 `draft.sampleCheck`、英文写 `draft.enSampleCheck`；`text-compare.ts` 按归一化字符池判断，能容忍 OCR 拆行、并行和图中 logo 文字。
+- 最终交付物由 `lib/link/preview.ts` 的 `buildDelivery` 统一派生：标题、正文段落（`noteContent.segments` 选中项，回退 `source.caption`）、标签、图片清单、摘要和观察，有翻译时附带 `english` 块；预览弹窗按「交付 / 图片 / 复制」组织，图片页签可切换中英文图。
+- 结果预览的「导出 ZIP」由 `features/links/exportPackage.ts` 组装：中文图 `generated-N.*`、英文图 `generated-en-N.*`、`result.md`、`result-en.md`（有翻译时）、`result.json`、`manifest.json`，复用 `lib/zip` 的 `buildZip` / `downloadBlob`；同序号缺 generated 时用 sample 兜底，缺图分别记入 manifest 的 `missing` / `missingEn` 并在 toast 提示，不阻断导出。
+- `analysisVersion === contentVersion` 才允许人工确认，重新抓取会让已有分析和确认失效，同时清空翻译和英文图；生成配置变化会清空对应语言的样图确认。
 
 ### 创作工作流（/lab）
 

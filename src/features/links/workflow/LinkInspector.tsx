@@ -1,12 +1,13 @@
-import { AlertTriangle, Check, Eye, Play, RefreshCw, Sparkles, Square } from 'lucide-react'
-import { useMemo } from 'react'
+import { AlertTriangle, Check, Eye, Languages, Play, RefreshCw, Sparkles, Square } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useImageViewer } from '@/components/image-viewer'
 import { Badge, Button, EmptyState, Field, Input, Spinner } from '@/components/ui'
 import { Elapsed } from '@/components/workflow/Elapsed'
 import { SubstepTimeline } from '@/components/workflow/SubstepTimeline'
 import { WorkflowInspectorHeader } from '@/components/workflow/WorkflowInspectorHeader'
 import { WorkflowInspectorSection } from '@/components/workflow/WorkflowInspectorSection'
-import type { GenerationConfig } from '@/lib/link/generate'
+import { cn } from '@/lib/cn'
+import type { GenerationConfig, LinkImageLanguage } from '@/lib/link/generate'
 import type { LinkDraft } from '@/lib/link/types'
 import { platformLabel } from '@/lib/link/types'
 import { AnalysisPanels } from '../components/AnalysisPanels'
@@ -15,10 +16,13 @@ import { LoginPanel } from '../components/LoginPanel'
 import { SourceCard } from '../components/SourceCard'
 import {
   deriveLinkNodes,
+  enGenerationProgress,
   generationProgress,
+  hasEnSampleImage,
   hasSampleImage,
   hasStaleAnalysis,
   isConfirmed,
+  isEnSampleConfirmed,
   isSampleConfirmed,
   LINK_STATUS_LABEL,
   type LinkNodeId,
@@ -34,6 +38,7 @@ const BODY_TITLE: Record<LinkNodeId, string> = {
   analyze: '分析结果',
   review: '确认',
   sample: '生成样图',
+  translate: '英文翻译',
   batch: '批量生成',
   preview: '结果预览',
 }
@@ -47,15 +52,18 @@ export interface LinkInspectorProps {
   hasImageCache: boolean
   images: string[]
   generated: Record<number, string>
+  generatedEn: Record<number, string>
   generatedPartial: Record<number, string>
   generationConfig: GenerationConfig
   onSetUrl: (value: string) => void
   onStart: () => void
   onStop: () => void
   onRetry: (id: LinkNodeId) => void
-  onRetryImage: (index: number) => void
+  onRetryImage: (index: number, language: LinkImageLanguage) => void
   onConfirm: () => void
-  onConfirmSample: () => void
+  onGenerateSample: (language: LinkImageLanguage) => void
+  onConfirmSample: (language: LinkImageLanguage) => void
+  onRunBatch: (language: LinkImageLanguage) => void
   onUpdateConfig: (patch: Partial<GenerationConfig>) => void
   onPreview: () => void
   onNew: () => void
@@ -70,6 +78,7 @@ export function LinkInspector({
   hasImageCache,
   images,
   generated,
+  generatedEn,
   generatedPartial,
   generationConfig,
   onSetUrl,
@@ -78,11 +87,21 @@ export function LinkInspector({
   onRetry,
   onRetryImage,
   onConfirm,
+  onGenerateSample,
   onConfirmSample,
+  onRunBatch,
   onUpdateConfig,
   onPreview,
   onNew,
 }: LinkInspectorProps) {
+  const [language, setLanguage] = useState<LinkImageLanguage>('zh')
+  const english = language === 'en'
+  const currentGenerated = english ? generatedEn : generated
+  const currentProgress = english ? enGenerationProgress(draft) : generationProgress(draft)
+  const sampleConfirmed = english ? isEnSampleConfirmed(draft) : isSampleConfirmed(draft)
+  const hasSample = english ? hasEnSampleImage(draft) : hasSampleImage(draft)
+  const sampleCheck = english ? draft.enSampleCheck : draft.sampleCheck
+  const generateDisabled = running || !draft.noteContent || !isConfirmed(draft) || (english && !draft.translation)
   const nodes = useMemo(() => deriveLinkNodes({ draft, run }), [draft, run])
   const node = nodes.find((item) => item.id === nodeId) ?? nodes[0]
   const viewer = useImageViewer()
@@ -104,7 +123,8 @@ export function LinkInspector({
         .filter((item): item is LinkImageItem => item !== null),
     [draft.source?.imageUrls, images],
   )
-  const sampleImage = generated[0] ?? generatedPartial[0]
+  const currentPlans = english ? draft.enImagePlan : draft.imagePlan
+  const sampleImage = currentGenerated[0] ?? generatedPartial[0]
   const sampleItems = useMemo<LinkImageItem[]>(() => {
     const items: LinkImageItem[] = []
     if (sourceItems[0]) items.push({ ...sourceItems[0], id: 'sample-source-0', label: '原图 1' })
@@ -112,30 +132,49 @@ export function LinkInspector({
       items.push({
         id: 'sample-0',
         src: sampleImage,
-        label: generated[0] ? '样图 1' : '生成中 1',
+        label: currentGenerated[0] ? '样图 1' : '生成中 1',
         alt: '样图 1',
         downloadName: 'sample-1.png',
       })
     }
     return items
-  }, [sourceItems, generated, sampleImage])
+  }, [sourceItems, currentGenerated, sampleImage])
   const generatedItems = useMemo<LinkImageItem[]>(
     () =>
-      draft.imagePlan
+      currentPlans
         .map((plan): LinkImageItem | null => {
-          const src = generated[plan.index] ?? generatedPartial[plan.index]
+          const src = currentGenerated[plan.index] ?? generatedPartial[plan.index]
           return src
             ? {
                 id: `generated-${plan.index}`,
                 src,
-                label: generated[plan.index] ? `生成 ${plan.index + 1}` : `生成中 ${plan.index + 1}`,
+                label: currentGenerated[plan.index] ? `生成 ${plan.index + 1}` : `生成中 ${plan.index + 1}`,
                 alt: `生成图 ${plan.index + 1}`,
                 downloadName: `generated-${plan.index + 1}.png`,
               }
             : null
         })
         .filter((item): item is LinkImageItem => item !== null),
-    [draft.imagePlan, generated, generatedPartial],
+    [currentPlans, currentGenerated, generatedPartial],
+  )
+  const languageTabs = (
+    <div className="flex gap-1 rounded-lg border border-line bg-subtle/40 p-0.5">
+      {(['zh', 'en'] as const).map((item) => (
+        <button
+          key={item}
+          type="button"
+          onClick={() => setLanguage(item)}
+          disabled={item === 'en' && !draft.translation}
+          className={cn(
+            'cursor-pointer rounded-md px-2 py-0.5 text-[10px] font-medium transition-colors',
+            language === item ? 'bg-panel text-ink shadow-xs' : 'text-ink-3 hover:text-ink-2',
+            item === 'en' && !draft.translation ? 'cursor-not-allowed opacity-40' : '',
+          )}
+        >
+          {item === 'zh' ? '中文' : '英文'}
+        </button>
+      ))}
+    </div>
   )
   if (!node) return null
   const confirmed = isConfirmed(draft)
@@ -387,6 +426,7 @@ export function LinkInspector({
       case 'sample':
         return (
           <div className="space-y-3">
+            {languageTabs}
             <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
               <label className="flex items-center gap-2 text-[10px] text-ink-2">
                 <input
@@ -416,24 +456,32 @@ export function LinkInspector({
                   columns={2}
                   onOpen={(index) => viewer.open(sourceItems.slice(0, 1), index, { allowDownload: true })}
                 />
-                <p className="text-[9px] text-ink-3">还没有样图，点「生成样图」先出第 1 张。</p>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  leftIcon={<Play className="h-3.5 w-3.5" />}
+                  disabled={generateDisabled}
+                  onClick={() => onGenerateSample(language)}
+                >
+                  生成原图 1 的样图
+                </Button>
               </div>
             ) : (
               <EmptyState title="还没有样图" description="按第 1 张原图生成一张，确认质量后再批量生成。" />
             )}
-            {draft.sampleCheck ? (
+            {sampleCheck ? (
               <div className="rounded-lg border border-line bg-subtle/25 px-2.5 py-2 text-[10px] leading-4">
-                <p className={draft.sampleCheck.matched ? 'text-success' : 'text-warn'}>
-                  {draft.sampleCheck.matched
+                <p className={sampleCheck.matched ? 'text-success' : 'text-warn'}>
+                  {sampleCheck.matched
                     ? '文字校对通过'
-                    : `文字校对：缺 ${draft.sampleCheck.missing.length} 行 · 错 ${draft.sampleCheck.mismatched.length} 处 · 多 ${draft.sampleCheck.extra.length} 行`}
+                    : `文字校对：缺 ${sampleCheck.missing.length} 行 · 错 ${sampleCheck.mismatched.length} 处 · 多 ${sampleCheck.extra.length} 行`}
                 </p>
-                {draft.sampleCheck.mismatched.slice(0, 3).map((item) => (
+                {sampleCheck.mismatched.slice(0, 3).map((item) => (
                   <p key={`${item.expected}-${item.actual}`} className="mt-1 text-ink-3">
                     应为「{item.expected}」→ 实际「{item.actual}」
                   </p>
                 ))}
-                {draft.sampleCheck.missing.slice(0, 3).map((line) => (
+                {sampleCheck.missing.slice(0, 3).map((line) => (
                   <p key={line} className="mt-1 text-ink-3">
                     缺少「{line}」
                   </p>
@@ -441,28 +489,30 @@ export function LinkInspector({
               </div>
             ) : null}
             <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="primary"
-                leftIcon={<Play className="h-3.5 w-3.5" />}
-                disabled={running || !draft.noteContent || !isConfirmed(draft)}
-                onClick={() => onRetry('sample')}
-              >
-                {generated[0] ? '重新生成样图' : '生成样图'}
-              </Button>
+              {currentGenerated[0] ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  leftIcon={<Play className="h-3.5 w-3.5" />}
+                  disabled={generateDisabled}
+                  onClick={() => onGenerateSample(language)}
+                >
+                  重新生成样图
+                </Button>
+              ) : null}
               <Button
                 size="sm"
                 variant="secondary"
                 leftIcon={<Check className="h-3.5 w-3.5" />}
-                disabled={!generated[0] || isSampleConfirmed(draft)}
-                onClick={onConfirmSample}
+                disabled={!currentGenerated[0] || sampleConfirmed}
+                onClick={() => onConfirmSample(language)}
               >
                 确认样图
               </Button>
             </div>
-            {isSampleConfirmed(draft) ? (
+            {sampleConfirmed ? (
               <p className="text-[10px] text-success">样图已确认，可以批量生成。</p>
-            ) : generated[0] ? (
+            ) : currentGenerated[0] ? (
               <p className="text-[9px] leading-4 text-ink-3">
                 检查文字是否清晰、内容是否对应原图；确认后才会生成剩余图片。
               </p>
@@ -470,15 +520,66 @@ export function LinkInspector({
           </div>
         )
 
-      case 'batch': {
-        const progress = generationProgress(draft)
+      case 'translate':
         return (
           <div className="space-y-3">
+            {node.status === 'running' ? (
+              <div className="flex items-center gap-2 text-[10px] text-ink-3">
+                <Spinner className="h-3 w-3" />
+                翻译中 {node.substeps.find((item) => item.detail)?.detail ?? '…'}
+              </div>
+            ) : null}
+            {draft.translation ? (
+              <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
+                <p className="text-[11px] font-medium text-ink">{draft.translation.title || '英文标题'}</p>
+                {draft.translation.paragraphs.length > 0 ? (
+                  <div className="space-y-1">
+                    {draft.translation.paragraphs.slice(0, 6).map((paragraph) => (
+                      <p key={paragraph.id} className="text-[10px] leading-4 text-ink-3">
+                        {paragraph.text}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
+                {draft.translation.tags.length > 0 ? (
+                  <div className="flex flex-wrap gap-1">
+                    {draft.translation.tags.map((tag) => (
+                      <span key={tag} className="rounded-md bg-subtle/70 px-1.5 py-0.5 text-[9px] text-ink-2">
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                <p className="text-[9px] text-ink-3">
+                  {draft.translation.paragraphs.length} 段文案 · {Object.keys(draft.translation.imageLines).length}{' '}
+                  张图的文字已翻译
+                </p>
+              </div>
+            ) : (
+              <EmptyState title="还没有英文翻译" description="完成人工确认后，可以并行翻译英文文案和图上文字。" />
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={<Languages className="h-3.5 w-3.5" />}
+              disabled={running || !draft.noteContent || !isConfirmed(draft)}
+              onClick={() => onRetry('translate')}
+            >
+              {draft.translation ? '重新翻译' : '翻译成英文'}
+            </Button>
+          </div>
+        )
+
+      case 'batch': {
+        const progress = currentProgress
+        return (
+          <div className="space-y-3">
+            {languageTabs}
             <div className="grid grid-cols-3 gap-1.5">
               {[
                 { label: '已生成', value: progress.done },
                 { label: '总数', value: progress.total },
-                { label: '失败', value: draft.imagePlan.filter((plan) => plan.status === 'error').length },
+                { label: '失败', value: currentPlans.filter((plan) => plan.status === 'error').length },
               ].map((item) => (
                 <div key={item.label} className="rounded-lg border border-line bg-subtle/35 px-2 py-1.5">
                   <p className="font-mono text-[13px] font-semibold tabular-nums text-ink">{item.value}</p>
@@ -492,19 +593,19 @@ export function LinkInspector({
                 onOpen={(index) => viewer.open(generatedItems, index, { allowDownload: true })}
               />
             ) : null}
-            {draft.imagePlan.some((plan) => plan.status === 'generating') ? (
+            {currentPlans.some((plan) => plan.status === 'generating') ? (
               <p className="flex items-center gap-1.5 text-[10px] text-ink-3">
                 <Spinner className="h-3 w-3" />
                 生成中：
-                {draft.imagePlan
+                {currentPlans
                   .filter((plan) => plan.status === 'generating')
                   .map((plan) => `第 ${plan.index + 1} 张`)
                   .join('、')}
               </p>
             ) : null}
-            {draft.imagePlan.some((plan) => plan.status === 'error' || plan.status === 'idle') ? (
+            {currentPlans.some((plan) => plan.status === 'error' || plan.status === 'idle') ? (
               <div className="space-y-1">
-                {draft.imagePlan
+                {currentPlans
                   .filter((plan) => plan.status === 'error' || plan.status === 'idle')
                   .slice(0, 10)
                   .map((plan) => (
@@ -518,8 +619,8 @@ export function LinkInspector({
                       <Button
                         size="sm"
                         variant="ghost"
-                        disabled={running || !isSampleConfirmed(draft)}
-                        onClick={() => onRetryImage(plan.index)}
+                        disabled={running || !sampleConfirmed}
+                        onClick={() => onRetryImage(plan.index, language)}
                       >
                         重新生成
                       </Button>
@@ -527,11 +628,9 @@ export function LinkInspector({
                   ))}
               </div>
             ) : null}
-            {!isSampleConfirmed(draft) ? (
+            {!sampleConfirmed ? (
               <p className="text-[9px] leading-4 text-warn">
-                {hasSampleImage(draft)
-                  ? '样图配置已变化，请回到「生成样图」重新确认后再批量生成。'
-                  : '先确认样图，再批量生成。'}
+                {hasSample ? '样图配置已变化，请回到「生成样图」重新确认后再批量生成。' : '先确认样图，再批量生成。'}
               </p>
             ) : null}
             {node.progress ? (
@@ -545,8 +644,8 @@ export function LinkInspector({
                 size="sm"
                 variant="primary"
                 leftIcon={<Play className="h-3.5 w-3.5" />}
-                disabled={running || !isSampleConfirmed(draft)}
-                onClick={() => onRetry('batch')}
+                disabled={running || !sampleConfirmed}
+                onClick={() => onRunBatch(language)}
               >
                 批量生成剩余
               </Button>

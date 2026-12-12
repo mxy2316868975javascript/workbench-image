@@ -24,6 +24,8 @@ export const DEFAULT_GENERATION_CONFIG: GenerationConfig = {
   size: '1024x1536',
 }
 
+export type LinkImageLanguage = 'zh' | 'en'
+
 export interface ImagePlanDraft {
   index: number
   illustration: string
@@ -129,17 +131,25 @@ export async function buildImagePlans(input: {
 }
 
 /** 拼单张图的生图提示词：画风 + 画面 + 要绘制的文字。 */
-export function buildLinkImagePrompt(source: LinkSource, plan: LinkImagePlan, config: GenerationConfig): string {
+export function buildLinkImagePrompt(
+  source: LinkSource,
+  plan: LinkImagePlan,
+  config: GenerationConfig,
+  language: LinkImageLanguage = 'zh',
+): string {
   const lines = stripAuthorLines(plan.textLines, source.author)
   const quoted = lines.map((line) => `「${line}」`).join('\n')
+  const english = language === 'en'
   return [
-    `竖版中文科普图文卡片，尺寸 ${config.size}，主题：${source.title || '生活科普'}。`,
+    english
+      ? `竖版英文科普图文卡片，尺寸 ${config.size}，主题：${source.title || '生活科普'}。`
+      : `竖版中文科普图文卡片，尺寸 ${config.size}，主题：${source.title || '生活科普'}。`,
     config.styleNote.trim() ? `画风：${config.styleNote.trim()}。` : '画风：干净的手绘插画，柔和配色，纸张质感。',
     `画面：${plan.illustration ? plan.illustration.replace(/[。.]$/, '') : '根据下方文字内容绘制相关场景'}。`,
     '画面上必须出现的文字，逐行如下，每一行都必须与给定内容完全一致：',
     quoted || '（本页无文字，只绘制插画）',
     '文字规则：',
-    '- 全部使用简体中文，黑体字，笔画清楚，字形完整。',
+    english ? '- 全部使用英文，无衬线字体，字形清晰完整。' : '- 全部使用简体中文，黑体字，笔画清楚，字形完整。',
     '- 所有文字按给定顺序从上到下排列，第一行字号稍大，其余各行字号一致。',
     '- 每一行必须逐字匹配，不要增加、删除、替换任何字，不要改写或缩写。',
     '负面约束：不要出现引号、水印、logo、二维码、账号名、作者署名、额外说明文字。',
@@ -161,6 +171,7 @@ export async function generateLinkImage(input: {
   source: LinkSource
   plan: LinkImagePlan
   config: GenerationConfig
+  language?: LinkImageLanguage
   referenceDataUrl?: string
   signal?: AbortSignal
   onPartial?: (dataUrl: string) => void
@@ -168,7 +179,7 @@ export async function generateLinkImage(input: {
   if (!ENDPOINTS.image.baseUrl || !ENDPOINTS.image.model) {
     throw new AppError({ kind: 'validation', message: '未配置图片模型，无法生成' })
   }
-  const prompt = buildLinkImagePrompt(input.source, input.plan, input.config)
+  const prompt = buildLinkImagePrompt(input.source, input.plan, input.config, input.language ?? 'zh')
   const useReference = input.config.useReference && Boolean(input.referenceDataUrl)
   const referenceImages = useReference
     ? [{ dataUrl: input.referenceDataUrl as string, name: `source-${input.plan.index + 1}.webp` }]

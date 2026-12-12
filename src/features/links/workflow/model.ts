@@ -6,6 +6,7 @@ import {
   Filter,
   ImagePlus,
   Images,
+  Languages,
   Link2,
   LogIn,
   type LucideIcon,
@@ -26,6 +27,7 @@ export const LINK_NODE_IDS = [
   'analyze',
   'review',
   'sample',
+  'translate',
   'batch',
   'preview',
 ] as const
@@ -147,9 +149,20 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     substeps: [sub('plan', '整理画面'), sub('generate', '生成样图'), sub('confirm', '确认样图')],
     review: true,
   },
+  translate: {
+    id: 'translate',
+    index: 9,
+    title: '英文翻译',
+    hint: '并行生成英文文案与英文图',
+    icon: Languages,
+    position: { x: 384, y: 540 },
+    handles: { target: 'left', source: 'right' },
+    substeps: [sub('text', '翻译文案'), sub('images', '翻译图上文字')],
+    review: false,
+  },
   batch: {
     id: 'batch',
-    index: 9,
+    index: 10,
     title: '批量生成',
     hint: '按原图逐张生成',
     icon: Images,
@@ -160,7 +173,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
   },
   preview: {
     id: 'preview',
-    index: 10,
+    index: 11,
     title: '结果预览',
     hint: '原图与生成图对照',
     icon: Eye,
@@ -179,8 +192,7 @@ export interface LinkEdgeDefinition {
   targetHandle: string
 }
 
-export const LINK_EDGES: LinkEdgeDefinition[] = LINK_NODE_IDS.slice(0, -1).map((source, index) => {
-  const target = LINK_NODE_IDS[index + 1] as LinkNodeId
+function edge(source: LinkNodeId, target: LinkNodeId): LinkEdgeDefinition {
   return {
     id: `e-${source}-${target}`,
     source,
@@ -188,7 +200,22 @@ export const LINK_EDGES: LinkEdgeDefinition[] = LINK_NODE_IDS.slice(0, -1).map((
     sourceHandle: LINK_NODE_DEFINITIONS[source].handles.source ?? 'right',
     targetHandle: LINK_NODE_DEFINITIONS[target].handles.target ?? 'left',
   }
-})
+}
+
+/** 显式连线：review 之后分成中文生成和英文翻译两条并行分支，再汇入批量生成。 */
+export const LINK_EDGES: LinkEdgeDefinition[] = [
+  edge('link', 'login'),
+  edge('login', 'content'),
+  edge('content', 'clean'),
+  edge('clean', 'vision'),
+  edge('vision', 'analyze'),
+  edge('analyze', 'review'),
+  edge('review', 'sample'),
+  edge('sample', 'batch'),
+  edge('review', 'translate'),
+  edge('translate', 'batch'),
+  edge('batch', 'preview'),
+]
 
 export const LINK_STATUS_LABEL: Record<WorkflowStatusKey, string> = {
   idle: '待开始',
@@ -250,6 +277,25 @@ export function isSampleConfirmed(draft: LinkDraft): boolean {
   return Boolean(draft.sampleVersion && draft.confirmedSampleVersion === draft.sampleVersion)
 }
 
+export function isEnSampleConfirmed(draft: LinkDraft): boolean {
+  return Boolean(draft.enSampleVersion && draft.confirmedEnSampleVersion === draft.enSampleVersion)
+}
+
+export function hasEnSampleImage(draft: LinkDraft): boolean {
+  return draft.enImagePlan.some((plan) => plan.status === 'sample' || plan.status === 'done')
+}
+
+export function enGenerationProgress(draft: LinkDraft): { done: number; total: number } {
+  return {
+    done: draft.enImagePlan.filter((plan) => plan.status === 'done').length,
+    total: draft.enImagePlan.length,
+  }
+}
+
+export function hasStaleTranslation(draft: LinkDraft): boolean {
+  return Boolean(draft.translation && draft.translationVersion !== draft.contentVersion)
+}
+
 export function hasSampleImage(draft: LinkDraft): boolean {
   return draft.imagePlan.some((plan) => plan.status === 'sample' || plan.status === 'done')
 }
@@ -278,6 +324,8 @@ export function canRunNode(id: LinkNodeId, draft: LinkDraft): boolean {
       return Boolean(draft.analysis) && !isConfirmed(draft)
     case 'sample':
       return Boolean(draft.noteContent && draft.confirmedVersion)
+    case 'translate':
+      return Boolean(draft.noteContent && draft.confirmedVersion)
     case 'batch':
       return isSampleConfirmed(draft)
     case 'preview':
@@ -303,8 +351,13 @@ function hasDoneData(id: LinkNodeId, draft: LinkDraft): boolean {
       return isConfirmed(draft)
     case 'sample':
       return hasSampleImage(draft)
+    case 'translate':
+      return Boolean(draft.translation)
     case 'batch':
-      return draft.imagePlan.length > 0 && draft.imagePlan.every((plan) => plan.status === 'done')
+      return (
+        (draft.imagePlan.length > 0 && draft.imagePlan.every((plan) => plan.status === 'done')) ||
+        (draft.enImagePlan.length > 0 && draft.enImagePlan.every((plan) => plan.status === 'done'))
+      )
     case 'preview':
       return Boolean(draft.previewedAt)
   }
@@ -338,8 +391,14 @@ function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
     case 'sample':
       if (!hasSampleImage(draft)) return '等待生成'
       return isSampleConfirmed(draft) ? '已确认样图' : '等待确认'
-    case 'batch':
-      return `${generation.done}/${generation.total} 张 · ${draft.imagePlan.filter((plan) => plan.status === 'error').length} 失败`
+    case 'translate':
+      if (!draft.translation) return '等待翻译'
+      return `${draft.translation.title.slice(0, 20)} · ${draft.translation.tags.length} 个英文标签`
+    case 'batch': {
+      const english = enGenerationProgress(draft)
+      const zhPart = `${generation.done}/${generation.total} 张`
+      return english.total > 0 ? `${zhPart} · 英文 ${english.done}/${english.total}` : zhPart
+    }
     case 'preview':
       if (draft.previewedAt) return '已打开预览'
       return isConfirmed(draft) ? '打开弹窗预览' : '等待确认'
@@ -372,9 +431,13 @@ function nodeStatus(id: LinkNodeId, draft: LinkDraft, run: LinkNodeRun | undefin
     if (!hasSampleImage(draft)) return canRunNode(id, draft) ? 'ready' : 'idle'
     return isSampleConfirmed(draft) ? 'success' : 'waiting_human'
   }
+  if (id === 'translate') {
+    if (!draft.translation) return canRunNode(id, draft) ? 'ready' : 'idle'
+    return hasStaleTranslation(draft) ? 'warning' : 'success'
+  }
   if (id === 'batch') {
     if (done) return 'success'
-    if (draft.imagePlan.some((plan) => plan.status === 'error')) return 'warning'
+    if ([...draft.imagePlan, ...draft.enImagePlan].some((plan) => plan.status === 'error')) return 'warning'
     return canRunNode(id, draft) ? 'ready' : 'idle'
   }
   if (id === 'content' && draft.source && /安全限制|访问频繁|异常访问/.test(draft.source.title)) {

@@ -22,6 +22,7 @@ export function LinksPage() {
   const health = useLinkWorkflow((state) => state.health)
   const images = useLinkWorkflow((state) => state.images)
   const generated = useLinkWorkflow((state) => state.generated)
+  const generatedEn = useLinkWorkflow((state) => state.generatedEn)
   const generatedPartial = useLinkWorkflow((state) => state.generatedPartial)
   const generationConfig = useLinkWorkflow((state) => state.generationConfig)
   const setUrl = useLinkWorkflow((state) => state.setUrl)
@@ -31,6 +32,8 @@ export function LinksPage() {
   const stop = useLinkWorkflow((state) => state.stop)
   const retry = useLinkWorkflow((state) => state.retry)
   const regenerateImage = useLinkWorkflow((state) => state.regenerateImage)
+  const generateSample = useLinkWorkflow((state) => state.generateSample)
+  const runBatch = useLinkWorkflow((state) => state.runBatch)
   const confirmAnalysis = useLinkWorkflow((state) => state.confirmAnalysis)
   const confirmSample = useLinkWorkflow((state) => state.confirmSample)
   const updateGenerationConfig = useLinkWorkflow((state) => state.updateGenerationConfig)
@@ -184,15 +187,18 @@ export function LinksPage() {
             hasImageCache={images.length > 0}
             images={images}
             generated={generated}
+            generatedEn={generatedEn}
             generatedPartial={generatedPartial}
             generationConfig={generationConfig}
             onSetUrl={setUrl}
             onStart={() => void start()}
             onStop={stop}
             onRetry={retry}
-            onRetryImage={(index) => void regenerateImage(index)}
+            onRetryImage={(index, language) => void regenerateImage(index, language)}
             onConfirm={() => void confirmAnalysis()}
-            onConfirmSample={confirmSample}
+            onGenerateSample={(language) => void generateSample(language)}
+            onConfirmSample={(language) => confirmSample(language)}
+            onRunBatch={(language) => void runBatch(language)}
             onUpdateConfig={updateGenerationConfig}
             onPreview={() => void openPreview()}
             onNew={newDraft}
@@ -209,6 +215,7 @@ export function LinksPage() {
         draft={draft}
         images={images}
         generated={generated}
+        generatedEn={generatedEn}
         onClose={closePreview}
       />
 

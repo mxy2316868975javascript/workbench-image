@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { assertTranslationComplete, parseTranslation } from './translate-parse.ts'
+
+test('parses a plain JSON translation', () => {
+  const raw = JSON.stringify({
+    title: 'A generation, a punchline',
+    paragraphs: [
+      { id: 's1', text: 'First paragraph' },
+      { id: 's2', text: 'Second paragraph' },
+    ],
+    tags: ['pun', 'homophone'],
+    summary: 'A note about homophone jokes.',
+    insights: ['The images are the riddle'],
+    imageLines: { 0: ['chicken cannot be wet', 'homophone'] },
+  })
+  const result = parseTranslation(raw, [0, 1])
+  assert.equal(result.title, 'A generation, a punchline')
+  assert.deepEqual(result.paragraphs, [
+    { id: 's1', text: 'First paragraph' },
+    { id: 's2', text: 'Second paragraph' },
+  ])
+  assert.deepEqual(result.tags, ['pun', 'homophone'])
+  assert.deepEqual(result.insights, ['The images are the riddle'])
+  assert.deepEqual(result.imageLines, { 0: ['chicken cannot be wet', 'homophone'], 1: [] })
+})
+
+test('accepts fenced JSON and fills missing image indexes', () => {
+  const raw = ['```json', JSON.stringify({ title: 'Title', imageLines: { 2: ['line'] } }), '```'].join('\n')
+  const result = parseTranslation(raw, [0, 2, 3])
+  assert.equal(result.title, 'Title')
+  assert.deepEqual(result.paragraphs, [])
+  assert.deepEqual(result.imageLines, { 0: [], 2: ['line'], 3: [] })
+})
+
+test('drops empty paragraph text and invalid lines', () => {
+  const raw = JSON.stringify({
+    title: 'Title',
+    paragraphs: [
+      { id: 's1', text: '   ' },
+      { id: '', text: 'kept' },
+      { id: 's2', text: '  kept  ' },
+    ],
+    imageLines: { 0: ['ok', '  ', 42, '  trimmed  '] },
+  })
+  const result = parseTranslation(raw, [0])
+  assert.deepEqual(result.paragraphs, [{ id: 's2', text: 'kept' }])
+  assert.deepEqual(result.imageLines[0], ['ok', 'trimmed'])
+})
+
+test('throws when the title is missing', () => {
+  assert.throws(() => parseTranslation(JSON.stringify({ paragraphs: [] }), []), /翻译结果缺少标题/)
+})
+
+test('accepts a complete translation', () => {
+  const translation = parseTranslation(
+    JSON.stringify({
+      title: 'Title',
+      paragraphs: [
+        { id: 's1', text: 'one' },
+        { id: 's2', text: 'two' },
+      ],
+      imageLines: { 0: ['line'] },
+    }),
+    [0],
+  )
+  assert.doesNotThrow(() =>
+    assertTranslationComplete(translation, { paragraphIds: ['s1', 's2'], lineCounts: { 0: 1 } }),
+  )
+})
+
+test('rejects translations that miss paragraphs or whole image lines', () => {
+  const translation = parseTranslation(
+    JSON.stringify({ title: 'Title', paragraphs: [{ id: 's1', text: 'one' }], imageLines: { 0: [] } }),
+    [0],
+  )
+  assert.throws(
+    () => assertTranslationComplete(translation, { paragraphIds: ['s1', 's2'], lineCounts: { 0: 1 } }),
+    /缺少 1 段正文/,
+  )
+  assert.throws(
+    () => assertTranslationComplete(translation, { paragraphIds: ['s1'], lineCounts: { 0: 3 } }),
+    /缺少第 1 张图的文字行/,
+  )
+  assert.doesNotThrow(() => assertTranslationComplete(translation, { paragraphIds: ['s1'], lineCounts: { 0: 0 } }))
+})

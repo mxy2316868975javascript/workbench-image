@@ -1,7 +1,7 @@
 /** 链接拆解仓储：草稿整条存，作品信息和分析都在 draft 里；读取时做一次清洗。 */
 
 import type { TextVerifyResult } from '../link/text-compare.ts'
-import type { LinkAnalysis, LinkDraft, LinkImagePlan, LinkSource } from '../link/types'
+import type { LinkAnalysis, LinkDraft, LinkImagePlan, LinkSource, LinkTranslation } from '../link/types'
 import type { ParsedNoteContent } from '../noteContent.ts'
 import { getDB } from './core.ts'
 import type { LinkProjectRecord } from './types'
@@ -86,6 +86,32 @@ function sanitizeImagePlan(value: unknown): LinkImagePlan[] {
   return plans.sort((a, b) => a.index - b.index)
 }
 
+function sanitizeTranslation(value: unknown): LinkTranslation | null {
+  if (!isRecord(value)) return null
+  const paragraphs = Array.isArray(value.paragraphs)
+    ? value.paragraphs
+        .filter(isRecord)
+        .map((item) => ({ id: readString(item.id), text: readString(item.text) }))
+        .filter((item) => item.id && item.text)
+    : []
+  const imageLines: Record<number, string[]> = {}
+  if (isRecord(value.imageLines)) {
+    for (const [key, lines] of Object.entries(value.imageLines)) {
+      const index = Number(key)
+      if (!Number.isFinite(index) || !Array.isArray(lines)) continue
+      imageLines[index] = lines.filter((line): line is string => typeof line === 'string').slice(0, 40)
+    }
+  }
+  return {
+    title: readString(value.title),
+    paragraphs,
+    tags: readStringArray(value.tags).slice(0, 12),
+    summary: readString(value.summary),
+    insights: readStringArray(value.insights).slice(0, 8),
+    imageLines,
+  }
+}
+
 function sanitizeSampleCheck(value: unknown): TextVerifyResult | null {
   if (!isRecord(value)) return null
   const mismatched = Array.isArray(value.mismatched)
@@ -118,9 +144,15 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
     noteContent: sanitizeNoteContent(value.noteContent),
     noteVisionVersion: readString(value.noteVisionVersion),
     imagePlan: sanitizeImagePlan(value.imagePlan),
+    enImagePlan: sanitizeImagePlan(value.enImagePlan),
+    translation: sanitizeTranslation(value.translation),
+    translationVersion: readString(value.translationVersion),
     sampleVersion: readString(value.sampleVersion),
     confirmedSampleVersion: readString(value.confirmedSampleVersion),
+    enSampleVersion: readString(value.enSampleVersion),
+    confirmedEnSampleVersion: readString(value.confirmedEnSampleVersion),
     sampleCheck: sanitizeSampleCheck(value.sampleCheck),
+    enSampleCheck: sanitizeSampleCheck(value.enSampleCheck),
     warnings: readStringArray(value.warnings).slice(0, 20),
     contentVersion: readString(value.contentVersion),
     analysisVersion: readString(value.analysisVersion),

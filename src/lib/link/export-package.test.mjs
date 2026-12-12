@@ -51,3 +51,40 @@ test('builds a manifest with the expected shape', () => {
   assert.deepEqual(manifest.missing, [1])
   assert.equal(manifest.exportedAt, '2026-12-12T01:00:00.000Z')
 })
+
+test('picks english images by their own kinds', () => {
+  const records = [
+    { index: 0, kind: 'sample', name: 'zh-sample' },
+    { index: 0, kind: 'sample-en', name: 'en-sample' },
+    { index: 1, kind: 'generated', name: 'zh-generated' },
+    { index: 1, kind: 'generated-en', name: 'en-generated' },
+  ]
+  const zh = pickGenerated(records, [0, 1], 'zh')
+  const en = pickGenerated(records, [0, 1], 'en')
+  assert.deepEqual(
+    zh.picked.map((item) => item.record.name),
+    ['zh-sample', 'zh-generated'],
+  )
+  assert.deepEqual(
+    en.picked.map((item) => item.record.name),
+    ['en-sample', 'en-generated'],
+  )
+})
+
+test('manifest carries english image lists and languages', () => {
+  const manifest = buildManifest({
+    title: '标题',
+    author: '作者',
+    platform: 'douyin',
+    url: 'https://example.com',
+    images: ['generated-1.png'],
+    missing: [],
+    imagesEn: ['generated-en-1.png'],
+    missingEn: [1],
+    languages: ['zh', 'en'],
+    exportedAt: Date.parse('2026-12-12T01:00:00.000Z'),
+  })
+  assert.deepEqual(manifest.imagesEn, ['generated-en-1.png'])
+  assert.deepEqual(manifest.missingEn, [1])
+  assert.deepEqual(manifest.languages, ['zh', 'en'])
+})

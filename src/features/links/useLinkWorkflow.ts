@@ -12,8 +12,10 @@ import {
   type GenerationConfig,
   generateLinkImage,
   type ImagePlanDraft,
+  type LinkImageLanguage,
 } from '@/lib/link/generate'
 import { analyzeLinkText, isLinkLlmConfigured } from '@/lib/link/llm'
+import { translateLinkContent } from '@/lib/link/translate'
 import type { LinkDraft, LinkHealth, LinkImagePlan, LinkJobResult, LinkJobSnapshot } from '@/lib/link/types'
 import { parseLinkInput } from '@/lib/link/url'
 import { type TextVerifyResult, verifyImageText } from '@/lib/link/verify'
@@ -21,6 +23,7 @@ import { runLinkVision } from '@/lib/link/vision'
 import type { ParsedNoteContent } from '@/lib/noteContent'
 import {
   deriveLinkNodes,
+  hasEnSampleImage,
   hasSampleImage,
   hasStaleAnalysis,
   isConfirmed,
@@ -37,6 +40,10 @@ function nowIso(): string {
 
 function formatSeconds(ms: number): string {
   return `${Math.max(1, Math.round(ms / 1000))}s`
+}
+
+function plansFor(draft: LinkDraft, language: LinkImageLanguage): LinkImagePlan[] {
+  return language === 'en' ? draft.enImagePlan : draft.imagePlan
 }
 
 const CURRENT_KEY = 'workbench-link-current'
@@ -99,9 +106,15 @@ export function createEmptyLinkDraft(): LinkDraft {
     noteContent: null,
     noteVisionVersion: '',
     imagePlan: [],
+    enImagePlan: [],
+    translation: null,
+    translationVersion: '',
     sampleVersion: '',
     confirmedSampleVersion: '',
+    enSampleVersion: '',
+    confirmedEnSampleVersion: '',
     sampleCheck: null,
+    enSampleCheck: null,
     warnings: [],
     contentVersion: '',
     analysisVersion: '',
@@ -144,6 +157,7 @@ let analyzeAbort: AbortController | null = null
 let visionAbort: AbortController | null = null
 let generateAbort: AbortController | null = null
 let downloadAbort: AbortController | null = null
+let translateAbort: AbortController | null = null
 
 export interface LinkWorkflowState {
   draft: LinkDraft
@@ -156,6 +170,8 @@ export interface LinkWorkflowState {
   images: string[]
   /** index → 生成图 data URL / object URL */
   generated: Record<number, string>
+  /** 英文生成图 */
+  generatedEn: Record<number, string>
   /** 生成中的流式 partial 图，按原图序号存放 */
   generatedPartial: Record<number, string>
   generationConfig: GenerationConfig
@@ -171,13 +187,14 @@ export interface LinkWorkflowState {
   downloadSourceImages: () => Promise<void>
   loadSourceImages: () => Promise<void>
   runVision: () => Promise<void>
+  runTranslate: () => Promise<void>
   runAnalyze: () => Promise<void>
   confirmAnalysis: () => Promise<void>
   updateGenerationConfig: (patch: Partial<GenerationConfig>) => void
-  generateSample: () => Promise<void>
-  confirmSample: () => void
-  runBatch: () => Promise<void>
-  regenerateImage: (index: number) => Promise<void>
+  generateSample: (language?: LinkImageLanguage) => Promise<void>
+  confirmSample: (language?: LinkImageLanguage) => void
+  runBatch: (language?: LinkImageLanguage) => Promise<void>
+  regenerateImage: (index: number, language?: LinkImageLanguage) => Promise<void>
   refreshGeneratedImages: () => Promise<void>
   previewOpen: boolean
   openPreview: () => Promise<void>
@@ -283,8 +300,14 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         noteContent: null,
         noteVisionVersion: '',
         imagePlan: [],
+        enImagePlan: [],
+        translation: null,
+        translationVersion: '',
         sampleVersion: '',
         confirmedSampleVersion: '',
+        enSampleVersion: '',
+        confirmedEnSampleVersion: '',
+        enSampleCheck: null,
         analysisVersion: '',
         confirmedVersion: '',
         previewedAt: '',
@@ -292,6 +315,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       },
       images: [],
       generated: {},
+      generatedEn: {},
       generatedPartial: {},
       run: {
         link: doneRun('platform'),
@@ -346,6 +370,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     jobId: null,
     images: [],
     generated: {},
+    generatedEn: {},
     generatedPartial: {},
     generationConfig: DEFAULT_GENERATION_CONFIG,
     history: [],
@@ -394,6 +419,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         jobId: null,
         images: [],
         generated: {},
+        generatedEn: {},
         generatedPartial: {},
         previewOpen: false,
       })
@@ -464,6 +490,8 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       generateAbort = null
       downloadAbort?.abort()
       downloadAbort = null
+      translateAbort?.abort()
+      translateAbort = null
       const jobId = get().jobId
       if (jobId) void cancelLinkJob(jobId)
       set((state) => {
@@ -490,6 +518,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       }
       if (id === 'analyze') {
         void get().runAnalyze()
+        return
+      }
+      if (id === 'translate') {
+        void get().runTranslate()
         return
       }
       if (id === 'review') {
@@ -733,6 +765,12 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             noteContent: content,
             noteVisionVersion: state.draft.contentVersion,
             imagePlan: plans,
+            enImagePlan: [],
+            translation: null,
+            translationVersion: '',
+            enSampleVersion: '',
+            confirmedEnSampleVersion: '',
+            enSampleCheck: null,
             sampleVersion: '',
             confirmedSampleVersion: '',
             warnings: [...new Set([...state.draft.warnings, ...result.warnings])].slice(0, 20),
@@ -830,6 +868,12 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           analysis,
           contentVersion,
           analysisVersion: contentVersion,
+          translation: null,
+          translationVersion: '',
+          enImagePlan: [],
+          enSampleVersion: '',
+          confirmedEnSampleVersion: '',
+          enSampleCheck: null,
           sampleVersion: '',
           confirmedSampleVersion: '',
           confirmedVersion: '',
@@ -867,6 +911,88 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       await get().openPreview()
     },
 
+    runTranslate: async () => {
+      const current = get().draft
+      if (!current.source || !current.noteContent) return
+      if (get().running) {
+        set({ error: '当前任务还在运行，先点「停止」再开始' })
+        return
+      }
+      if (!isConfirmed(current)) {
+        set({ error: '先完成人工确认，再翻译英文' })
+        return
+      }
+      translateAbort?.abort()
+      translateAbort = new AbortController()
+      const signal = translateAbort.signal
+      set((state) => ({
+        running: true,
+        statusMessage: '翻译英文文案与图上文字',
+        error: null,
+        selected: 'translate',
+        run: { ...state.run, translate: runEntry('running', 'text') },
+      }))
+      try {
+        const translation = await translateLinkContent({
+          source: current.source,
+          noteContent: current.noteContent,
+          analysis: current.analysis,
+          signal,
+          onProgress: (progress) => {
+            set((state) => ({
+              run: {
+                ...state.run,
+                translate: runEntry('running', 'text', {
+                  detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
+                  startedAt: state.run.translate?.startedAt ?? Date.now(),
+                }),
+              },
+              statusMessage: `翻译英文 · 已接收 ${progress.contentChars} 字`,
+            }))
+          },
+        })
+        const enPlans = current.imagePlan.map((plan) => ({
+          ...plan,
+          textLines: translation.imageLines[plan.index] ?? [],
+          imageId: null,
+          status: 'idle' as const,
+        }))
+        set((state) => ({
+          draft: {
+            ...state.draft,
+            translation,
+            translationVersion: state.draft.contentVersion,
+            enImagePlan: enPlans,
+            enSampleVersion: '',
+            confirmedEnSampleVersion: '',
+            enSampleCheck: null,
+            updatedAt: nowIso(),
+          },
+          run: { ...state.run, translate: doneRun('images') },
+          statusMessage: '英文翻译完成',
+          error: null,
+          running: false,
+        }))
+        await persistDraft(get().draft)
+      } catch (error) {
+        if (isAbort(error)) {
+          set((state) => ({
+            running: false,
+            run: { ...state.run, translate: runEntry('aborted', 'text') },
+            statusMessage: '已停止',
+          }))
+          return
+        }
+        const message = messageOf(error)
+        set((state) => ({
+          running: false,
+          statusMessage: message,
+          error: message,
+          run: { ...state.run, translate: runEntry('error', 'text', { error: message }) },
+        }))
+      }
+    },
+
     updateGenerationConfig: (patch) => {
       set((state) => ({ generationConfig: { ...state.generationConfig, ...patch } }))
       const current = get().draft
@@ -879,8 +1005,9 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       }
     },
 
-    generateSample: async () => {
+    generateSample: async (language = 'zh') => {
       const current = get().draft
+      const english = language === 'en'
       if (!current.source || !current.noteContent) {
         set({ error: '先完成图片解析' })
         return
@@ -889,11 +1016,16 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set({ error: '先在人工确认节点确认文案' })
         return
       }
+      if (english && !current.translation) {
+        set({ error: '先完成英文翻译，再生成英文样图' })
+        return
+      }
       if (get().running) {
         set({ error: '当前任务还在运行，先点「停止」再开始' })
         return
       }
-      const first = current.imagePlan[0]
+      const basePlans = plansFor(current, language)
+      const first = basePlans[0]
       if (!first) {
         set({ error: '没有可生成的图片' })
         return
@@ -926,24 +1058,38 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             }))
           },
         })
-        const plans = applyPlanDrafts(current.imagePlan, drafts)
+        let plans = applyPlanDrafts(basePlans, drafts)
+        if (english) {
+          plans = plans.map((plan) => ({
+            ...plan,
+            textLines: current.translation?.imageLines[plan.index] ?? plan.textLines,
+          }))
+        }
         const samplePlan = plans[0]
         if (!samplePlan) {
           throw new AppError({ kind: 'validation', message: '生成计划为空' })
         }
         set((state) => ({
-          draft: {
-            ...state.draft,
-            imagePlan: state.draft.imagePlan.map((item) =>
-              item.index === samplePlan.index ? { ...item, status: 'generating' as const } : item,
-            ),
-          },
+          draft: english
+            ? {
+                ...state.draft,
+                enImagePlan: state.draft.enImagePlan.map((item) =>
+                  item.index === samplePlan.index ? { ...item, status: 'generating' as const } : item,
+                ),
+              }
+            : {
+                ...state.draft,
+                imagePlan: state.draft.imagePlan.map((item) =>
+                  item.index === samplePlan.index ? { ...item, status: 'generating' as const } : item,
+                ),
+              },
           run: { ...state.run, sample: runEntry('running', 'generate', { done: 0, total: 1 }) },
         }))
         const result = await generateLinkImage({
           source: current.source,
           plan: samplePlan,
           config: get().generationConfig,
+          language,
           referenceDataUrl: get().images[samplePlan.index],
           signal,
           onPartial: (dataUrl) => {
@@ -955,7 +1101,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         const saved = await putLinkImageDataUrl({
           draftId: current.id,
           index: samplePlan.index,
-          kind: 'sample',
+          kind: english ? 'sample-en' : 'sample',
           dataUrl: result.dataUrl,
           prompt: result.prompt,
           seed: result.seed,
@@ -996,41 +1142,70 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         const sampleVersion = `v1-${configHash({
           analysisVersion: current.analysisVersion,
           config: get().generationConfig,
+          language,
           plans: nextPlans.map((plan) => ({
             index: plan.index,
             illustration: plan.illustration,
             textLines: plan.textLines,
           })),
         })}`
-        set((state) => ({
-          draft: {
-            ...state.draft,
-            imagePlan: nextPlans,
-            sampleVersion,
-            confirmedSampleVersion: '',
-            sampleCheck,
-            warnings: [...new Set(warnings)].slice(0, 20),
-            updatedAt: nowIso(),
-          },
-          generated: { ...state.generated, [samplePlan.index]: result.dataUrl },
-          generatedPartial: {},
-          run: { ...state.run, sample: runEntry('waiting', 'confirm') },
-          statusMessage: sampleCheck?.matched ? '样图已生成，文字校对通过' : '样图已生成，请检查校对结果',
-          error: null,
-          running: false,
-        }))
+        if (english) {
+          set((state) => ({
+            draft: {
+              ...state.draft,
+              enImagePlan: nextPlans,
+              enSampleVersion: sampleVersion,
+              confirmedEnSampleVersion: '',
+              enSampleCheck: sampleCheck,
+              warnings: [...new Set(warnings)].slice(0, 20),
+              updatedAt: nowIso(),
+            },
+            generated: state.generated,
+            generatedEn: { ...state.generatedEn, [samplePlan.index]: result.dataUrl },
+            generatedPartial: {},
+            run: { ...state.run, sample: runEntry('waiting', 'confirm') },
+            statusMessage: sampleCheck?.matched ? '英文样图已生成，文字校对通过' : '英文样图已生成，请检查校对结果',
+            error: null,
+            running: false,
+          }))
+        } else {
+          set((state) => ({
+            draft: {
+              ...state.draft,
+              imagePlan: nextPlans,
+              sampleVersion,
+              confirmedSampleVersion: '',
+              sampleCheck,
+              warnings: [...new Set(warnings)].slice(0, 20),
+              updatedAt: nowIso(),
+            },
+            generated: { ...state.generated, [samplePlan.index]: result.dataUrl },
+            generatedPartial: {},
+            run: { ...state.run, sample: runEntry('waiting', 'confirm') },
+            statusMessage: sampleCheck?.matched ? '样图已生成，文字校对通过' : '样图已生成，请检查校对结果',
+            error: null,
+            running: false,
+          }))
+        }
         await persistDraft(get().draft)
       } catch (error) {
         if (isAbort(error)) {
           set((state) => ({
             running: false,
             generatedPartial: {},
-            draft: {
-              ...state.draft,
-              imagePlan: state.draft.imagePlan.map((item) =>
-                item.status === 'generating' ? { ...item, status: 'idle' as const } : item,
-              ),
-            },
+            draft: english
+              ? {
+                  ...state.draft,
+                  enImagePlan: state.draft.enImagePlan.map((item) =>
+                    item.status === 'generating' ? { ...item, status: 'idle' as const } : item,
+                  ),
+                }
+              : {
+                  ...state.draft,
+                  imagePlan: state.draft.imagePlan.map((item) =>
+                    item.status === 'generating' ? { ...item, status: 'idle' as const } : item,
+                  ),
+                },
             run: { ...state.run, sample: runEntry('aborted', 'generate') },
             statusMessage: '已停止',
           }))
@@ -1042,41 +1217,56 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           statusMessage: message,
           error: message,
           generatedPartial: {},
-          draft: {
-            ...state.draft,
-            imagePlan: state.draft.imagePlan.map((item) =>
-              item.status === 'generating' ? { ...item, status: 'error' as const } : item,
-            ),
-          },
+          draft: english
+            ? {
+                ...state.draft,
+                enImagePlan: state.draft.enImagePlan.map((item) =>
+                  item.status === 'generating' ? { ...item, status: 'error' as const } : item,
+                ),
+              }
+            : {
+                ...state.draft,
+                imagePlan: state.draft.imagePlan.map((item) =>
+                  item.status === 'generating' ? { ...item, status: 'error' as const } : item,
+                ),
+              },
           run: { ...state.run, sample: runEntry('error', 'generate', { error: message }) },
         }))
       }
     },
 
-    confirmSample: () => {
+    confirmSample: (language = 'zh') => {
       const current = get().draft
-      if (!hasSampleImage(current)) {
+      const english = language === 'en'
+      const hasImage = english ? hasEnSampleImage(current) : hasSampleImage(current)
+      const version = english ? current.enSampleVersion : current.sampleVersion
+      if (!hasImage) {
         set({ error: '还没有生成样图' })
         return
       }
-      if (!current.sampleVersion) {
+      if (!version) {
         set({ error: '样图版本缺失，请重新生成' })
         return
       }
       set((state) => ({
-        draft: { ...state.draft, confirmedSampleVersion: state.draft.sampleVersion, updatedAt: nowIso() },
+        draft: english
+          ? { ...state.draft, confirmedEnSampleVersion: state.draft.enSampleVersion, updatedAt: nowIso() }
+          : { ...state.draft, confirmedSampleVersion: state.draft.sampleVersion, updatedAt: nowIso() },
         run: { ...state.run, sample: doneRun('confirm') },
         error: null,
-        statusMessage: '样图已确认，可以批量生成',
+        statusMessage: english ? '英文样图已确认，可以批量生成' : '样图已确认，可以批量生成',
       }))
       void persistDraft(get().draft)
     },
 
-    runBatch: async () => {
+    runBatch: async (language = 'zh') => {
       const current = get().draft
       const source = current.source
+      const english = language === 'en'
       if (!source) return
-      if (!current.confirmedSampleVersion || current.confirmedSampleVersion !== current.sampleVersion) {
+      const sampleVersion = english ? current.enSampleVersion : current.sampleVersion
+      const confirmedSample = english ? current.confirmedEnSampleVersion : current.confirmedSampleVersion
+      if (!confirmedSample || confirmedSample !== sampleVersion) {
         set({ error: '先确认样图再批量生成' })
         return
       }
@@ -1084,7 +1274,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set({ error: '当前任务还在运行，先点「停止」再开始' })
         return
       }
-      const targets = current.imagePlan.filter((plan) => plan.status !== 'done')
+      const targets = plansFor(current, language).filter((plan) => plan.status !== 'done')
       if (targets.length === 0) {
         set({ statusMessage: '所有图片都已生成' })
         return
@@ -1109,18 +1299,26 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           const plan = queue.shift()
           if (!plan) return
           set((state) => ({
-            draft: {
-              ...state.draft,
-              imagePlan: state.draft.imagePlan.map((item) =>
-                item.index === plan.index ? { ...item, status: 'generating' as const } : item,
-              ),
-            },
+            draft: english
+              ? {
+                  ...state.draft,
+                  enImagePlan: state.draft.enImagePlan.map((item) =>
+                    item.index === plan.index ? { ...item, status: 'generating' as const } : item,
+                  ),
+                }
+              : {
+                  ...state.draft,
+                  imagePlan: state.draft.imagePlan.map((item) =>
+                    item.index === plan.index ? { ...item, status: 'generating' as const } : item,
+                  ),
+                },
           }))
           try {
             const result = await generateLinkImage({
               source,
               plan,
               config,
+              language,
               referenceDataUrl: get().images[plan.index],
               signal,
               onPartial: (dataUrl) => {
@@ -1132,7 +1330,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             const saved = await putLinkImageDataUrl({
               draftId: current.id,
               index: plan.index,
-              kind: 'generated',
+              kind: english ? 'generated-en' : 'generated',
               dataUrl: result.dataUrl,
               prompt: result.prompt,
               seed: result.seed,
@@ -1141,14 +1339,27 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             set((state) => {
               const { [plan.index]: _partial, ...restPartials } = state.generatedPartial
               return {
-                draft: {
-                  ...state.draft,
-                  imagePlan: state.draft.imagePlan.map((item) =>
-                    item.index === plan.index ? { ...item, imageId: saved?.id ?? null, status: 'done' as const } : item,
-                  ),
-                  updatedAt: nowIso(),
-                },
-                generated: { ...state.generated, [plan.index]: result.dataUrl },
+                draft: english
+                  ? {
+                      ...state.draft,
+                      enImagePlan: state.draft.enImagePlan.map((item) =>
+                        item.index === plan.index
+                          ? { ...item, imageId: saved?.id ?? null, status: 'done' as const }
+                          : item,
+                      ),
+                      updatedAt: nowIso(),
+                    }
+                  : {
+                      ...state.draft,
+                      imagePlan: state.draft.imagePlan.map((item) =>
+                        item.index === plan.index
+                          ? { ...item, imageId: saved?.id ?? null, status: 'done' as const }
+                          : item,
+                      ),
+                      updatedAt: nowIso(),
+                    },
+                generated: english ? state.generated : { ...state.generated, [plan.index]: result.dataUrl },
+                generatedEn: english ? { ...state.generatedEn, [plan.index]: result.dataUrl } : state.generatedEn,
                 generatedPartial: restPartials,
                 statusMessage: `批量生成 ${done}/${targets.length}`,
                 run: {
@@ -1169,12 +1380,19 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             set((state) => {
               const { [plan.index]: _partial, ...restPartials } = state.generatedPartial
               return {
-                draft: {
-                  ...state.draft,
-                  imagePlan: state.draft.imagePlan.map((item) =>
-                    item.index === plan.index ? { ...item, status: 'error' as const } : item,
-                  ),
-                },
+                draft: english
+                  ? {
+                      ...state.draft,
+                      enImagePlan: state.draft.enImagePlan.map((item) =>
+                        item.index === plan.index ? { ...item, status: 'error' as const } : item,
+                      ),
+                    }
+                  : {
+                      ...state.draft,
+                      imagePlan: state.draft.imagePlan.map((item) =>
+                        item.index === plan.index ? { ...item, status: 'error' as const } : item,
+                      ),
+                    },
                 generatedPartial: restPartials,
                 run: {
                   ...state.run,
@@ -1196,12 +1414,19 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           running: false,
           statusMessage: '已停止',
           generatedPartial: {},
-          draft: {
-            ...state.draft,
-            imagePlan: state.draft.imagePlan.map((item) =>
-              item.status === 'generating' ? { ...item, status: 'idle' as const } : item,
-            ),
-          },
+          draft: english
+            ? {
+                ...state.draft,
+                enImagePlan: state.draft.enImagePlan.map((item) =>
+                  item.status === 'generating' ? { ...item, status: 'idle' as const } : item,
+                ),
+              }
+            : {
+                ...state.draft,
+                imagePlan: state.draft.imagePlan.map((item) =>
+                  item.status === 'generating' ? { ...item, status: 'idle' as const } : item,
+                ),
+              },
           run: { ...state.run, batch: runEntry('aborted', 'generate') },
         }))
         return
@@ -1215,18 +1440,21 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       }))
     },
 
-    regenerateImage: async (index) => {
+    regenerateImage: async (index, language = 'zh') => {
       const current = get().draft
+      const english = language === 'en'
       if (!current.source) return
       if (get().running) {
         set({ error: '当前任务还在运行，先点「停止」再继续' })
         return
       }
-      if (!isSampleConfirmed(current)) {
+      const sampleVersion = english ? current.enSampleVersion : current.sampleVersion
+      const confirmedSample = english ? current.confirmedEnSampleVersion : current.confirmedSampleVersion
+      if (!confirmedSample || confirmedSample !== sampleVersion) {
         set({ error: '样图配置已变化，请回到「生成样图」重新确认后再重试' })
         return
       }
-      const plan = current.imagePlan.find((item) => item.index === index)
+      const plan = plansFor(current, language).find((item) => item.index === index)
       if (!plan) return
       generateAbort?.abort()
       generateAbort = new AbortController()
@@ -1244,6 +1472,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           source: current.source,
           plan,
           config,
+          language,
           referenceDataUrl: get().images[index],
           signal,
           onPartial: (dataUrl) => {
@@ -1253,20 +1482,29 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         const saved = await putLinkImageDataUrl({
           draftId: current.id,
           index,
-          kind: 'generated',
+          kind: english ? 'generated-en' : 'generated',
           dataUrl: result.dataUrl,
           prompt: result.prompt,
           seed: result.seed,
         })
         set((state) => ({
-          draft: {
-            ...state.draft,
-            imagePlan: state.draft.imagePlan.map((item) =>
-              item.index === index ? { ...item, imageId: saved?.id ?? null, status: 'done' as const } : item,
-            ),
-            updatedAt: nowIso(),
-          },
-          generated: { ...state.generated, [index]: result.dataUrl },
+          draft: english
+            ? {
+                ...state.draft,
+                enImagePlan: state.draft.enImagePlan.map((item) =>
+                  item.index === index ? { ...item, imageId: saved?.id ?? null, status: 'done' as const } : item,
+                ),
+                updatedAt: nowIso(),
+              }
+            : {
+                ...state.draft,
+                imagePlan: state.draft.imagePlan.map((item) =>
+                  item.index === index ? { ...item, imageId: saved?.id ?? null, status: 'done' as const } : item,
+                ),
+                updatedAt: nowIso(),
+              },
+          generated: english ? state.generated : { ...state.generated, [index]: result.dataUrl },
+          generatedEn: english ? { ...state.generatedEn, [index]: result.dataUrl } : state.generatedEn,
           generatedPartial: {},
           run: { ...state.run, batch: doneRun('generate') },
           statusMessage: `第 ${index + 1} 张已重新生成`,
@@ -1291,12 +1529,19 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           error: message,
           generatedPartial: {},
           run: { ...state.run, batch: runEntry('error', 'generate', { error: message }) },
-          draft: {
-            ...state.draft,
-            imagePlan: state.draft.imagePlan.map((item) =>
-              item.index === index ? { ...item, status: 'error' as const } : item,
-            ),
-          },
+          draft: english
+            ? {
+                ...state.draft,
+                enImagePlan: state.draft.enImagePlan.map((item) =>
+                  item.index === index ? { ...item, status: 'error' as const } : item,
+                ),
+              }
+            : {
+                ...state.draft,
+                imagePlan: state.draft.imagePlan.map((item) =>
+                  item.index === index ? { ...item, status: 'error' as const } : item,
+                ),
+              },
         }))
         await persistDraft(get().draft)
       }
@@ -1308,15 +1553,18 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       try {
         const rows = await listLinkImages(current.id)
         const generated: Record<number, string> = {}
-        for (const url of Object.values(get().generated)) {
+        const generatedEn: Record<number, string> = {}
+        for (const url of [...Object.values(get().generated), ...Object.values(get().generatedEn)]) {
           if (url.startsWith('blob:')) URL.revokeObjectURL(url)
         }
         for (const row of rows) {
           // 原图和生成图同属一张表，这里只恢复生成结果，避免同序号互相覆盖。
           if (row.kind === 'source') continue
-          generated[row.index] = URL.createObjectURL(row.blob)
+          const url = URL.createObjectURL(row.blob)
+          if (row.kind === 'generated-en' || row.kind === 'sample-en') generatedEn[row.index] = url
+          else generated[row.index] = url
         }
-        set({ generated })
+        set({ generated, generatedEn })
       } catch {
         /* 读取失败不阻塞流程 */
       }
@@ -1378,6 +1626,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           selected: target?.id ?? 'link',
           images: [],
           generated: {},
+          generatedEn: {},
           generatedPartial: {},
           jobId: null,
           running: false,
@@ -1412,6 +1661,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         selected: 'link',
         images: [],
         generated: {},
+        generatedEn: {},
         generatedPartial: {},
         jobId: null,
         running: false,

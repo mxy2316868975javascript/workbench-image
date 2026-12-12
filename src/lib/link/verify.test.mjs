@@ -33,3 +33,13 @@ test('pairs near-length lines as mismatched characters', () => {
   assert.equal(result.mismatched[0]?.expected, '忘忧草其实是黄花菜')
   assert.equal(result.mismatched[0]?.actual, '忘忧草其实是黄花莱')
 })
+
+test('matches a line split across several OCR lines', () => {
+  const result = compareLines(['1. The daylily is edible'], ['1.', 'The daylily is edible'])
+  assert.equal(result.matched, true)
+})
+
+test('matches several expected lines merged into one OCR line', () => {
+  const result = compareLines(['第一行', '第二行'], ['第一行第二行'])
+  assert.equal(result.matched, true)
+})

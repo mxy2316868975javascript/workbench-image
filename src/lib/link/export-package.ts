@@ -30,13 +30,16 @@ export function packageFilename(title: string, date = new Date()): string {
 export function pickGenerated<T extends ImageRecordLike>(
   records: T[],
   indexes: number[],
+  language: 'zh' | 'en' = 'zh',
 ): { picked: Array<{ index: number; record: T }>; missing: number[] } {
+  const sampleKind = language === 'en' ? 'sample-en' : 'sample'
+  const generatedKind = language === 'en' ? 'generated-en' : 'generated'
   const byIndex = new Map<number, T>()
   for (const row of records) {
-    if (row.kind === 'sample') byIndex.set(row.index, row)
+    if (row.kind === sampleKind) byIndex.set(row.index, row)
   }
   for (const row of records) {
-    if (row.kind === 'generated') byIndex.set(row.index, row)
+    if (row.kind === generatedKind) byIndex.set(row.index, row)
   }
   const picked: Array<{ index: number; record: T }> = []
   const missing: number[] = []
@@ -55,6 +58,9 @@ export interface ManifestInput {
   url: string
   images: string[]
   missing: number[]
+  imagesEn?: string[]
+  missingEn?: number[]
+  languages?: string[]
   exportedAt: number
 }
 
@@ -69,5 +75,8 @@ export function buildManifest(input: ManifestInput): Record<string, unknown> {
     url: input.url,
     images: input.images,
     missing: input.missing,
+    ...(input.imagesEn ? { imagesEn: input.imagesEn } : {}),
+    ...(input.missingEn ? { missingEn: input.missingEn } : {}),
+    ...(input.languages ? { languages: input.languages } : {}),
   }
 }
