@@ -4,9 +4,11 @@ import { useImageViewer } from '@/components/image-viewer'
 import { Button, EmptyState, Modal } from '@/components/ui'
 import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/cn'
+import { messageOf } from '@/lib/errors'
 import { buildDelivery, buildJson, buildMarkdown } from '@/lib/link/preview'
 import type { LinkDraft } from '@/lib/link/types'
 import { useAppStore } from '@/store/appStore'
+import { downloadLinkPackage } from '../exportPackage'
 import { AnalysisPanels } from './AnalysisPanels'
 import type { LinkImageItem } from './LinkImageGrid'
 
@@ -29,6 +31,7 @@ export interface ResultPreviewModalProps {
 export function ResultPreviewModal({ open, draft, images, generated, onClose }: ResultPreviewModalProps) {
   const [tab, setTab] = useState<Tab>('delivery')
   const [copied, setCopied] = useState<string | null>(null)
+  const [exporting, setExporting] = useState(false)
   const timerRef = useRef<number | null>(null)
   const markdownRef = useRef<HTMLPreElement | null>(null)
   const jsonRef = useRef<HTMLPreElement | null>(null)
@@ -119,6 +122,21 @@ export function ResultPreviewModal({ open, draft, images, generated, onClose }: 
   const copyIcon = (key: string) =>
     copied === key ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />
 
+  const handleExport = async () => {
+    if (exporting) return
+    setExporting(true)
+    try {
+      const result = await downloadLinkPackage(draft)
+      const missingText =
+        result.missing.length > 0 ? `；第 ${result.missing.map((index) => index + 1).join('、')} 张缺失` : ''
+      pushToast('success', `已导出 ${result.exported} 张生成图${missingText}`)
+    } catch (error) {
+      pushToast('error', `导出失败：${messageOf(error)}`)
+    } finally {
+      setExporting(false)
+    }
+  }
+
   return (
     <Modal
       open={open}
@@ -149,6 +167,15 @@ export function ResultPreviewModal({ open, draft, images, generated, onClose }: 
             onClick={() => void copy('json', json, ' JSON')}
           >
             {copied === 'json' ? '已复制 JSON' : '复制 JSON'}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={exporting}
+            disabled={!draft.imagePlan.some((plan) => plan.status === 'done')}
+            onClick={() => void handleExport()}
+          >
+            导出 ZIP
           </Button>
           <span className="text-[10px] text-ink-3">
             {delivery.paragraphs.length} 段正文 · {delivery.images.length} 张原图 · {Object.keys(generated).length}{' '}

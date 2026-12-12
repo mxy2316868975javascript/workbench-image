@@ -220,6 +220,7 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复"版本号已
 - 生成图上文字会剔除作者署名、账号、水印行（`lib/link/author-filter.ts`），提示词逐行用「」列出文字并要求逐字一致、禁止增删、禁止署名/水印/logo/二维码。
 - 样图生成后调用 `lib/link/verify.ts` 做一次文字校对，用视觉模型 OCR 生成图并与预期文字逐行比对，结果写 `draft.sampleCheck`，缺行、多行和错字都会展示。
 - 最终交付物由 `lib/link/preview.ts` 的 `buildDelivery` 统一派生：标题、正文段落（`noteContent.segments` 选中项，回退 `source.caption`）、标签、图片清单、摘要和观察；预览弹窗按「交付 / 图片 / 复制」组织，导出 Markdown 和 JSON。
+- 结果预览的「导出 ZIP」由 `features/links/exportPackage.ts` 组装：生成图（同序号缺 generated 时用 sample 兜底）、`result.md`、`result.json`、`manifest.json`，复用 `lib/zip` 的 `buildZip` / `downloadBlob`；缺图记入 manifest 的 `missing` 并在 toast 提示，不阻断导出。
 - `analysisVersion === contentVersion` 才允许人工确认，重新抓取会让已有分析和确认失效；生成配置变化会清空样图确认。
 
 ### 创作工作流（/lab）

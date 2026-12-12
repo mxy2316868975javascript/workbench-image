@@ -242,13 +242,13 @@ export function LinkInspector({
                   </Badge>
                 </div>
                 <div className="space-y-1.5">
-                  {draft.noteContent.images.slice(0, 6).map((image) => (
+                  {draft.noteContent.images.map((image) => (
                     <div
                       key={image.id}
                       className="rounded-lg border border-line bg-subtle/25 px-2.5 py-2 text-[10px] leading-4"
                     >
                       <p className="font-medium text-ink">第 {image.index + 1} 张</p>
-                      <p className="mt-0.5 line-clamp-3 whitespace-pre-wrap text-ink-3">
+                      <p className="mt-0.5 whitespace-pre-wrap text-ink-3">
                         {image.textBlocks.map((block) => block.text).join(' / ') || '没有识别到文字'}
                       </p>
                     </div>
