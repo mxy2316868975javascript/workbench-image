@@ -258,6 +258,15 @@ export function LinkInspector({
             ) : (
               <EmptyState title="还没有解析图片" description="抓取完成后会自动逐图识别文字和画面。" />
             )}
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+              disabled={running || !draft.source || images.length === 0}
+              onClick={() => onRetry('vision')}
+            >
+              {draft.noteContent ? '重新解析图片' : '解析图片'}
+            </Button>
           </div>
         )
 
@@ -434,6 +443,15 @@ export function LinkInspector({
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
+                variant="primary"
+                leftIcon={<Play className="h-3.5 w-3.5" />}
+                disabled={running || !draft.noteContent || !isConfirmed(draft)}
+                onClick={() => onRetry('sample')}
+              >
+                {generated[0] ? '重新生成样图' : '生成样图'}
+              </Button>
+              <Button
+                size="sm"
                 variant="secondary"
                 leftIcon={<Check className="h-3.5 w-3.5" />}
                 disabled={!generated[0] || isSampleConfirmed(draft)}
@@ -523,6 +541,15 @@ export function LinkInspector({
               </div>
             ) : null}
             <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="primary"
+                leftIcon={<Play className="h-3.5 w-3.5" />}
+                disabled={running || !isSampleConfirmed(draft)}
+                onClick={() => onRetry('batch')}
+              >
+                批量生成剩余
+              </Button>
               {running ? (
                 <Button size="sm" variant="secondary" leftIcon={<Square className="h-3.5 w-3.5" />} onClick={onStop}>
                   停止

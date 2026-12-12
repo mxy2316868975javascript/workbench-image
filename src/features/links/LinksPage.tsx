@@ -1,5 +1,5 @@
 import '@xyflow/react/style.css'
-import { Eye, History, ImagePlus, Images, Link2, Play, Plus, ScanText, SkipForward, Square } from 'lucide-react'
+import { Eye, History, Link2, Play, Plus, SkipForward, Square } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Input, PageHeader, Spinner } from '@/components/ui'
 import { platformLabel } from '@/lib/link/types'
@@ -8,14 +8,7 @@ import { ResultPreviewModal } from './components/ResultPreviewModal'
 import { currentLinkDraftId, useLinkWorkflow } from './useLinkWorkflow'
 import { LinkInspector } from './workflow/LinkInspector'
 import { LinkWorkflowCanvas } from './workflow/LinkWorkflowCanvas'
-import {
-  deriveLinkNodes,
-  generationProgress,
-  hasSampleImage,
-  hasStaleAnalysis,
-  isConfirmed,
-  isSampleConfirmed,
-} from './workflow/model'
+import { deriveLinkNodes, hasStaleAnalysis, isConfirmed } from './workflow/model'
 import './workflow/workflow.css'
 
 export function LinksPage() {
@@ -38,9 +31,6 @@ export function LinksPage() {
   const stop = useLinkWorkflow((state) => state.stop)
   const retry = useLinkWorkflow((state) => state.retry)
   const regenerateImage = useLinkWorkflow((state) => state.regenerateImage)
-  const runVision = useLinkWorkflow((state) => state.runVision)
-  const generateSample = useLinkWorkflow((state) => state.generateSample)
-  const runBatch = useLinkWorkflow((state) => state.runBatch)
   const confirmAnalysis = useLinkWorkflow((state) => state.confirmAnalysis)
   const confirmSample = useLinkWorkflow((state) => state.confirmSample)
   const updateGenerationConfig = useLinkWorkflow((state) => state.updateGenerationConfig)
@@ -56,7 +46,6 @@ export function LinksPage() {
 
   const [historyOpen, setHistoryOpen] = useState(false)
   const nodes = useMemo(() => deriveLinkNodes({ draft, run }), [draft, run])
-  const progress = generationProgress(draft)
 
   useEffect(() => {
     void loadHistory()
@@ -82,6 +71,7 @@ export function LinksPage() {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <PageHeader
+        inline
         icon={<Link2 className="h-4 w-4" />}
         title="链接拆解"
         description="小红书 / 抖音 → 作品信息、配图和可复制预览"
@@ -152,59 +142,32 @@ export function LinksPage() {
             </Button>
           ) : null}
         </div>
-
-        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="ghost"
-            leftIcon={<ScanText className="h-3.5 w-3.5" />}
-            disabled={running || !draft.source || images.length === 0}
-            onClick={() => void runVision()}
-          >
-            {draft.noteContent ? '重新解析图片' : '解析图片'}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            leftIcon={<ImagePlus className="h-3.5 w-3.5" />}
-            disabled={running || !draft.noteContent || !isConfirmed(draft)}
-            onClick={() => void generateSample()}
-          >
-            {hasSampleImage(draft) ? '重新生成样图' : '生成样图'}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            leftIcon={<Images className="h-3.5 w-3.5" />}
-            disabled={running || !isSampleConfirmed(draft)}
-            onClick={() => void runBatch()}
-          >
-            批量生成 {progress.done}/{progress.total}
-          </Button>
-        </div>
-
-        {statusMessage ? (
-          <p className="mt-1.5 flex items-center gap-1.5 text-[10px] text-ink-3">
-            {running ? <Spinner className="h-3 w-3" /> : null}
-            {statusMessage}
-          </p>
-        ) : null}
-
-        {error ? (
-          <p
-            role="alert"
-            className="mt-1.5 rounded-lg border border-danger/30 bg-danger-soft/60 px-2.5 py-1.5 text-[10px] text-danger"
-          >
-            {error}
-          </p>
-        ) : null}
-        {health && !health.ego ? (
-          <p className="mt-1.5 text-[10px] text-warn">
-            未检测到 ego-browser。先在终端运行 <code className="font-mono">ego-browser skill</code>{' '}
-            检查安装，再开始抓取。
-          </p>
-        ) : null}
       </PageHeader>
+
+      {statusMessage || error || (health && !health.ego) ? (
+        <div className="shrink-0 space-y-1 border-b border-line bg-panel/60 px-4 py-1.5">
+          {statusMessage ? (
+            <p className="flex items-center gap-1.5 text-[10px] text-ink-3">
+              {running ? <Spinner className="h-3 w-3" /> : null}
+              {statusMessage}
+            </p>
+          ) : null}
+          {error ? (
+            <p
+              role="alert"
+              className="rounded-lg border border-danger/30 bg-danger-soft/60 px-2.5 py-1.5 text-[10px] text-danger"
+            >
+              {error}
+            </p>
+          ) : null}
+          {health && !health.ego ? (
+            <p className="text-[10px] text-warn">
+              未检测到 ego-browser。先在终端运行 <code className="font-mono">ego-browser skill</code>{' '}
+              检查安装，再开始抓取。
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       <div data-app-scroll className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
         <div className="relative h-[440px] min-h-0 min-w-0 shrink-0 border-b border-line lg:h-auto lg:flex-1 lg:border-b-0">
