@@ -31,7 +31,8 @@ test('缺表时按表名报告，不误报已有表的索引', () => {
   assert.equal(gaps.includes('characters'), false)
   assert.equal(gaps.includes('characters.by-name'), false)
   assert.equal(gaps.includes('settings'), true)
-  assert.equal(gaps.includes('projects'), true)
+  assert.equal(gaps.includes('projects'), false)
+  assert.equal(gaps.includes('linkProjects'), true)
 })
 
 test('表存在但索引缺失时报告 表.索引', () => {
@@ -49,10 +50,30 @@ test('空库直接返回全部表，且不创建空事务', () => {
   assert.equal(gaps.includes('settings'), true)
   assert.equal(gaps.includes('linkProjects'), true)
   assert.equal(gaps.includes('drawGenerations'), false)
-  assert.ok(gaps.length > 10)
+  assert.equal(gaps.length, 7)
 })
 
 test('识别下线模块遗留的对象表', () => {
   const { db } = fakeDb({ contentPosts: [], perlerProjects: ['by-updated'], characters: [] })
   assert.deepEqual(listRemovedStores(db), ['contentPosts', 'perlerProjects'])
+})
+
+test('识别 v12 下线的漫画与创作表', () => {
+  const { db } = fakeDb({
+    projects: ['by-updated'],
+    projectDrafts: [],
+    comicImages: ['by-project'],
+    jobs: ['by-project'],
+    labSessions: [],
+    labSessionImages: [],
+    characters: [],
+  })
+  assert.deepEqual(listRemovedStores(db), [
+    'projects',
+    'projectDrafts',
+    'comicImages',
+    'jobs',
+    'labSessions',
+    'labSessionImages',
+  ])
 })

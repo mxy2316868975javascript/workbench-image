@@ -1,6 +1,7 @@
 import '@xyflow/react/style.css'
 import { Eye, History, Link2, Play, Plus, SkipForward, Square } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Badge, Button, Input, PageHeader, Spinner } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { platformLabel } from '@/lib/link/types'
@@ -58,6 +59,9 @@ export function LinksPage() {
   const saveCurrent = useLinkWorkflow((state) => state.saveCurrent)
 
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedProject = searchParams.get('project')
+  const bootstrapped = useRef(false)
   const nodes = useMemo(() => deriveLinkNodes({ draft, run }), [draft, run])
   const targetLanguage =
     selected === 'translate' || selected === 'en-sample' || selected === 'en-batch' || selected === 'en-preview'
@@ -69,16 +73,23 @@ export function LinksPage() {
       : !isConfirmed(draft) || hasStaleAnalysis(draft)
 
   useEffect(() => {
+    if (bootstrapped.current) return
+    bootstrapped.current = true
     void (async () => {
       await dedupeProjects()
       await checkHealth()
+      if (requestedProject) {
+        await loadProject(requestedProject)
+        setSearchParams({}, { replace: true })
+        return
+      }
       const stored = currentLinkDraftId()
       const state = useLinkWorkflow.getState()
       if (stored && !state.draft.url && !state.draft.source) {
         await loadProject(stored)
       }
     })()
-  }, [dedupeProjects, checkHealth, loadProject])
+  }, [dedupeProjects, checkHealth, loadProject, requestedProject, setSearchParams])
 
   useEffect(() => {
     const onPageHide = () => {

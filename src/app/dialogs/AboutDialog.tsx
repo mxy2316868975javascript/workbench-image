@@ -11,7 +11,7 @@ export function AboutDialog() {
     ['图片端点', `${describeEndpoint(ENDPOINTS.image.baseUrl)} · ${ENDPOINTS.image.model || '未配置'}`],
     ['文本端点', `${describeEndpoint(ENDPOINTS.text.baseUrl)} · ${ENDPOINTS.text.model || '未配置'}`],
     ['参考图模式', ENDPOINTS.image.refMode],
-    ['本地存储', 'IndexedDB（角色卡、参考图、漫画草稿自动保存）'],
+    ['本地存储', 'IndexedDB（角色卡、参考图、链接拆解自动保存）'],
   ]
 
   const allReady = isEndpointConfigured(ENDPOINTS.image) && isEndpointConfigured(ENDPOINTS.text)

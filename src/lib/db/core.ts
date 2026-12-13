@@ -1,18 +1,7 @@
 import { type DBSchema, type IDBPDatabase, type IDBPTransaction, openDB } from 'idb'
 import type { CharacterCard, CharacterImageRecord } from '../characters/types'
 import { AppError, messageOf } from '../errors.ts'
-import type {
-  ComicImageRecord,
-  GenerationRecord,
-  JobRecord,
-  LabSessionImageRecord,
-  LabSessionRecord,
-  LinkImageRecord,
-  LinkProjectRecord,
-  ProjectDraftRecord,
-  ProjectRecord,
-  UsageDailyRecord,
-} from './types'
+import type { GenerationRecord, LinkImageRecord, LinkProjectRecord, UsageDailyRecord } from './types'
 
 /**
  * v1 只有 settings 键值表。
@@ -26,6 +15,7 @@ import type {
  * v9 加入链接拆解记录表。
  * v10 移除图文、拼豆和独立生图模块，删除它们遗留的对象表。
  * v11 加入链接拆解重新生成图。
+ * v12 移除漫画与创作模块，删除项目、草稿、项目图片、任务和创作会话表。
  */
 export interface WorkbenchDB extends DBSchema {
   settings: {
@@ -48,27 +38,6 @@ export interface WorkbenchDB extends DBSchema {
       'by-character': string
     }
   }
-  projects: {
-    key: string
-    value: ProjectRecord
-    indexes: {
-      'by-updated': number
-      'by-archived': number
-    }
-  }
-  projectDrafts: {
-    key: string
-    value: ProjectDraftRecord
-  }
-  comicImages: {
-    key: string
-    value: ComicImageRecord
-    indexes: {
-      'by-project': string
-      'by-page': string
-      'by-created': number
-    }
-  }
   generationHistory: {
     key: string
     value: GenerationRecord
@@ -78,26 +47,9 @@ export interface WorkbenchDB extends DBSchema {
       'by-created': number
     }
   }
-  jobs: {
-    key: string
-    value: JobRecord
-    indexes: {
-      'by-project': string
-      'by-status': string
-      'by-created': number
-    }
-  }
   usageDaily: {
     key: string
     value: UsageDailyRecord
-  }
-  labSessions: {
-    key: string
-    value: LabSessionRecord
-  }
-  labSessionImages: {
-    key: string
-    value: LabSessionImageRecord
   }
   linkProjects: {
     key: string
@@ -117,9 +69,9 @@ export interface WorkbenchDB extends DBSchema {
 }
 
 export const DB_NAME = 'workbench'
-export const DB_VERSION = 11
+export const DB_VERSION = 12
 
-/** v10 下线模块遗留的对象表；升级时物理删除，顺带释放其中图片占用的空间。 */
+/** 已下线模块遗留的对象表；升级时物理删除，顺带释放其中图片占用的空间。 */
 const REMOVED_STORES = [
   'contentPosts',
   'contentImages',
@@ -133,20 +85,20 @@ const REMOVED_STORES = [
   'perlerSources',
   'drawGenerations',
   'drawImages',
+  'projects',
+  'projectDrafts',
+  'comicImages',
+  'jobs',
+  'labSessions',
+  'labSessionImages',
 ] as const
 
 type WorkbenchStoreName =
   | 'settings'
   | 'characters'
   | 'characterImages'
-  | 'projects'
-  | 'projectDrafts'
-  | 'comicImages'
   | 'generationHistory'
-  | 'jobs'
   | 'usageDaily'
-  | 'labSessions'
-  | 'labSessionImages'
   | 'linkProjects'
   | 'linkImages'
 
@@ -174,24 +126,6 @@ const STORE_SPECS: StoreSpec[] = [
     indexes: [['by-character', 'characterId']],
   },
   {
-    name: 'projects',
-    options: { keyPath: 'id' },
-    indexes: [
-      ['by-updated', 'updatedAt'],
-      ['by-archived', 'archived'],
-    ],
-  },
-  { name: 'projectDrafts', options: { keyPath: 'projectId' } },
-  {
-    name: 'comicImages',
-    options: { keyPath: 'id' },
-    indexes: [
-      ['by-project', 'projectId'],
-      ['by-page', 'pageId'],
-      ['by-created', 'createdAt'],
-    ],
-  },
-  {
     name: 'generationHistory',
     options: { keyPath: 'id' },
     indexes: [
@@ -200,18 +134,7 @@ const STORE_SPECS: StoreSpec[] = [
       ['by-created', 'createdAt'],
     ],
   },
-  {
-    name: 'jobs',
-    options: { keyPath: 'id' },
-    indexes: [
-      ['by-project', 'projectId'],
-      ['by-status', 'status'],
-      ['by-created', 'createdAt'],
-    ],
-  },
   { name: 'usageDaily', options: { keyPath: 'date' } },
-  { name: 'labSessions', options: { keyPath: 'id' } },
-  { name: 'labSessionImages', options: { keyPath: 'sessionId' } },
   {
     name: 'linkProjects',
     options: { keyPath: 'id' },

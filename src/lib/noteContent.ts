@@ -136,19 +136,6 @@ export interface NoteStructureDraft {
   }
 }
 
-export interface ContentPageUnit {
-  id: string
-  text: string
-  segmentId: string | null
-  imageIds: string[]
-}
-
-export interface ContentPage {
-  id: string
-  title: string
-  units: ContentPageUnit[]
-}
-
 const CONTENT_TYPES: NoteContentType[] = ['emotion', 'story', 'courseware', 'product', 'other']
 const DELIVERY_MODES: NoteDeliveryMode[] = ['verbatim', 'summary', 'outline', 'story']
 const TEXT_KINDS: NoteTextKind[] = ['title', 'heading', 'bullet', 'paragraph', 'quote', 'other']
@@ -498,57 +485,6 @@ export function segmentsToCopy(content: ParsedNoteContent): string {
     .filter((segment) => segment.selected && segment.text.trim())
     .map((segment) => segment.text.trim())
     .join('\n')
-}
-
-/** 按交付方式把选中的片段分组，每页最多两格。 */
-export function groupContentPages(content: ParsedNoteContent, delivery: NoteDeliveryMode): ContentPage[] {
-  const selected = content.segments.filter((segment) => segment.selected && segment.text.trim())
-  const units: ContentPageUnit[] =
-    delivery === 'summary' && content.structure.keyPoints.length > 0
-      ? content.structure.keyPoints.map((text, index) => ({
-          id: `key-${index + 1}`,
-          text,
-          segmentId: null,
-          imageIds: [],
-        }))
-      : selected.map((segment) => ({
-          id: segment.id,
-          text: segment.text,
-          segmentId: segment.id,
-          imageIds: segment.imageIds,
-        }))
-
-  const sectionBySegment = new Map<string, string>()
-  for (const section of content.structure.sections) {
-    for (const segmentId of section.segmentIds) sectionBySegment.set(segmentId, section.title)
-  }
-
-  // 每页固定两格。奇数个内容单元时，把最后一段并入上一格，避免最后一页出现空白的第二格。
-  const balanced = units.length > 1 && units.length % 2 === 1 ? units.slice() : units
-  if (balanced !== units) {
-    const last = balanced.pop()
-    const previous = balanced[balanced.length - 1]
-    if (last && previous) {
-      balanced[balanced.length - 1] = {
-        ...previous,
-        text: `${previous.text}\n${last.text}`,
-        imageIds: [...new Set([...previous.imageIds, ...last.imageIds])],
-      }
-    }
-  }
-
-  const pages: ContentPage[] = []
-  for (let index = 0; index < balanced.length; index += 2) {
-    const pageUnits = balanced.slice(index, index + 2)
-    const firstSegmentId = pageUnits.find((unit) => unit.segmentId)?.segmentId
-    const sectionTitle = firstSegmentId ? sectionBySegment.get(firstSegmentId) : undefined
-    pages.push({
-      id: `content-page-${pages.length + 1}`,
-      title: delivery === 'outline' && sectionTitle ? sectionTitle : `第 ${pages.length + 1} 页`,
-      units: pageUnits,
-    })
-  }
-  return pages.slice(0, 12)
 }
 
 export const CONTENT_TYPE_LABELS: Record<NoteContentType, string> = {

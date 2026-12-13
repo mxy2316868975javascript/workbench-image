@@ -8,15 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@fontsource/kalam':
-        specifier: ^5.3.1
-        version: 5.3.1
-      '@fontsource/ma-shan-zheng':
-        specifier: 5.3.1
-        version: 5.3.1
-      '@fontsource/zcool-kuaile':
-        specifier: 5.3.0
-        version: 5.3.0
       '@xyflow/react':
         specifier: ^13.0.3
         version: 13.0.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -394,15 +385,6 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
-
-  '@fontsource/kalam@5.3.1':
-    resolution: {integrity: sha512-QpaS1JPtB6h3nSMars+m4XQzTmPFzIjLbpufaRO1V3CuLLbYFkCnw2T75BoHvGsvAveIM/0FMV9K9NnayEDtZw==}
-
-  '@fontsource/ma-shan-zheng@5.3.1':
-    resolution: {integrity: sha512-cGGn7Yje2RSduXVxEk+rCfNZyD/T/7FMGj03LNPiK8TRL9Sing0tq1zJF3n+W29szPqgb2RNs5oIvmm+ikeI+Q==}
-
-  '@fontsource/zcool-kuaile@5.3.0':
-    resolution: {integrity: sha512-jn4vpQ6QSVEckUn7uk5a9XcZMxEksTRqljmeE1VKRGMjGd6VoXdMyLGSdnTXSVwZLCCEHaIcm/2cdQuwvasJ9w==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1416,12 +1398,6 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
-
-  '@fontsource/kalam@5.3.1': {}
-
-  '@fontsource/ma-shan-zheng@5.3.1': {}
-
-  '@fontsource/zcool-kuaile@5.3.0': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

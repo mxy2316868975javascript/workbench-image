@@ -18,9 +18,7 @@ main.tsx
       └─ AppShell         AppRail + Outlet + ActivityPanel + StatusBar + ToastViewport
          ├─ HomePage
          ├─ CharactersPage    /characters
-         ├─ ComicStudioPage   /image
          ├─ LinksPage         /links
-         ├─ LabPage           /lab
          └─ NotFoundPage
 ```
 
@@ -34,7 +32,7 @@ src/
   hooks/        React 流式消费 hooks，不依赖 store
   pages/        不属于具体业务的页面
   store/        跨模块 Zustand store
-  lib/          无 React 依赖的工具：DB、HTTP、错误、env 端点、OpenAI 客户端、漫画草稿模型
+  lib/          无 React 依赖的工具：DB、HTTP、错误、env 端点、OpenAI 客户端、图片与文案工具
   styles/       Tailwind 入口与 CSS 变量
 ```
 
@@ -57,7 +55,6 @@ src/
 | --- | --- | --- |
 | `useAppStore` | `store/appStore.ts` | 当前弹窗、toast 队列 |
 | `useActivityStore` | `store/activityStore.ts` | 模型调用日志（内存 50 条）、面板展开态、未读数 |
-| `useLabFlowStore` | `features/lab/useLabFlowStore.ts` | `/lab` 的解析/生成领域状态、7 个节点状态、子步骤和选中节点 |
 
 约定：
 
@@ -80,29 +77,24 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
                                     ActivityPanel（展开列表）+ StatusBar（单行摘要）
 ```
 
-- 打点在 `lib/openai/chat.ts` 的 `streamChat` 和 `lib/openai/images.ts` 的 `streamImage`。放在生成器层而不是 hooks，因为生图页的五个脚本层直接调 `chatText`，不走 hook。
+- 打点在 `lib/openai/chat.ts` 的 `streamChat` 和 `lib/openai/images.ts` 的 `streamImage`。放在生成器层而不是 hooks，因为链接拆解和角色卡的脚本层会直接调用 `chatText`，不经过 hook。
 - 只在 6 个里程碑写一行：开始、首字、进度、完成、失败、取消。不逐 token 写。
 - 只记任务名（`StreamOptions.logLabel`）、模型、耗时、字数/张数、HTTP 状态。**不记提示词正文**，日志也不落库，刷新即清空。
 - 文案集中在 `lib/model-activity.ts` 的 `describeActivity()`，UI 不拼句子。新增调用点时传 `logLabel` 即可。
 
 ## 数据层
 
-`lib/db/core.ts` 打开 IndexedDB，当前版本 10：
+`lib/db/core.ts` 打开 IndexedDB，当前版本 12：
 
 - `settings`：通用 KV store（无 keyPath，显式 key），保留主题等零散设置。
 - `characters`：角色卡主记录，keyPath `id`，按 `updatedAt` / `nameLower` / `archived` 建索引。
 - `characterImages`：封面、参考图和生成历史图，存 Blob，按 `characterId` 建索引。
-- `projects`：项目元数据，按 `updatedAt` / `archived` 建索引。
-- `projectDrafts`：每个项目一份草稿 JSON + 上次位置，keyPath `projectId`。
-- `comicImages`：项目图片 Blob（selected / candidate / reference / mask），按 `projectId` / `pageId` / `createdAt` 建索引。
-- `generationHistory`：每次生成的 prompt、seed、负向词、参数、得分、imageIds 和状态。
-- `jobs`：批量生成任务，支持 queued / running / failed / canceled，刷新后 running 转回 queued。
+- `generationHistory`：每次生成的 prompt、seed、负向词、参数、得分、imageIds 和状态；角色卡仍在写。
 - `usageDaily`：按天聚合调用次数、图片张数、token 和耗时。
-- `labSessions`：创作台当前会话的小 JSON 快照（`id='current'`，无索引），只存链接、文案、分镜和节点状态，不存图片本体。
-- `labSessionImages`：当前会话的原帖图片 Blob（`sessionId='current'`，无索引），与快照分离，文本编辑不重写大图。
 - `linkProjects`：链接拆解记录，按 `updatedAt` 建索引。
+- `linkImages`：链接拆解的原图与生成图 Blob，按 `draftId` / `createdAt` 建索引。
 
-v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复"版本号已到、但表或索引不完整"的历史库。v10 删除已下线的图文、拼豆和独立生图模块遗留的 12 张表：`upgradeDatabase` 先 `deleteObjectStore` 再 `ensureSchema`，`openWithRepair` 也会在检测到遗留表时升一版清理，旧表数据不再保留。
+v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号已到、但表或索引不完整”的历史库。v10 删除已下线的图文、拼豆和独立生图模块遗留的 12 张表，v12 删除漫画与创作模块遗留的 6 张表（`projects`、`projectDrafts`、`comicImages`、`jobs`、`labSessions`、`labSessionImages`）：`upgradeDatabase` 先 `deleteObjectStore` 再 `ensureSchema`，`openWithRepair` 也会在检测到遗留表时升一版清理，旧表数据不再保留。
 
 端点配置不落库：端点和模型只从 env 读，API Key 由代理注入。角色卡仓储在 `lib/characters/repo.ts`，读取时用 `sanitizeCard` 修复旧记录，写入时卡片与图片在同一个事务提交，删除角色卡会一并清掉图片 Blob。
 
@@ -110,13 +102,7 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复"版本号已
 
 角色卡试拍校准在 `lib/characters/calibrate.ts`：`calibrateCharacter` 按「出图 → `scoreImage` 评分 → `repairCard` 改卡 → 重拍」循环，出图、评分、修卡三个外部能力通过 `CalibrateDeps` 注入，测试用假实现覆盖首轮达标、多轮修复、评分不可用和 abort。校准强制用 `buildImagePrompt` 拼 legacy 提示词，因为 `full` 模式直接发 `shot.prompt`，卡片字段不参与出图，改卡就失去意义。`repair.ts` 只改 `face` / `outfit` / `markers` / `species` / `proportion` / `lineStyle` / `palette`，`locks` 只允许追加、不允许改写已有项；`validateDraft` 不检查这几个描述字段的长度，`applyRepair` 统一截到 300 字防止污染提示词。结果整卡应用回编辑器 draft，由用户手动保存，对话框内提供撤销恢复校准前的卡。
 
-`lib/db/projectDraft.ts` 以项目为单位读写草稿；草稿只存图片 id，图片在 `comicImages`。旧版 `settings/comic-draft-v1` 由 `lib/db/migrate.ts` 在启动时迁移成默认项目，迁移失败保留旧 key 不覆盖。候选图在生成时立即落 Blob，确认选用只改 kind，不复制图片。生成历史在批次开始时先写 `running`，每张候选落库后更新 `imageIds`，页面中断后由 `markInterruptedGenerations` 收尾为 `aborted`，因此已落库的候选仍可回放。图片落库支持 data URL 和远程 URL（浏览器下载），失败返回结构化 code，UI 在对应画格显示未存档数量和重试入口。`lib/db/storage.ts` 负责请求持久化存储和读取配额，草稿在 `pagehide` / `visibilitychange` 时强制 flush。
-
-漫画工作流的确认状态也写进草稿：`script.storyboardReviewedHash` 记录确认过的分镜版本，`publish.qaConfirmedHash` / `qaConfirmedAt` 记录人工 QA 版本，`publish.exportedHash` / `exportedAt` 记录最近导出。它们统一由 `lib/comic.ts` 的 `comicContentHash` 校验；hash 不匹配即视为待确认/待导出，因此刷新、切项目或改内容都不依赖内存状态。工作流的 `run` map 只保留本次会话的在途/失败节点，`layout` 的完成状态额外带一次渲染校验 hash。批量生图由 `features/comic/runPanelBatch.ts` 统一执行，画布队列和工作流内页只传不同参数。
-
-`lib/db/labSession.ts` 存创作台当前会话：`labSessions` 放小 JSON，`labSessionImages` 放原帖图片 Blob；`labSessionSnapshot.ts` 负责去掉 `note/vision/content` 里的 data URL、按 index 回填和流程容错。刷新时运行中的节点恢复为中断错误，不续跑模型请求。
-
-项目备份在 `lib/backup/project.ts`，导出草稿、已选图、封面、参考图、cast 用到的角色卡和角色图片；导入时重映射全部 id（含 `publish.coverImageId`），生成新项目。角色库备份在 `lib/backup/characters.ts`，导入重名加“副本 N”。
+角色库备份在 `lib/backup/characters.ts`，导入重名加“副本 N”。
 
 加新表时：
 
@@ -135,9 +121,10 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复"版本号已
 | --- | --- |
 | `/` | `pages/HomePage.tsx` |
 | `/characters` | `features/characters/CharactersPage.tsx` |
-| `/image` | `features/comic/ComicStudioPage.tsx` |
 | `/links` | `features/links/LinksPage.tsx` |
-| `/lab` | `features/lab/LabPage.tsx` |
+| `*` | `pages/NotFoundPage.tsx` |
+
+旧地址 `/image`、`/lab` 保留为到 `/` 的重定向，避免旧书签落到 404。
 | `*` | `pages/NotFoundPage.tsx` |
 
 关于弹窗挂在根布局内。
@@ -178,30 +165,7 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复"版本号已
 
 `hooks/useImageStream.ts` 只做状态编排：维护 partial 列表、处理取消与新请求覆盖；不直接读 env 或 store，端点由调用方传入。
 
-生图工具已按这个错误模型接入；后续业务沿用同一模型，不要在各业务里各自拼错误文案。
-
-### 生图工具
-
-`features/comic` 把一篇长文拆成五层：前四层走文本模型，第五层由应用确定性拼装，第六层是画布渲染。
-
-| 层 | 位置 | 产物 |
-| --- | --- | --- |
-| L1 内容简报 | `features/comic/script.ts` | claim / audience / emotion / action / keywords |
-| L2 情绪曲线 | 同上 | `StoryBeat[]`：purpose + summary + emotion |
-| L3 页面规划 | 同上 | `PagePlanItem[]`：页数、关联转折、标题、目标 |
-| L4 分镜 | 同上 | `StoryboardPage[]`：每页 2 格 headline + scene |
-| L5 画面 prompt | `lib/comic.ts` 的 `buildPanelPrompt` | 画风 + 角色 + 场景 + 不要文字 + 顶部留白 |
-| L6 渲染 | `features/comic/render.ts` | 1080×1440 canvas，PNG 导出 |
-
-约定：
-
-- L1–L4 每步只调一次 `chatText`，要求只输出 JSON；`script.ts` 负责剥 Markdown 围栏、取第一个对象/数组，并做字段收窄。
-- L5 不让文本模型自由改写，否则角色和画风会漂；标题也不发给图片模型。
-- 画布与导出共用 `renderComicPage`；标题用 `[[ ]]` 标橙色，默认 `ZCOOL KuaiLe`，可切 `Ma Shan Zheng` 或自定义 `FontFace`（字体 data URL 存草稿，只在本机）。
-- `TitleFontConfig` 跟着 `ComicDraft` 走：`family` 选内置/自定义，自定义字体在 `PageCanvas` 里用 `FontFace` 加载，canvas 通过 `titleFontFamily` 取 family。
-- `pagesFromStoryboard` 按 pageId 保留已选图；草稿只存已选图，不存全部候选。
-- 画布一次渲染一页两格；页面条只切换已应用的分镜页，不做增删/排序/批量导出。`ComicDraft.pages` 是数组，后续加完整页面管理不需要迁移草稿。
-- 角色卡通过 `lib/characters` 的 `buildCharacterPrompt` 和 `getCharacterImage` 导入，不直接依赖 `features/characters`。
+业务模块已按这个错误模型接入；后续沿用同一模型，不要在各业务里各自拼错误文案。
 
 ### 链接拆解（/links）
 
@@ -231,29 +195,6 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复"版本号已
 - 最终交付物由 `lib/link/preview.ts` 的 `buildDelivery(draft, language)` 按语言派生：中文用 `noteContent.segments`（回退 `source.caption`）和 `analysis`，英文用 `translation`；`buildMarkdown` / `buildJson` 同步接收语言，预览弹窗只展示当前语言，不再混排中英文。
 - 结果预览的「导出 ZIP」由 `features/links/exportPackage.ts` 组装，一个包只含一种语言：中文包是 `generated-N.*` + `result.md` + `result.json`，英文包是 `generated-en-N.*` + `result-en.md` + `result-en.json`，manifest 的 `languages` 只有对应语言；同序号缺 generated 时用 sample 兜底，缺图记入 `missing` 并在 toast 提示，不阻断导出。
 - `analysisVersion === contentVersion` 才允许人工确认，重新抓取会让已有分析和确认失效，同时清空翻译和英文图；生成配置变化只清空对应语言的样图确认。
-
-### 创作工作流（/lab）
-
-`features/lab` 是 `/lab` 的固定节点工作流，用 `@xyflow/react`（React Flow 13）绘制。流程固定为 7 个节点、6 条边，不提供增删节点或改连线：
-
-| 节点 | 触发 | 子步骤 |
-| --- | --- | --- |
-| 来源 | 用户点「解析链接」 | 校验链接 → 读取分享页与配图 |
-| 图文解析 | 来源成功后 | 视觉模型逐图识别（真实 N/M）→ 汇总文字与描述 |
-| 内容整理 | 解析结束后 | 结构整理（可跳过）→ 断句与分类 → 质量评估 |
-| 角色确认 | 内容就绪后 | 读取角色卡库 → 匹配文案角色 → 确认角色（可跳过） |
-| 分镜生成 | 用户点「生成分镜」 | 规划页数与格子 → 生成画面描述 → 校验 N 格 → 应用 |
-| 保存项目 | 分镜成功后 | 创建项目 → 保存参考图 n/m → 写入草稿 → 设为当前 |
-| 完成 | 保存成功后 | 打开生图工作台 |
-
-约定：
-
-- `workflow/model.ts` 只放纯类型、子步骤定义、reducer 和摘要派生，不依赖 React；`labFlow.test.mjs` 用 Node 内置测试覆盖状态迁移。
-- `useLabFlowStore.ts` 持有领域状态和流程状态，异步解析/生成放在 store action 里；`AbortController` 由 store 持有，停止只中断当前请求。
-- 子步骤进度只上报真实事件：`parseNoteImages` 的 `onProgress` 写视觉 N/M；链接读取是单次本地服务请求，只显示耗时，不伪造逐图下载进度。
-- 节点坐标存 `localStorage` 的 `workbench-lab-flow-layout-v2`；当前创作快照存 `labSessions`，刷新恢复；运行中的请求不续跑，刷新后由 `sanitizeLabFlow` 把运行节点标成中断错误。切换路由仍保留内存状态，「重新开始」清空快照。
-- 生成成功不自动跳转，由「打开生图工作台」显式进入 `/image`；项目创建仍走原有 `createProject` / `saveProjectDraft` / `setActiveProjectId` 链路。
-- 画布节点只展示状态和摘要，编辑表单在右侧检查器；节点内不放大表单，避免和 React Flow 的拖拽/滚轮手势冲突。
 
 ## UI 与样式
 
@@ -291,7 +232,6 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复"版本号已
 | 端点只读 env | 端点、模型、Key 都由 `.env` 管理，避免页面状态和多来源；baseUrl/model 用 define 注入，Key 只在代理里注入 |
 | 测试用 Node 内置 runner | 纯逻辑测试不需要浏览器环境，`pnpm test:workflows` 直接跑 `*.test.mjs` |
 | 不做生产 relay | 纯静态部署没有同源转发；开发/预览用 Vite proxy 按 `RELAY_TARGET*` 转发并注入 Key |
-| 标题在应用内排版 | 图片模型画中文不可控；文字层可以改字不改图，导出时再合成 |
 | 参考图默认走 `/images/edits` | 角色一致性靠参考图；只接受 JSON image 的中转用 `VITE_IMAGE_REF_MODE=generations` 兜底 |
 
 ## 当前缺口
@@ -300,6 +240,5 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复"版本号已
 - 没有自动依赖边界校验，目录规则靠约定。
 - 页面不能切换端点；修改 `.env` 后需要重启 dev server（`define` 在启动时取值）。
 - 生产环境仍受 CORS 与鉴权限制；开发/预览用 `/api/relay*` 代理并注入 Key，静态部署没有。
-- 生图一次只导出一页两格；多页批量导出、产品图层、局部重绘和长文自动拆页还没接。
-- 角色卡和创作台会话只存在当前浏览器；换设备不同步，也没有导出/导入。
-- 弹窗状态只在内存；生图草稿、角色卡、创作台会话和图文在 IndexedDB，刷新可恢复；运行中的模型请求不续跑。
+- 角色卡和链接拆解数据只存在当前浏览器；换设备不同步，角色卡支持 ZIP 导出/导入。
+- 弹窗状态只在内存；角色卡与链接拆解数据在 IndexedDB，刷新可恢复；运行中的模型请求不续跑。
