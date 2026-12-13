@@ -17,7 +17,8 @@ test('slugifies titles for filenames', () => {
 
 test('builds a timestamped package filename', () => {
   const date = new Date(2026, 11, 12, 9, 5)
-  assert.equal(packageFilename('冷知识', date), 'link-冷知识-20261212-0905.zip')
+  assert.equal(packageFilename('冷知识', date), 'link-冷知识-zh-20261212-0905.zip')
+  assert.equal(packageFilename('冷知识', date, 'en'), 'link-冷知识-en-20261212-0905.zip')
 })
 
 test('prefers generated over sample for the same index', () => {

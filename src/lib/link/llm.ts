@@ -100,7 +100,7 @@ export async function analyzeLinkText(input: {
       messages,
       temperature: 0.3,
       maxTokens: 4_000,
-      stream: false,
+      stream: true,
     },
     {
       baseMaxTokens: 4_000,
@@ -108,7 +108,7 @@ export async function analyzeLinkText(input: {
       parse: parseTextAnalysis,
       signal: input.signal,
       onProgress: input.onProgress,
-      connectTimeoutMs: 60_000,
+      connectTimeoutMs: 120_000,
       idleTimeoutMs: 180_000,
       logLabel: '链接拆解·洞察',
     },

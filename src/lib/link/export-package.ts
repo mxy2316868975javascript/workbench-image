@@ -20,10 +20,10 @@ export function slugify(title: string): string {
   return slug || 'link'
 }
 
-export function packageFilename(title: string, date = new Date()): string {
+export function packageFilename(title: string, date = new Date(), language: 'zh' | 'en' = 'zh'): string {
   const pad = (value: number) => String(value).padStart(2, '0')
   const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`
-  return `link-${slugify(title)}-${stamp}.zip`
+  return `link-${slugify(title)}-${language}-${stamp}.zip`
 }
 
 /** 按 imagePlan 序号挑图：sample 兜底，generated 优先覆盖同序号。 */
