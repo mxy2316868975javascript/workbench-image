@@ -50,6 +50,21 @@ export interface LinkTranslation {
 
 export type LinkImagePlanStatus = 'idle' | 'sample' | 'generating' | 'done' | 'error'
 
+export interface GenerationConfig {
+  /** 画风补充，例如「手绘插画、牛皮纸底色」 */
+  styleNote: string
+  /** 是否把对应原图作为参考图传给生图模型 */
+  useReference: boolean
+  /** 生图尺寸，默认竖版 */
+  size: string
+}
+
+export const DEFAULT_GENERATION_CONFIG: GenerationConfig = {
+  styleNote: '',
+  useReference: false,
+  size: '1024x1536',
+}
+
 /** 一张原图对应一条生成计划；index 与原图顺序一致。 */
 export interface LinkImagePlan {
   index: number
@@ -66,6 +81,10 @@ export interface LinkImagePlan {
 
 export interface LinkDraft {
   id: string
+  /** 用户可编辑的项目名；空时回退作品标题 */
+  projectName: string
+  /** 生图配置跟随项目保存，样图版本会把它算进 hash */
+  generationConfig: GenerationConfig
   platform: LinkPlatform | null
   url: string
   source: LinkSource | null
@@ -98,6 +117,8 @@ export interface LinkDraft {
   confirmedVersion: string
   /** 最近一次打开结果预览的时间；重新分析/换内容时清空 */
   previewedAt: string
+  /** 最近一次打开英文结果预览的时间 */
+  enPreviewedAt: string
   createdAt: string
   updatedAt: string
 }

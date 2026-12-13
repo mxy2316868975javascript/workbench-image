@@ -7,22 +7,10 @@ import { extractJson } from '../openai/extract-json.ts'
 import { imageToDataUrl, streamImage } from '../openai/images.ts'
 import { type ChatJsonProgress, chatJson } from '../openai/json.ts'
 import { stripAuthorLines } from './author-filter.ts'
-import type { LinkImagePlan, LinkSource } from './types'
+import type { GenerationConfig, LinkImagePlan, LinkSource } from './types'
 
-export interface GenerationConfig {
-  /** 画风补充，例如「手绘插画、牛皮纸底色」 */
-  styleNote: string
-  /** 是否把对应原图作为参考图传给生图模型 */
-  useReference: boolean
-  /** 生图尺寸，默认竖版 */
-  size: string
-}
-
-export const DEFAULT_GENERATION_CONFIG: GenerationConfig = {
-  styleNote: '',
-  useReference: false,
-  size: '1024x1536',
-}
+export type { GenerationConfig } from './types'
+export { DEFAULT_GENERATION_CONFIG } from './types'
 
 export type LinkImageLanguage = 'zh' | 'en'
 
@@ -114,7 +102,7 @@ export async function buildImagePlans(input: {
       messages,
       temperature: 0.3,
       maxTokens: 4_000,
-      stream: false,
+      stream: true,
     },
     {
       baseMaxTokens: 4_000,
@@ -122,7 +110,7 @@ export async function buildImagePlans(input: {
       parse: (raw) => parsePlans(raw, input.source.author),
       signal: input.signal,
       onProgress: input.onProgress,
-      connectTimeoutMs: 60_000,
+      connectTimeoutMs: 120_000,
       idleTimeoutMs: 180_000,
       logLabel: '链接拆解·生成计划',
     },

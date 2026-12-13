@@ -1,7 +1,15 @@
 /** 链接拆解仓储：草稿整条存，作品信息和分析都在 draft 里；读取时做一次清洗。 */
 
 import type { TextVerifyResult } from '../link/text-compare.ts'
-import type { LinkAnalysis, LinkDraft, LinkImagePlan, LinkSource, LinkTranslation } from '../link/types'
+import {
+  DEFAULT_GENERATION_CONFIG,
+  type GenerationConfig,
+  type LinkAnalysis,
+  type LinkDraft,
+  type LinkImagePlan,
+  type LinkSource,
+  type LinkTranslation,
+} from '../link/types'
 import type { ParsedNoteContent } from '../noteContent.ts'
 import { getDB } from './core.ts'
 import type { LinkProjectRecord } from './types'
@@ -129,6 +137,15 @@ function sanitizeSampleCheck(value: unknown): TextVerifyResult | null {
   }
 }
 
+function sanitizeGenerationConfig(value: unknown): GenerationConfig {
+  if (!isRecord(value)) return { ...DEFAULT_GENERATION_CONFIG }
+  return {
+    styleNote: readString(value.styleNote).slice(0, 200),
+    useReference: value.useReference === true,
+    size: readString(value.size) || DEFAULT_GENERATION_CONFIG.size,
+  }
+}
+
 function sanitizeDraft(value: unknown): LinkDraft | null {
   if (!isRecord(value)) return null
   const id = readString(value.id)
@@ -137,6 +154,8 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
   const source = sanitizeSource(value.source)
   return {
     id,
+    projectName: readString(value.projectName).slice(0, 80),
+    generationConfig: sanitizeGenerationConfig(value.generationConfig),
     platform,
     url: readString(value.url),
     source,
@@ -158,6 +177,7 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
     analysisVersion: readString(value.analysisVersion),
     confirmedVersion: readString(value.confirmedVersion),
     previewedAt: readString(value.previewedAt),
+    enPreviewedAt: readString(value.enPreviewedAt),
     createdAt: readString(value.createdAt) || new Date().toISOString(),
     updatedAt: readString(value.updatedAt) || new Date().toISOString(),
   }
@@ -171,7 +191,7 @@ export function sanitizeLinkProject(value: unknown): LinkProjectRecord | null {
     id: readString(value.id) || draft.id,
     platform: draft.platform,
     url: draft.url,
-    title: draft.source?.title ?? '',
+    title: draft.projectName || draft.source?.title || readString(value.title) || '',
     author: draft.source?.author ?? '',
     createdAt: Number(value.createdAt) || Date.parse(draft.createdAt) || Date.now(),
     updatedAt: Number(value.updatedAt) || Date.now(),
@@ -200,7 +220,7 @@ export async function saveLinkProject(draft: LinkDraft): Promise<LinkProjectReco
     id: draft.id,
     platform: draft.platform,
     url: draft.url,
-    title: draft.source?.title ?? '',
+    title: draft.projectName || draft.source?.title || '',
     author: draft.source?.author ?? '',
     createdAt: Date.parse(draft.createdAt) || now,
     updatedAt: now,
@@ -215,4 +235,13 @@ export async function saveLinkProject(draft: LinkDraft): Promise<LinkProjectReco
 export async function deleteLinkProject(id: string): Promise<void> {
   const db = await getDB()
   await db.delete('linkProjects', id)
+}
+
+export async function deleteLinkProjects(ids: string[]): Promise<void> {
+  const unique = [...new Set(ids)]
+  if (unique.length === 0) return
+  const db = await getDB()
+  const tx = db.transaction('linkProjects', 'readwrite')
+  for (const id of unique) await tx.store.delete(id)
+  await tx.done
 }

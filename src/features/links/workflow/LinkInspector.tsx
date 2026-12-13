@@ -1,14 +1,13 @@
 import { AlertTriangle, Check, Eye, Languages, Play, RefreshCw, Sparkles, Square } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useImageViewer } from '@/components/image-viewer'
 import { Badge, Button, EmptyState, Field, Input, Spinner } from '@/components/ui'
 import { Elapsed } from '@/components/workflow/Elapsed'
 import { SubstepTimeline } from '@/components/workflow/SubstepTimeline'
 import { WorkflowInspectorHeader } from '@/components/workflow/WorkflowInspectorHeader'
 import { WorkflowInspectorSection } from '@/components/workflow/WorkflowInspectorSection'
-import { cn } from '@/lib/cn'
-import type { GenerationConfig, LinkImageLanguage } from '@/lib/link/generate'
-import type { LinkDraft } from '@/lib/link/types'
+import type { LinkImageLanguage } from '@/lib/link/generate'
+import type { GenerationConfig, LinkDraft } from '@/lib/link/types'
 import { platformLabel } from '@/lib/link/types'
 import { AnalysisPanels } from '../components/AnalysisPanels'
 import { LinkImageGrid, type LinkImageItem } from '../components/LinkImageGrid'
@@ -21,6 +20,7 @@ import {
   hasEnSampleImage,
   hasSampleImage,
   hasStaleAnalysis,
+  hasStaleTranslation,
   isConfirmed,
   isEnSampleConfirmed,
   isSampleConfirmed,
@@ -40,14 +40,18 @@ const BODY_TITLE: Record<LinkNodeId, string> = {
   sample: '生成样图',
   translate: '英文翻译',
   batch: '批量生成',
+  'en-sample': '英文样图',
+  'en-batch': '英文批量',
   preview: '结果预览',
+  'en-preview': '英文预览',
 }
 
 export interface LinkInspectorProps {
   draft: LinkDraft
   run: LinkRunMap
   nodeId: LinkNodeId
-  running: boolean
+  runningZh: boolean
+  runningEn: boolean
   error: string | null
   hasImageCache: boolean
   images: string[]
@@ -57,7 +61,7 @@ export interface LinkInspectorProps {
   generationConfig: GenerationConfig
   onSetUrl: (value: string) => void
   onStart: () => void
-  onStop: () => void
+  onStop: (language?: LinkImageLanguage) => void
   onRetry: (id: LinkNodeId) => void
   onRetryImage: (index: number, language: LinkImageLanguage) => void
   onConfirm: () => void
@@ -65,7 +69,7 @@ export interface LinkInspectorProps {
   onConfirmSample: (language: LinkImageLanguage) => void
   onRunBatch: (language: LinkImageLanguage) => void
   onUpdateConfig: (patch: Partial<GenerationConfig>) => void
-  onPreview: () => void
+  onPreview: (language?: LinkImageLanguage) => void
   onNew: () => void
 }
 
@@ -73,7 +77,8 @@ export function LinkInspector({
   draft,
   run,
   nodeId,
-  running,
+  runningZh,
+  runningEn,
   error,
   hasImageCache,
   images,
@@ -94,16 +99,18 @@ export function LinkInspector({
   onPreview,
   onNew,
 }: LinkInspectorProps) {
-  const [language, setLanguage] = useState<LinkImageLanguage>('zh')
+  const nodes = useMemo(() => deriveLinkNodes({ draft, run }), [draft, run])
+  const node = nodes.find((item) => item.id === nodeId) ?? nodes[0]
+  const language: LinkImageLanguage =
+    nodeId === 'en-sample' || nodeId === 'en-batch' || nodeId === 'en-preview' || nodeId === 'translate' ? 'en' : 'zh'
   const english = language === 'en'
+  const running = english ? runningEn : runningZh
   const currentGenerated = english ? generatedEn : generated
   const currentProgress = english ? enGenerationProgress(draft) : generationProgress(draft)
   const sampleConfirmed = english ? isEnSampleConfirmed(draft) : isSampleConfirmed(draft)
   const hasSample = english ? hasEnSampleImage(draft) : hasSampleImage(draft)
   const sampleCheck = english ? draft.enSampleCheck : draft.sampleCheck
   const generateDisabled = running || !draft.noteContent || !isConfirmed(draft) || (english && !draft.translation)
-  const nodes = useMemo(() => deriveLinkNodes({ draft, run }), [draft, run])
-  const node = nodes.find((item) => item.id === nodeId) ?? nodes[0]
   const viewer = useImageViewer()
   const sourceItems = useMemo<LinkImageItem[]>(
     () =>
@@ -157,25 +164,6 @@ export function LinkInspector({
         .filter((item): item is LinkImageItem => item !== null),
     [currentPlans, currentGenerated, generatedPartial],
   )
-  const languageTabs = (
-    <div className="flex gap-1 rounded-lg border border-line bg-subtle/40 p-0.5">
-      {(['zh', 'en'] as const).map((item) => (
-        <button
-          key={item}
-          type="button"
-          onClick={() => setLanguage(item)}
-          disabled={item === 'en' && !draft.translation}
-          className={cn(
-            'cursor-pointer rounded-md px-2 py-0.5 text-[10px] font-medium transition-colors',
-            language === item ? 'bg-panel text-ink shadow-xs' : 'text-ink-3 hover:text-ink-2',
-            item === 'en' && !draft.translation ? 'cursor-not-allowed opacity-40' : '',
-          )}
-        >
-          {item === 'zh' ? '中文' : '英文'}
-        </button>
-      ))}
-    </div>
-  )
   if (!node) return null
   const confirmed = isConfirmed(draft)
   const stale = hasStaleAnalysis(draft)
@@ -209,14 +197,19 @@ export function LinkInspector({
                 size="sm"
                 variant="primary"
                 leftIcon={<Play className="h-3.5 w-3.5" />}
-                loading={running}
-                disabled={running || !draft.url}
+                loading={runningZh || runningEn}
+                disabled={runningZh || runningEn || !draft.url}
                 onClick={onStart}
               >
                 开始抓取
               </Button>
-              {running ? (
-                <Button size="sm" variant="secondary" leftIcon={<Square className="h-3.5 w-3.5" />} onClick={onStop}>
+              {runningZh || runningEn ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leftIcon={<Square className="h-3.5 w-3.5" />}
+                  onClick={() => onStop()}
+                >
                   停止
                 </Button>
               ) : null}
@@ -424,9 +417,9 @@ export function LinkInspector({
         )
 
       case 'sample':
+      case 'en-sample':
         return (
           <div className="space-y-3">
-            {languageTabs}
             <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
               <label className="flex items-center gap-2 text-[10px] text-ink-2">
                 <input
@@ -463,11 +456,14 @@ export function LinkInspector({
                   disabled={generateDisabled}
                   onClick={() => onGenerateSample(language)}
                 >
-                  生成原图 1 的样图
+                  {english ? '生成原图 1 的英文样图' : '生成原图 1 的样图'}
                 </Button>
               </div>
             ) : (
-              <EmptyState title="还没有样图" description="按第 1 张原图生成一张，确认质量后再批量生成。" />
+              <EmptyState
+                title={english ? '还没有英文样图' : '还没有样图'}
+                description="按第 1 张原图生成一张，确认质量后再批量生成。"
+              />
             )}
             {sampleCheck ? (
               <div className="rounded-lg border border-line bg-subtle/25 px-2.5 py-2 text-[10px] leading-4">
@@ -497,7 +493,7 @@ export function LinkInspector({
                   disabled={generateDisabled}
                   onClick={() => onGenerateSample(language)}
                 >
-                  重新生成样图
+                  {english ? '重新生成英文样图' : '重新生成样图'}
                 </Button>
               ) : null}
               <Button
@@ -507,11 +503,13 @@ export function LinkInspector({
                 disabled={!currentGenerated[0] || sampleConfirmed}
                 onClick={() => onConfirmSample(language)}
               >
-                确认样图
+                {english ? '确认英文样图' : '确认样图'}
               </Button>
             </div>
             {sampleConfirmed ? (
-              <p className="text-[10px] text-success">样图已确认，可以批量生成。</p>
+              <p className="text-[10px] text-success">
+                {english ? '英文样图已确认，可以批量生成英文图。' : '样图已确认，可以批量生成。'}
+              </p>
             ) : currentGenerated[0] ? (
               <p className="text-[9px] leading-4 text-ink-3">
                 检查文字是否清晰、内容是否对应原图；确认后才会生成剩余图片。
@@ -570,11 +568,11 @@ export function LinkInspector({
           </div>
         )
 
-      case 'batch': {
+      case 'batch':
+      case 'en-batch': {
         const progress = currentProgress
         return (
           <div className="space-y-3">
-            {languageTabs}
             <div className="grid grid-cols-3 gap-1.5">
               {[
                 { label: '已生成', value: progress.done },
@@ -630,7 +628,13 @@ export function LinkInspector({
             ) : null}
             {!sampleConfirmed ? (
               <p className="text-[9px] leading-4 text-warn">
-                {hasSample ? '样图配置已变化，请回到「生成样图」重新确认后再批量生成。' : '先确认样图，再批量生成。'}
+                {english
+                  ? hasSample
+                    ? '英文样图配置已变化，请回到「英文样图」重新确认后再批量生成。'
+                    : '先确认英文样图，再批量生成英文图。'
+                  : hasSample
+                    ? '样图配置已变化，请回到「生成样图」重新确认后再批量生成。'
+                    : '先确认样图，再批量生成。'}
               </p>
             ) : null}
             {node.progress ? (
@@ -647,53 +651,69 @@ export function LinkInspector({
                 disabled={running || !sampleConfirmed}
                 onClick={() => onRunBatch(language)}
               >
-                批量生成剩余
+                {english ? '批量生成英文图' : '批量生成剩余'}
               </Button>
               {running ? (
-                <Button size="sm" variant="secondary" leftIcon={<Square className="h-3.5 w-3.5" />} onClick={onStop}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leftIcon={<Square className="h-3.5 w-3.5" />}
+                  onClick={() => onStop(language)}
+                >
                   停止
                 </Button>
               ) : null}
             </div>
             <p className="text-[9px] leading-4 text-ink-3">
-              每张生成图对应一张原图；先确认样图，再生成剩余 {Math.max(progress.total - progress.done, 0)} 张。
+              {english
+                ? `每张英文图对应一张原图；先确认英文样图，再生成剩余 ${Math.max(progress.total - progress.done, 0)} 张。`
+                : `每张生成图对应一张原图；先确认样图，再生成剩余 ${Math.max(progress.total - progress.done, 0)} 张。`}
             </p>
           </div>
         )
       }
 
       case 'preview':
+      case 'en-preview':
         return (
           <div className="space-y-3">
             <div className="rounded-xl border border-success/30 bg-success-soft/40 px-3 py-3">
               <div className="flex items-center gap-2">
                 <Eye className="h-4 w-4 text-success" />
-                <p className="text-[12px] font-medium text-ink">结果已经备好</p>
+                <p className="text-[12px] font-medium text-ink">{english ? '英文结果已经备好' : '结果已经备好'}</p>
               </div>
               <p className="mt-1 text-[10px] leading-4 text-ink-3">
-                {draft.source?.imageUrls.length ?? 0} 张原图，{Object.keys(generated).length} 张生成图。弹窗里
-                可以按交付、图片查看，并复制 Markdown / JSON。
+                {draft.source?.imageUrls.length ?? 0} 张原图，{Object.keys(currentGenerated).length} 张
+                {english ? '英文生成图' : '生成图'}。弹窗里可以按交付、图片查看，并复制
+                {english ? '英文 Markdown / JSON' : ' Markdown / JSON'}。
               </p>
             </div>
-            {draft.previewedAt ? (
-              <p className="text-[9px] text-ink-3">上次打开：{new Date(draft.previewedAt).toLocaleString('zh-CN')}</p>
+            {(english ? draft.enPreviewedAt : draft.previewedAt) ? (
+              <p className="text-[9px] text-ink-3">
+                上次打开：
+                {new Date(english ? draft.enPreviewedAt : draft.previewedAt).toLocaleString('zh-CN')}
+              </p>
             ) : null}
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
                 variant="primary"
                 leftIcon={<Eye className="h-3.5 w-3.5" />}
-                disabled={!draft.analysis || !confirmed || stale}
-                onClick={onPreview}
+                disabled={
+                  english ? !draft.translation || hasStaleTranslation(draft) : !draft.analysis || !confirmed || stale
+                }
+                onClick={() => onPreview(language)}
               >
-                预览结果
+                {english ? '预览英文结果' : '预览结果'}
               </Button>
               <Button size="sm" variant="secondary" onClick={onNew}>
                 新建导入
               </Button>
             </div>
             <p className="text-[9px] leading-4 text-ink-3">
-              只做弹窗预览和复制，不下载文件。内容变化后需要重新分析并确认。
+              {english
+                ? '只做弹窗预览和复制，不下载文件。内容变化后需要重新翻译。'
+                : '只做弹窗预览和复制，不下载文件。内容变化后需要重新分析并确认。'}
             </p>
           </div>
         )

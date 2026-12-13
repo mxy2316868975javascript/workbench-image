@@ -13,21 +13,23 @@ import { AppError, messageOf } from '@/lib/errors'
 import { blobToDataUrl } from '@/lib/image-data'
 import { analyzeLink, type LinkLlmInsight } from '@/lib/link/analyze'
 import { cancelLinkJob, checkLinkHealth, createLinkJob, fetchLinkImage, pollLinkJob } from '@/lib/link/api'
-import {
-  buildImagePlans,
-  DEFAULT_GENERATION_CONFIG,
-  type GenerationConfig,
-  generateLinkImage,
-  type ImagePlanDraft,
-  type LinkImageLanguage,
-} from '@/lib/link/generate'
+import { buildImagePlans, generateLinkImage, type ImagePlanDraft, type LinkImageLanguage } from '@/lib/link/generate'
 import { analyzeLinkText, isLinkLlmConfigured } from '@/lib/link/llm'
 import { isPlanComplete, resetPlanOutputs, selectPlanImageRecords } from '@/lib/link/plan-state'
 import { linkProjectKey, normalizeLinkUrl, pickProjectWinners, projectKeyOfRecord } from '@/lib/link/project-key'
 import { translateLinkContent } from '@/lib/link/translate'
-import type { LinkDraft, LinkHealth, LinkImagePlan, LinkJobResult, LinkJobSnapshot } from '@/lib/link/types'
+import {
+  DEFAULT_GENERATION_CONFIG,
+  type GenerationConfig,
+  type LinkDraft,
+  type LinkHealth,
+  type LinkImagePlan,
+  type LinkJobResult,
+  type LinkJobSnapshot,
+} from '@/lib/link/types'
 import { parseLinkInput } from '@/lib/link/url'
 import { type TextVerifyResult, verifyImageText } from '@/lib/link/verify'
+import { computeSampleVersion, isSampleVersionStale, sampleVersionOf } from '@/lib/link/version'
 import { runLinkVision } from '@/lib/link/vision'
 import type { ParsedNoteContent } from '@/lib/noteContent'
 import {
@@ -94,22 +96,12 @@ function applyPlanDrafts(plans: LinkImagePlan[], drafts: ImagePlanDraft[]): Link
   })
 }
 
-/** 轻量 FNV-1a，用来给生成配置做版本号。 */
-function configHash(input: unknown): string {
-  const text = JSON.stringify(input)
-  let hash = 2166136261
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index)
-    hash = Math.imul(hash, 16777619)
-  }
-  return (hash >>> 0).toString(36)
-}
-
 export function createEmptyLinkDraft(): LinkDraft {
   const now = nowIso()
   return {
     id: crypto.randomUUID(),
     projectName: '',
+    generationConfig: { ...DEFAULT_GENERATION_CONFIG },
     platform: null,
     url: '',
     source: null,
@@ -193,7 +185,6 @@ export interface LinkWorkflowState {
   /** 生成中的流式 partial 图，按原图序号存放 */
   generatedPartial: Record<number, string>
   generatedPartialEn: Record<number, string>
-  generationConfig: GenerationConfig
   history: LinkProjectRecord[]
   health: LinkHealth | null
   setUrl: (value: string) => void
@@ -243,6 +234,16 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       set({ error: `保存失败：${messageOf(error)}` })
       return false
     }
+  }
+
+  // 配置输入框每敲一个字都会更新，落库做一次短 debounce。
+  let configPersistTimer: number | null = null
+  const schedulePersist = (): void => {
+    if (configPersistTimer !== null) window.clearTimeout(configPersistTimer)
+    configPersistTimer = window.setTimeout(() => {
+      configPersistTimer = null
+      void persistDraft()
+    }, 400)
   }
 
   const applySnapshot = (snapshot: LinkJobSnapshot): void => {
@@ -432,7 +433,6 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     generatedEn: {},
     generatedPartial: {},
     generatedPartialEn: {},
-    generationConfig: DEFAULT_GENERATION_CONFIG,
     history: [],
     health: null,
     previewOpen: false,
@@ -1158,22 +1158,57 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     },
 
     updateGenerationConfig: (patch) => {
-      set((state) => ({ generationConfig: { ...state.generationConfig, ...patch } }))
       const current = get().draft
-      const zhStale = hasSampleImage(current) && Boolean(current.confirmedSampleVersion)
-      const enStale = hasEnSampleImage(current) && Boolean(current.confirmedEnSampleVersion)
-      if (!zhStale && !enStale) return
+      const next: GenerationConfig = { ...current.generationConfig, ...patch }
+      if (
+        next.styleNote === current.generationConfig.styleNote &&
+        next.useReference === current.generationConfig.useReference &&
+        next.size === current.generationConfig.size
+      ) {
+        return
+      }
+      const withConfig = { ...current, generationConfig: next }
+      const zhStale = isSampleVersionStale(withConfig, 'zh')
+      const enStale = isSampleVersionStale(withConfig, 'en')
+      const before = get()
+      if (zhStale) {
+        for (const url of Object.values(before.generated)) {
+          if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+        }
+      }
+      if (enStale) {
+        for (const url of Object.values(before.generatedEn)) {
+          if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+        }
+      }
       set((state) => ({
         draft: {
           ...state.draft,
-          ...(zhStale ? { confirmedSampleVersion: '' } : {}),
-          ...(enStale ? { confirmedEnSampleVersion: '' } : {}),
+          generationConfig: next,
+          ...(zhStale
+            ? {
+                imagePlan: resetPlanOutputs(state.draft.imagePlan),
+                sampleVersion: '',
+                confirmedSampleVersion: '',
+                sampleCheck: null,
+                previewedAt: '',
+              }
+            : {}),
+          ...(enStale
+            ? {
+                enImagePlan: resetPlanOutputs(state.draft.enImagePlan),
+                enSampleVersion: '',
+                confirmedEnSampleVersion: '',
+                enSampleCheck: null,
+                enPreviewedAt: '',
+              }
+            : {}),
           updatedAt: nowIso(),
         },
-        ...(zhStale ? { statusMessage: '生成配置已修改，请重新生成并确认样图' } : {}),
-        ...(enStale ? { enStatusMessage: '生成配置已修改，请重新生成并确认英文样图' } : {}),
+        ...(zhStale ? { generated: {}, statusMessage: '生成配置已修改，请重新生成并确认样图' } : {}),
+        ...(enStale ? { generatedEn: {}, enStatusMessage: '生成配置已修改，请重新生成并确认英文样图' } : {}),
       }))
-      void persistDraft()
+      schedulePersist()
     },
 
     generateSample: async (language = 'zh') => {
@@ -1285,7 +1320,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         const result = await generateLinkImage({
           source: current.source,
           plan: samplePlan,
-          config: get().generationConfig,
+          config: get().draft.generationConfig,
           language,
           referenceDataUrl: get().images[samplePlan.index],
           signal,
@@ -1349,16 +1384,12 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           }
           warnings.push(`样图文字校对失败：${messageOf(error)}`)
         }
-        const sampleVersion = `v1-${configHash({
+        const sampleVersion = sampleVersionOf({
           analysisVersion: current.analysisVersion,
-          config: get().generationConfig,
+          config: get().draft.generationConfig,
           language,
-          plans: nextPlans.map((plan) => ({
-            index: plan.index,
-            illustration: plan.illustration,
-            textLines: plan.textLines,
-          })),
-        })}`
+          plans: nextPlans,
+        })
         if (english) {
           set((state) => ({
             draft: {
@@ -1458,8 +1489,13 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set(english ? { enError: '还没有生成英文样图' } : { error: '还没有生成样图' })
         return
       }
-      if (!version) {
-        set(english ? { enError: '英文样图版本缺失，请重新生成' } : { error: '样图版本缺失，请重新生成' })
+      const expected = computeSampleVersion(current, language)
+      if (!version || !expected || expected !== version) {
+        set(
+          english
+            ? { enError: '英文样图配置或图片计划已变化，请重新生成' }
+            : { error: '样图配置或图片计划已变化，请重新生成' },
+        )
         return
       }
       set((state) => ({
@@ -1486,6 +1522,15 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set(english ? { enError: '先确认英文样图再批量生成' } : { error: '先确认样图再批量生成' })
         return
       }
+      const expectedVersion = computeSampleVersion(current, language)
+      if (!expectedVersion || expectedVersion !== sampleVersion) {
+        set(
+          english
+            ? { enError: '英文样图与当前配置不一致，请重新生成并确认样图' }
+            : { error: '样图与当前配置不一致，请重新生成并确认样图' },
+        )
+        return
+      }
       if (english ? get().runningEn : get().runningZh) {
         set(
           english
@@ -1508,7 +1553,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         generateZhAbort = controller
       }
       const signal = controller.signal
-      const config = get().generationConfig
+      const config = get().draft.generationConfig
       set((state) => ({
         ...(english
           ? { runningEn: true, enStatusMessage: `批量生成英文图 0/${targets.length}`, enError: null }
@@ -1727,6 +1772,15 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         )
         return
       }
+      const expectedVersion = computeSampleVersion(current, language)
+      if (!expectedVersion || expectedVersion !== sampleVersion) {
+        set(
+          english
+            ? { enError: '英文样图与当前配置不一致，请重新生成并确认样图' }
+            : { error: '样图与当前配置不一致，请重新生成并确认样图' },
+        )
+        return
+      }
       const plan = plansFor(current, language).find((item) => item.index === index)
       if (!plan) return
       const controller = new AbortController()
@@ -1738,7 +1792,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         generateZhAbort = controller
       }
       const signal = controller.signal
-      const config = get().generationConfig
+      const config = get().draft.generationConfig
       set((state) => ({
         ...(english
           ? { runningEn: true, enStatusMessage: `重新生成英文图第 ${index + 1} 张`, enError: null }

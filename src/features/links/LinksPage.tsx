@@ -15,16 +15,19 @@ export function LinksPage() {
   const draft = useLinkWorkflow((state) => state.draft)
   const run = useLinkWorkflow((state) => state.run)
   const selected = useLinkWorkflow((state) => state.selected)
-  const running = useLinkWorkflow((state) => state.running)
+  const runningZh = useLinkWorkflow((state) => state.runningZh)
+  const runningEn = useLinkWorkflow((state) => state.runningEn)
+  const running = runningZh || runningEn
   const statusMessage = useLinkWorkflow((state) => state.statusMessage)
+  const enStatusMessage = useLinkWorkflow((state) => state.enStatusMessage)
   const error = useLinkWorkflow((state) => state.error)
+  const enError = useLinkWorkflow((state) => state.enError)
   const history = useLinkWorkflow((state) => state.history)
   const health = useLinkWorkflow((state) => state.health)
   const images = useLinkWorkflow((state) => state.images)
   const generated = useLinkWorkflow((state) => state.generated)
   const generatedEn = useLinkWorkflow((state) => state.generatedEn)
   const generatedPartial = useLinkWorkflow((state) => state.generatedPartial)
-  const generationConfig = useLinkWorkflow((state) => state.generationConfig)
   const setUrl = useLinkWorkflow((state) => state.setUrl)
   const select = useLinkWorkflow((state) => state.select)
   const start = useLinkWorkflow((state) => state.start)
@@ -40,25 +43,33 @@ export function LinksPage() {
   const previewOpen = useLinkWorkflow((state) => state.previewOpen)
   const openPreview = useLinkWorkflow((state) => state.openPreview)
   const closePreview = useLinkWorkflow((state) => state.closePreview)
-  const loadHistory = useLinkWorkflow((state) => state.loadHistory)
+  const dedupeProjects = useLinkWorkflow((state) => state.dedupeProjects)
+  const renameProject = useLinkWorkflow((state) => state.renameProject)
   const loadProject = useLinkWorkflow((state) => state.loadProject)
   const deleteProject = useLinkWorkflow((state) => state.deleteProject)
+  const deleteProjects = useLinkWorkflow((state) => state.deleteProjects)
   const newDraft = useLinkWorkflow((state) => state.newDraft)
   const checkHealth = useLinkWorkflow((state) => state.checkHealth)
   const saveCurrent = useLinkWorkflow((state) => state.saveCurrent)
 
   const [historyOpen, setHistoryOpen] = useState(false)
   const nodes = useMemo(() => deriveLinkNodes({ draft, run }), [draft, run])
+  const previewLanguage =
+    selected === 'translate' || selected === 'en-sample' || selected === 'en-batch' || selected === 'en-preview'
+      ? 'en'
+      : 'zh'
 
   useEffect(() => {
-    void loadHistory()
-    void checkHealth()
-    const stored = currentLinkDraftId()
-    const state = useLinkWorkflow.getState()
-    if (stored && !state.draft.url && !state.draft.source) {
-      void loadProject(stored)
-    }
-  }, [loadHistory, checkHealth, loadProject])
+    void (async () => {
+      await dedupeProjects()
+      await checkHealth()
+      const stored = currentLinkDraftId()
+      const state = useLinkWorkflow.getState()
+      if (stored && !state.draft.url && !state.draft.source) {
+        await loadProject(stored)
+      }
+    })()
+  }, [dedupeProjects, checkHealth, loadProject])
 
   useEffect(() => {
     const onPageHide = () => {
@@ -87,7 +98,7 @@ export function LinksPage() {
                 variant="secondary"
                 leftIcon={<Eye className="h-3.5 w-3.5" />}
                 disabled={!isConfirmed(draft) || hasStaleAnalysis(draft)}
-                onClick={() => void openPreview()}
+                onClick={() => void openPreview(previewLanguage)}
               >
                 预览
               </Button>
@@ -140,19 +151,25 @@ export function LinksPage() {
             继续
           </Button>
           {running ? (
-            <Button size="sm" variant="secondary" leftIcon={<Square className="h-3.5 w-3.5" />} onClick={stop}>
+            <Button size="sm" variant="secondary" leftIcon={<Square className="h-3.5 w-3.5" />} onClick={() => stop()}>
               停止
             </Button>
           ) : null}
         </div>
       </PageHeader>
 
-      {statusMessage || error || (health && !health.ego) ? (
+      {statusMessage || enStatusMessage || error || enError || (health && !health.ego) ? (
         <div className="shrink-0 space-y-1 border-b border-line bg-panel/60 px-4 py-1.5">
           {statusMessage ? (
             <p className="flex items-center gap-1.5 text-[10px] text-ink-3">
-              {running ? <Spinner className="h-3 w-3" /> : null}
+              {runningZh ? <Spinner className="h-3 w-3" /> : null}
               {statusMessage}
+            </p>
+          ) : null}
+          {enStatusMessage ? (
+            <p className="flex items-center gap-1.5 text-[10px] text-ink-3">
+              {runningEn ? <Spinner className="h-3 w-3" /> : null}
+              {enStatusMessage}
             </p>
           ) : null}
           {error ? (
@@ -161,6 +178,14 @@ export function LinksPage() {
               className="rounded-lg border border-danger/30 bg-danger-soft/60 px-2.5 py-1.5 text-[10px] text-danger"
             >
               {error}
+            </p>
+          ) : null}
+          {enError ? (
+            <p
+              role="alert"
+              className="rounded-lg border border-danger/30 bg-danger-soft/60 px-2.5 py-1.5 text-[10px] text-danger"
+            >
+              {enError}
             </p>
           ) : null}
           {health && !health.ego ? (
@@ -182,17 +207,18 @@ export function LinksPage() {
             draft={draft}
             run={run}
             nodeId={selected}
-            running={running}
+            runningZh={runningZh}
+            runningEn={runningEn}
             error={error}
             hasImageCache={images.length > 0}
             images={images}
             generated={generated}
             generatedEn={generatedEn}
             generatedPartial={generatedPartial}
-            generationConfig={generationConfig}
+            generationConfig={draft.generationConfig}
             onSetUrl={setUrl}
             onStart={() => void start()}
-            onStop={stop}
+            onStop={(language) => stop(language)}
             onRetry={retry}
             onRetryImage={(index, language) => void regenerateImage(index, language)}
             onConfirm={() => void confirmAnalysis()}
@@ -200,7 +226,7 @@ export function LinksPage() {
             onConfirmSample={(language) => confirmSample(language)}
             onRunBatch={(language) => void runBatch(language)}
             onUpdateConfig={updateGenerationConfig}
-            onPreview={() => void openPreview()}
+            onPreview={(language) => void openPreview(language)}
             onNew={newDraft}
           />
         </aside>
@@ -216,6 +242,7 @@ export function LinksPage() {
         images={images}
         generated={generated}
         generatedEn={generatedEn}
+        language={previewLanguage}
         onClose={closePreview}
       />
 
@@ -229,6 +256,8 @@ export function LinksPage() {
           void loadProject(id)
         }}
         onDelete={(id) => void deleteProject(id)}
+        onDeleteMany={(ids) => void deleteProjects(ids)}
+        onRename={(id, name) => void renameProject(id, name)}
       />
     </div>
   )
