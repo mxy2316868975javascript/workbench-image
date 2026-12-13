@@ -2,6 +2,7 @@ import '@xyflow/react/style.css'
 import { Eye, History, Link2, Play, Plus, SkipForward, Square } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Input, PageHeader, Spinner } from '@/components/ui'
+import { cn } from '@/lib/cn'
 import { platformLabel } from '@/lib/link/types'
 import { HistoryMenu } from './components/HistoryMenu'
 import { ResultPreviewModal } from './components/ResultPreviewModal'
@@ -88,22 +89,31 @@ export function LinksPage() {
   }, [saveCurrent])
 
   const healthLabel = health === null ? '检查环境…' : health.ego ? 'ego-browser 可用' : 'ego-browser 未安装'
-  const healthTone = health === null ? 'muted' : health.ego ? 'success' : 'warn'
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <PageHeader
         inline
+        className="py-2"
         icon={<Link2 className="h-4 w-4" />}
         title="链接拆解"
-        description="小红书 / 抖音 → 作品信息、配图和可复制预览"
+        badges={
+          <span className="inline-flex items-center gap-1 text-[10px] text-ink-3" title={healthLabel}>
+            <span
+              className={cn(
+                'h-1.5 w-1.5 rounded-full',
+                health === null ? 'bg-ink-3' : health.ego ? 'bg-success' : 'bg-warn',
+              )}
+            />
+            ego
+          </span>
+        }
         actions={
           <>
-            <Badge tone={healthTone}>{healthLabel}</Badge>
             {draft.analysis ? (
               <Button
                 size="sm"
-                variant="secondary"
+                variant="ghost"
                 leftIcon={<Eye className="h-3.5 w-3.5" />}
                 disabled={previewDisabled}
                 onClick={() => void openPreview(targetLanguage)}
@@ -113,19 +123,27 @@ export function LinksPage() {
             ) : null}
             <Button
               size="sm"
-              variant="secondary"
+              variant="ghost"
               leftIcon={<History className="h-3.5 w-3.5" />}
               onClick={() => setHistoryOpen(true)}
             >
               历史{history.length > 0 ? ` ${history.length}` : ''}
             </Button>
-            <Button size="sm" variant="ghost" leftIcon={<Plus className="h-3.5 w-3.5" />} onClick={newDraft}>
-              新建
+            <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 w-7 px-0"
+              aria-label="新建"
+              title="新建"
+              onClick={newDraft}
+            >
+              <Plus className="h-3.5 w-3.5" />
             </Button>
           </>
         }
       >
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-line bg-bg/60 py-1 pl-2 pr-1 transition-colors focus-within:border-accent/50 focus-within:ring-2 focus-within:ring-accent/10">
           <Input
             value={draft.url}
             onChange={(event) => setUrl(event.target.value)}
@@ -133,12 +151,13 @@ export function LinksPage() {
               if (event.key === 'Enter' && !running && draft.url) void start()
             }}
             placeholder="粘贴小红书 / 抖音链接或分享文案"
-            className="min-w-[220px] flex-1"
+            className="h-7 min-w-[140px] flex-1 border-0 bg-transparent px-0 text-[12px] shadow-none focus:border-transparent focus:ring-0"
             aria-label="链接"
           />
-          <Badge tone={draft.platform === 'douyin' ? 'info' : draft.platform === 'xhs' ? 'accent' : 'muted'}>
-            {platformLabel(draft.platform)}
-          </Badge>
+          {draft.platform ? (
+            <Badge tone={draft.platform === 'douyin' ? 'info' : 'accent'}>{platformLabel(draft.platform)}</Badge>
+          ) : null}
+          <span className="h-4 w-px shrink-0 bg-line" aria-hidden="true" />
           <Button
             size="sm"
             variant="primary"
@@ -146,21 +165,31 @@ export function LinksPage() {
             loading={running}
             disabled={running || !draft.url}
             onClick={() => void start()}
+            className="h-7 px-2.5"
           >
             开始
           </Button>
           <Button
             size="sm"
-            variant="secondary"
-            leftIcon={<SkipForward className="h-3.5 w-3.5" />}
+            variant="ghost"
+            className="h-7 w-7 px-0"
+            aria-label="继续"
+            title="继续"
             disabled={running || !draft.url}
             onClick={() => void continueRun()}
           >
-            继续
+            <SkipForward className="h-3.5 w-3.5" />
           </Button>
           {running ? (
-            <Button size="sm" variant="secondary" leftIcon={<Square className="h-3.5 w-3.5" />} onClick={() => stop()}>
-              停止
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 w-7 px-0 text-danger hover:bg-danger-soft"
+              aria-label="停止"
+              title="停止"
+              onClick={() => stop()}
+            >
+              <Square className="h-3.5 w-3.5" />
             </Button>
           ) : null}
         </div>
