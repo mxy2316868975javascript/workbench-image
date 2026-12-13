@@ -1,26 +1,5 @@
 /** 文案清洗与分页：只做断句和排版，不改写原文。 */
 
-export interface CopyPage {
-  id: string
-  panels: [string, string]
-}
-
-export interface SplitCopyResult {
-  sentences: string[]
-  pages: CopyPage[]
-  truncated: boolean
-}
-
-export interface CopyCount {
-  chars: number
-  effectiveChars: number
-  sentences: number
-  pages: number
-  truncated: boolean
-  usable: boolean
-  warning: string
-}
-
 const MAX_LINE_LENGTH = 36
 
 /** 去掉标点、符号和空白后的有效字数，用来判断正文是不是只有 # 或标点。 */
@@ -83,39 +62,4 @@ export function splitSentences(copy: string): string[] {
     }
   }
   return units
-}
-
-export function splitCopy(copy: string, options: { maxPages?: number; perPage?: number } = {}): SplitCopyResult {
-  const maxPages = Math.max(1, options.maxPages ?? 12)
-  const perPage = Math.max(1, Math.min(2, options.perPage ?? 2))
-  const units = splitSentences(copy)
-  const limited = units.slice(0, maxPages * perPage)
-  const pages: CopyPage[] = []
-
-  for (let index = 0; index < limited.length; index += perPage) {
-    const first = limited[index] ?? ''
-    const second = perPage > 1 ? (limited[index + 1] ?? '') : ''
-    pages.push({ id: `copy-page-${pages.length + 1}`, panels: [first, second] })
-  }
-
-  return {
-    sentences: units,
-    pages,
-    truncated: units.length > limited.length,
-  }
-}
-
-export function countCopy(copy: string, maxPages = 12): CopyCount {
-  const sentences = splitSentences(copy)
-  const effectiveChars = effectiveLength(copy)
-  const usable = effectiveChars >= 8 && sentences.length >= 1
-  return {
-    chars: copy.trim().length,
-    effectiveChars,
-    sentences: sentences.length,
-    pages: Math.min(maxPages, Math.ceil(sentences.length / 2)),
-    truncated: sentences.length > maxPages * 2,
-    usable,
-    warning: usable ? '' : copy.trim() ? '正文太短，可能在图片里；建议提取图片文字或手动粘贴' : '还没有正文',
-  }
 }

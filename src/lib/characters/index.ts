@@ -94,7 +94,6 @@ export {
   deleteCharacter,
   deleteGeneratedImages,
   duplicateCharacter,
-  getCharacter,
   getCharacterImage,
   listCharacters,
   reassignCharacterImages,

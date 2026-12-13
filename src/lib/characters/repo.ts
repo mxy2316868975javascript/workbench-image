@@ -29,11 +29,6 @@ export async function listCharacters(): Promise<CharacterCard[]> {
   return cards.reverse()
 }
 
-export async function getCharacter(id: string): Promise<CharacterCard | null> {
-  const db = await getDB()
-  return sanitizeCard(await db.get('characters', id))
-}
-
 /**
  * 新建或更新角色卡。
  * 图片压缩已在事务外完成，这里只做 IndexedDB 读写，保证卡片和图片同事务提交。

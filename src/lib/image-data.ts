@@ -1,9 +1,5 @@
 import { AppError } from './errors.ts'
 
-export function isDataUrl(value: string): boolean {
-  return /^data:[^,]+,/.test(value)
-}
-
 /** data URL 转 Blob，供 multipart /images/edits 使用。 */
 export function dataUrlToBlob(dataUrl: string): Blob {
   const match = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(dataUrl)
@@ -38,20 +34,6 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
   })
 }
 
-/** 上传字体文件：不压缩，直接转 data URL；只存本机。 */
-export function fileToFontDataUrl(file: File, maxBytes = 8 * 1024 * 1024): Promise<string> {
-  if (!/\.(ttf|otf|woff2?)$/i.test(file.name)) {
-    throw new AppError({ kind: 'validation', message: '字体格式只支持 ttf / otf / woff / woff2' })
-  }
-  if (file.size > maxBytes) {
-    throw new AppError({
-      kind: 'validation',
-      message: `字体文件不能超过 ${Math.round(maxBytes / 1024 / 1024)}MB`,
-    })
-  }
-  return blobToDataUrl(file)
-}
-
 /** 一致性评分前把图缩小，控制视觉模型 token；失败时退回原图。 */
 export async function resizeDataUrl(src: string, maxEdge = 640, quality = 0.8): Promise<string> {
   try {
@@ -78,15 +60,4 @@ export async function resizeDataUrl(src: string, maxEdge = 640, quality = 0.8): 
   } catch {
     return src
   }
-}
-
-/** canvas 渲染前把图片加载成 HTMLImageElement；远端图片尝试 CORS。 */
-export function loadImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const image = new Image()
-    if (!src.startsWith('data:')) image.crossOrigin = 'anonymous'
-    image.onload = () => resolve(image)
-    image.onerror = () => reject(new AppError({ kind: 'network', message: '图片加载失败' }))
-    image.src = src
-  })
 }

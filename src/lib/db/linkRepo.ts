@@ -255,11 +255,6 @@ export async function renameLinkProject(id: string, name: string): Promise<void>
   })
 }
 
-export async function deleteLinkProject(id: string): Promise<void> {
-  const db = await getDB()
-  await db.delete('linkProjects', id)
-}
-
 export async function deleteLinkProjects(ids: string[]): Promise<void> {
   const unique = [...new Set(ids)]
   if (unique.length === 0) return

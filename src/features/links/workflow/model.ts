@@ -579,11 +579,3 @@ export function deriveLinkNodes(input: { draft: LinkDraft; run: LinkRunMap }): L
     }
   })
 }
-
-export function firstAttentionNode(nodes: LinkNodeView[]): LinkNodeId {
-  return (
-    nodes.find((node) => node.status === 'error')?.id ??
-    nodes.find((node) => node.status === 'waiting_human')?.id ??
-    'link'
-  )
-}

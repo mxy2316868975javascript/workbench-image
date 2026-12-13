@@ -139,15 +139,10 @@ export interface NoteStructureDraft {
 const CONTENT_TYPES: NoteContentType[] = ['emotion', 'story', 'courseware', 'product', 'other']
 const DELIVERY_MODES: NoteDeliveryMode[] = ['verbatim', 'summary', 'outline', 'story']
 const TEXT_KINDS: NoteTextKind[] = ['title', 'heading', 'bullet', 'paragraph', 'quote', 'other']
-const IMAGE_ROLES: NoteImageRole[] = ['cover', 'slide', 'photo', 'screenshot', 'other']
 const CHARACTER_ROLES: NoteCharacterRole[] = ['protagonist', 'supporting', 'narrator']
 
 function normalizeEnum<T extends string>(value: string | undefined, options: T[], fallback: T): T {
   return options.find((option) => option === value) ?? fallback
-}
-
-function imageId(index: number): string {
-  return `note-image-${index + 1}`
 }
 
 function mapImageIds(indexes: number[] | undefined, images: NoteImageContent[]): string[] {
@@ -480,13 +475,6 @@ export function assessNoteContent(content: ParsedNoteContent): NoteQuality {
   }
 }
 
-export function segmentsToCopy(content: ParsedNoteContent): string {
-  return content.segments
-    .filter((segment) => segment.selected && segment.text.trim())
-    .map((segment) => segment.text.trim())
-    .join('\n')
-}
-
 export const CONTENT_TYPE_LABELS: Record<NoteContentType, string> = {
   emotion: '情感文字',
   story: '故事漫画',
@@ -501,5 +489,3 @@ export const DELIVERY_LABELS: Record<NoteDeliveryMode, string> = {
   outline: '课件大纲',
   story: '故事漫画',
 }
-
-export { IMAGE_ROLES, imageId as noteImageId, normalizeEnum }

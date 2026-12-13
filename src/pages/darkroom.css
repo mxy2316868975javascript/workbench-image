@@ -34,10 +34,6 @@
   overflow: hidden;
   background: #e7e2d7;
 }
-.darkroom-blank {
-  color: #635f58;
-  font-size: 12px;
-}
 .darkroom-empty {
   display: flex;
   height: 100%;

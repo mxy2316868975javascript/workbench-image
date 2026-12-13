@@ -4,11 +4,6 @@ import { dataUrlToBlob } from '../image-data.ts'
 import { getDB } from './core.ts'
 import type { LinkImageKind, LinkImageRecord } from './types'
 
-export async function putLinkImage(record: LinkImageRecord): Promise<void> {
-  const db = await getDB()
-  await db.put('linkImages', record)
-}
-
 /** 同一 draftId + index + kind 只保留一条记录：删旧和写新在同一个事务里。 */
 export async function replaceLinkImage(record: LinkImageRecord): Promise<void> {
   const db = await getDB()
@@ -68,28 +63,9 @@ export async function putLinkImageDataUrl(input: {
   }
 }
 
-export async function getLinkImage(id: string): Promise<LinkImageRecord | null> {
-  const record = await (await getDB()).get('linkImages', id)
-  return record && record.blob instanceof Blob ? record : null
-}
-
 export async function listLinkImages(draftId: string): Promise<LinkImageRecord[]> {
   const rows = await (await getDB()).getAllFromIndex('linkImages', 'by-draft', draftId)
   return rows.filter((row) => row.blob instanceof Blob).sort((a, b) => a.index - b.index)
-}
-
-export async function deleteLinkImagesBySlot(input: {
-  draftId: string
-  index: number
-  kind: LinkImageKind
-}): Promise<void> {
-  const db = await getDB()
-  const rows = await db.getAllFromIndex('linkImages', 'by-draft', input.draftId)
-  const targets = rows.filter((row) => row.index === input.index && row.kind === input.kind)
-  if (targets.length === 0) return
-  const tx = db.transaction('linkImages', 'readwrite')
-  for (const row of targets) await tx.store.delete(row.id)
-  await tx.done
 }
 
 export async function deleteLinkImagesByKinds(draftId: string, kinds: LinkImageKind[]): Promise<void> {

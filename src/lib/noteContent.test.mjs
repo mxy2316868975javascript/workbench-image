@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildNoteContent, segmentsToCopy } from './noteContent.ts'
+import { buildNoteContent } from './noteContent.ts'
 
 const note = {
   url: 'https://example.com/note',
@@ -72,12 +72,6 @@ test('merges detected characters and reference images', () => {
   const content = buildNoteContent(note, [withCharacter], draft)
   assert.equal(content.characters[0]?.name, '小禾')
   assert.deepEqual(content.characters[0]?.referenceImageIds, ['note-image-1'])
-})
-
-test('copy joins only selected segments', () => {
-  const content = buildNoteContent(note, [image], draft)
-  content.segments[1].selected = false
-  assert.equal(segmentsToCopy(content), '冬季常见传染病')
 })
 
 test('courseware fallback groups OCR blocks by slide', () => {

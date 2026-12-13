@@ -180,11 +180,6 @@ export function buildMarkdown(
   return language === 'en' ? buildEnglishMarkdownFrom(delivery) : buildChineseMarkdown(delivery)
 }
 
-/** 兼容旧调用：等价于 buildMarkdown(draft, 'en')。 */
-export function buildEnglishMarkdown(draft: LinkDraft): string {
-  return buildMarkdown(draft, 'en')
-}
-
 export function buildJson(draft: LinkDraft, language: LinkImageLanguage = 'zh', options: DeliveryOptions = {}): string {
   return JSON.stringify(buildDelivery(draft, language, options), null, 2)
 }
