@@ -15,6 +15,7 @@ import {
   UserCheck,
 } from 'lucide-react'
 import type { WorkflowStatusKey } from '../../../components/workflow/WorkflowStatus.ts'
+import { isPlanComplete } from '../../../lib/link/plan-state.ts'
 import type { LinkDraft } from '../../../lib/link/types.ts'
 import { platformLabel } from '../../../lib/link/types.ts'
 
@@ -29,7 +30,10 @@ export const LINK_NODE_IDS = [
   'sample',
   'translate',
   'batch',
+  'en-sample',
+  'en-batch',
   'preview',
+  'en-preview',
 ] as const
 
 export type LinkNodeId = (typeof LINK_NODE_IDS)[number]
@@ -167,19 +171,52 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     hint: '按原图逐张生成',
     icon: Images,
     position: { x: 768, y: 360 },
+    handles: { target: 'left', source: 'right' },
+    substeps: [sub('generate', '逐张生成')],
+    review: false,
+  },
+  'en-sample': {
+    id: 'en-sample',
+    index: 11,
+    title: '英文样图',
+    hint: '先出一张英文图，确认质量',
+    icon: ImagePlus,
+    position: { x: 768, y: 540 },
     handles: { target: 'left', source: 'bottom' },
+    substeps: [sub('plan', '整理画面'), sub('generate', '生成英文样图'), sub('confirm', '确认英文样图')],
+    review: true,
+  },
+  'en-batch': {
+    id: 'en-batch',
+    index: 12,
+    title: '英文批量',
+    hint: '按原图逐张生成英文图',
+    icon: Images,
+    position: { x: 768, y: 720 },
+    handles: { target: 'top', source: 'right' },
     substeps: [sub('generate', '逐张生成')],
     review: false,
   },
   preview: {
     id: 'preview',
-    index: 11,
+    index: 13,
     title: '结果预览',
     hint: '原图与生成图对照',
     icon: Eye,
-    position: { x: 768, y: 540 },
-    handles: { target: 'top', source: null },
+    position: { x: 1152, y: 360 },
+    handles: { target: 'left', source: null },
     substeps: [sub('open', '打开预览'), sub('copy', '复制结果')],
+    review: false,
+  },
+  'en-preview': {
+    id: 'en-preview',
+    index: 14,
+    title: '英文预览',
+    hint: '英文交付与英文图对照',
+    icon: Eye,
+    position: { x: 1152, y: 720 },
+    handles: { target: 'left', source: null },
+    substeps: [sub('open', '打开英文预览'), sub('copy', '复制英文结果')],
     review: false,
   },
 }
@@ -202,7 +239,7 @@ function edge(source: LinkNodeId, target: LinkNodeId): LinkEdgeDefinition {
   }
 }
 
-/** 显式连线：review 之后分成中文生成和英文翻译两条并行分支，再汇入批量生成。 */
+/** 显式连线：review 之后分成中文和英文两条独立链路，各自生成、各自预览。 */
 export const LINK_EDGES: LinkEdgeDefinition[] = [
   edge('link', 'login'),
   edge('login', 'content'),
@@ -212,9 +249,11 @@ export const LINK_EDGES: LinkEdgeDefinition[] = [
   edge('analyze', 'review'),
   edge('review', 'sample'),
   edge('sample', 'batch'),
-  edge('review', 'translate'),
-  edge('translate', 'batch'),
   edge('batch', 'preview'),
+  edge('review', 'translate'),
+  edge('translate', 'en-sample'),
+  edge('en-sample', 'en-batch'),
+  edge('en-batch', 'en-preview'),
 ]
 
 export const LINK_STATUS_LABEL: Record<WorkflowStatusKey, string> = {
@@ -287,7 +326,7 @@ export function hasEnSampleImage(draft: LinkDraft): boolean {
 
 export function enGenerationProgress(draft: LinkDraft): { done: number; total: number } {
   return {
-    done: draft.enImagePlan.filter((plan) => plan.status === 'done').length,
+    done: draft.enImagePlan.filter((plan) => isPlanComplete(plan)).length,
     total: draft.enImagePlan.length,
   }
 }
@@ -302,7 +341,7 @@ export function hasSampleImage(draft: LinkDraft): boolean {
 
 export function generationProgress(draft: LinkDraft): { done: number; total: number } {
   return {
-    done: draft.imagePlan.filter((plan) => plan.status === 'done').length,
+    done: draft.imagePlan.filter((plan) => isPlanComplete(plan)).length,
     total: draft.imagePlan.length,
   }
 }
@@ -328,6 +367,12 @@ export function canRunNode(id: LinkNodeId, draft: LinkDraft): boolean {
       return Boolean(draft.noteContent && draft.confirmedVersion)
     case 'batch':
       return isSampleConfirmed(draft)
+    case 'en-sample':
+      return Boolean(draft.noteContent && draft.confirmedVersion && draft.translation && !hasStaleTranslation(draft))
+    case 'en-batch':
+      return isEnSampleConfirmed(draft)
+    case 'en-preview':
+      return Boolean(draft.translation) && !hasStaleTranslation(draft)
     case 'preview':
       return Boolean(draft.analysis) && isConfirmed(draft) && !hasStaleAnalysis(draft)
   }
@@ -355,9 +400,18 @@ function hasDoneData(id: LinkNodeId, draft: LinkDraft): boolean {
       return Boolean(draft.translation)
     case 'batch':
       return (
-        (draft.imagePlan.length > 0 && draft.imagePlan.every((plan) => plan.status === 'done')) ||
-        (draft.enImagePlan.length > 0 && draft.enImagePlan.every((plan) => plan.status === 'done'))
+        isSampleConfirmed(draft) && draft.imagePlan.length > 0 && draft.imagePlan.every((plan) => isPlanComplete(plan))
       )
+    case 'en-sample':
+      return hasEnSampleImage(draft)
+    case 'en-batch':
+      return (
+        isEnSampleConfirmed(draft) &&
+        draft.enImagePlan.length > 0 &&
+        draft.enImagePlan.every((plan) => isPlanComplete(plan))
+      )
+    case 'en-preview':
+      return Boolean(draft.enPreviewedAt)
     case 'preview':
       return Boolean(draft.previewedAt)
   }
@@ -386,22 +440,30 @@ function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
       return `${draft.analysis.insights.length} 条观察`
     }
     case 'review':
-      if (isConfirmed(draft)) return '已确认'
-      return draft.analysis ? '待确认' : '等待分析'
+      if (isConfirmed(draft)) return hasStaleAnalysis(draft) ? '分析已过期，重新分析' : '已确认'
+      if (!draft.analysis) return '等待分析'
+      return hasStaleAnalysis(draft) ? '分析已过期，重新分析' : '待确认'
     case 'sample':
       if (!hasSampleImage(draft)) return '等待生成'
       return isSampleConfirmed(draft) ? '已确认样图' : '等待确认'
     case 'translate':
       if (!draft.translation) return '等待翻译'
       return `${draft.translation.title.slice(0, 20)} · ${draft.translation.tags.length} 个英文标签`
-    case 'batch': {
+    case 'batch':
+      return `${generation.done}/${generation.total} 张 · ${draft.imagePlan.filter((plan) => plan.status === 'error').length} 失败`
+    case 'en-sample':
+      if (!hasEnSampleImage(draft)) return '等待生成'
+      return isEnSampleConfirmed(draft) ? '已确认英文样图' : '等待确认'
+    case 'en-batch': {
       const english = enGenerationProgress(draft)
-      const zhPart = `${generation.done}/${generation.total} 张`
-      return english.total > 0 ? `${zhPart} · 英文 ${english.done}/${english.total}` : zhPart
+      return `${english.done}/${english.total} 张`
     }
     case 'preview':
       if (draft.previewedAt) return '已打开预览'
       return isConfirmed(draft) ? '打开弹窗预览' : '等待确认'
+    case 'en-preview':
+      if (draft.enPreviewedAt) return '已打开英文预览'
+      return draft.translation ? '打开英文预览' : '等待翻译'
   }
 }
 
@@ -415,7 +477,7 @@ function nodeStatus(id: LinkNodeId, draft: LinkDraft, run: LinkNodeRun | undefin
   const stale = hasStaleAnalysis(draft)
 
   if (id === 'review') {
-    if (draft.analysis && !isConfirmed(draft)) return 'waiting_human'
+    if (draft.analysis && !isConfirmed(draft)) return stale ? 'ready' : 'waiting_human'
     if (isConfirmed(draft)) return stale ? 'warning' : 'success'
     return canRunNode(id, draft) ? 'ready' : 'idle'
   }
@@ -437,7 +499,20 @@ function nodeStatus(id: LinkNodeId, draft: LinkDraft, run: LinkNodeRun | undefin
   }
   if (id === 'batch') {
     if (done) return 'success'
-    if ([...draft.imagePlan, ...draft.enImagePlan].some((plan) => plan.status === 'error')) return 'warning'
+    if (draft.imagePlan.some((plan) => plan.status === 'error')) return 'warning'
+    return canRunNode(id, draft) ? 'ready' : 'idle'
+  }
+  if (id === 'en-sample') {
+    if (!hasEnSampleImage(draft)) return canRunNode(id, draft) ? 'ready' : 'idle'
+    return isEnSampleConfirmed(draft) ? 'success' : 'waiting_human'
+  }
+  if (id === 'en-batch') {
+    if (done) return 'success'
+    if (draft.enImagePlan.some((plan) => plan.status === 'error')) return 'warning'
+    return canRunNode(id, draft) ? 'ready' : 'idle'
+  }
+  if (id === 'en-preview') {
+    if (draft.enPreviewedAt) return hasStaleTranslation(draft) ? 'warning' : 'success'
     return canRunNode(id, draft) ? 'ready' : 'idle'
   }
   if (id === 'content' && draft.source && /安全限制|访问频繁|异常访问/.test(draft.source.title)) {
@@ -457,7 +532,8 @@ function substepStatus(
   if (run.status === 'done' || nodeStatusValue === 'success') return 'success'
   if (run.status === 'error') {
     const current = node.substeps.findIndex((item) => item.id === run.substep)
-    if (current < 0 || substepIndex <= current) return substepIndex === Math.max(current, 0) ? 'error' : 'success'
+    if (current < 0) return substepIndex === 0 ? 'error' : 'pending'
+    if (substepIndex <= current) return substepIndex === current ? 'error' : 'success'
     return 'pending'
   }
   if (run.status === 'aborted') return 'canceled'

@@ -223,12 +223,16 @@ test('sample waits for confirmed analysis, then human confirmation', () => {
   assert.equal(view(sampled, 'sample').status, 'waiting_human')
   assert.equal(view(sampled, 'batch').status, 'idle')
 
+  const confirmedPlans = [
+    ...imagePlan('sample'),
+    { ...imagePlan('idle')[0], index: 1, sourceUrl: 'https://example.com/2.webp', imageId: null },
+  ]
   const confirmed = deriveLinkNodes({
     draft: draft({
       ...base,
       sampleVersion: 's1',
       confirmedSampleVersion: 's1',
-      imagePlan: imagePlan('sample'),
+      imagePlan: confirmedPlans,
     }),
     run: {},
   })
@@ -250,22 +254,31 @@ test('batch completes when every plan is generated', () => {
   assert.equal(view(done, 'batch').status, 'success')
 })
 
-test('workflow keeps 11 nodes with translate between sample and batch', () => {
-  assert.equal(LINK_NODE_IDS.length, 11)
-  const sample = LINK_NODE_IDS.indexOf('sample')
-  const translate = LINK_NODE_IDS.indexOf('translate')
-  const batch = LINK_NODE_IDS.indexOf('batch')
-  assert.ok(sample < translate && translate < batch)
+test('workflow keeps 14 nodes with two independent chains', () => {
+  assert.equal(LINK_NODE_IDS.length, 14)
+  assert.deepEqual(LINK_NODE_IDS.slice(7), [
+    'sample',
+    'translate',
+    'batch',
+    'en-sample',
+    'en-batch',
+    'preview',
+    'en-preview',
+  ])
 })
 
-test('review forks into parallel sample and translate branches', () => {
+test('review forks into two independent chains', () => {
   const pairs = LINK_EDGES.map((item) => `${item.source}->${item.target}`)
   assert.ok(pairs.includes('review->sample'))
-  assert.ok(pairs.includes('review->translate'))
   assert.ok(pairs.includes('sample->batch'))
-  assert.ok(pairs.includes('translate->batch'))
+  assert.ok(pairs.includes('batch->preview'))
+  assert.ok(pairs.includes('review->translate'))
+  assert.ok(pairs.includes('translate->en-sample'))
+  assert.ok(pairs.includes('en-sample->en-batch'))
+  assert.ok(pairs.includes('en-batch->en-preview'))
   assert.equal(LINK_EDGES.filter((item) => item.source === 'review').length, 2)
-  assert.equal(LINK_EDGES.filter((item) => item.target === 'batch').length, 2)
+  assert.equal(LINK_EDGES.filter((item) => item.target === 'batch').length, 1)
+  assert.equal(LINK_EDGES.filter((item) => item.target === 'en-batch').length, 1)
 })
 
 function translation() {
@@ -319,16 +332,117 @@ test('english sample keeps its own version chain', () => {
   assert.equal(isEnSampleConfirmed({ ...confirmed, enSampleVersion: 'e2' }), false)
 })
 
-test('batch completes when every english plan is generated', () => {
+test('english batch completes only when every english plan is generated', () => {
   const done = deriveLinkNodes({
     draft: draft({
       source: source(),
       noteContent: noteContent(),
       imagePlan: imagePlan('idle'),
       enImagePlan: imagePlan('done'),
+      enSampleVersion: 'e1',
+      confirmedEnSampleVersion: 'e1',
     }),
     run: {},
   })
-  assert.equal(view(done, 'batch').status, 'success')
-  assert.ok(view(done, 'batch').summary.includes('英文 1/1'))
+  assert.equal(view(done, 'batch').status, 'idle')
+  assert.equal(view(done, 'en-batch').status, 'success')
+})
+
+test('english sample waits for translation, then human confirmation', () => {
+  const base = {
+    source: source(),
+    noteContent: noteContent(),
+    analysis: analysis(),
+    contentVersion: 'v1',
+    analysisVersion: 'v1',
+    confirmedVersion: 'v1',
+    translation: null,
+    translationVersion: '',
+    enImagePlan: [],
+  }
+  const waiting = deriveLinkNodes({ draft: draft(base), run: {} })
+  assert.equal(view(waiting, 'en-sample').status, 'idle')
+
+  const translated = {
+    ...base,
+    translation: translation(),
+    translationVersion: 'v1',
+    enImagePlan: imagePlan('idle'),
+  }
+  const ready = deriveLinkNodes({ draft: draft(translated), run: {} })
+  assert.equal(view(ready, 'en-sample').status, 'ready')
+  assert.equal(view(ready, 'en-batch').status, 'idle')
+  assert.equal(view(ready, 'en-preview').status, 'ready')
+
+  const sampledPlans = [
+    ...imagePlan('sample'),
+    { ...imagePlan('idle')[0], index: 1, sourceUrl: 'https://example.com/2.webp', imageId: null },
+  ]
+  const sampled = { ...translated, enImagePlan: sampledPlans, enSampleVersion: 'e1' }
+  const sampledNodes = deriveLinkNodes({ draft: draft(sampled), run: {} })
+  assert.equal(view(sampledNodes, 'en-sample').status, 'waiting_human')
+
+  const confirmed = { ...sampled, confirmedEnSampleVersion: 'e1' }
+  const confirmedNodes = deriveLinkNodes({ draft: draft(confirmed), run: {} })
+  assert.equal(view(confirmedNodes, 'en-sample').status, 'success')
+  assert.equal(view(confirmedNodes, 'en-batch').status, 'ready')
+})
+
+test('english preview completes with its own previewedAt', () => {
+  const translated = draft({
+    source: source(),
+    noteContent: noteContent(),
+    translation: translation(),
+    translationVersion: 'v1',
+    contentVersion: 'v1',
+    enPreviewedAt: '2026-12-12T00:00:00.000Z',
+  })
+  const nodes = deriveLinkNodes({ draft: translated, run: {} })
+  assert.equal(view(nodes, 'en-preview').status, 'success')
+  assert.equal(view(nodes, 'preview').status, 'idle')
+})
+
+test('stale unconfirmed analysis points review back to re-analysis', () => {
+  const nodes = deriveLinkNodes({
+    draft: draft({
+      source: source(),
+      analysis: analysis(),
+      contentVersion: 'v2',
+      analysisVersion: 'v1',
+    }),
+    run: {},
+  })
+  assert.equal(view(nodes, 'review').status, 'ready')
+  assert.match(view(nodes, 'review').summary, /重新分析/)
+})
+
+test('batch only completes after the sample is confirmed', () => {
+  const base = {
+    source: source(),
+    noteContent: noteContent(),
+    analysis: analysis(),
+    contentVersion: 'v1',
+    analysisVersion: 'v1',
+    confirmedVersion: 'v1',
+    imagePlan: imagePlan('sample'),
+    sampleVersion: 's1',
+  }
+  const unconfirmed = deriveLinkNodes({ draft: draft(base), run: {} })
+  assert.equal(view(unconfirmed, 'batch').status, 'idle')
+
+  const confirmed = deriveLinkNodes({ draft: draft({ ...base, confirmedSampleVersion: 's1' }), run: {} })
+  assert.equal(view(confirmed, 'batch').status, 'success')
+})
+
+test('a failed fetch marks the first substep as error when no substep is reported', () => {
+  const nodes = deriveLinkNodes({
+    draft: draft({ url: 'https://xhslink.com/o/1' }),
+    run: {
+      link: { status: 'error', substep: null, done: null, total: null, error: '抓取失败', startedAt: 1 },
+    },
+  })
+  const link = view(nodes, 'link')
+  assert.equal(link.status, 'error')
+  assert.equal(link.substeps[0].status, 'error')
+  assert.equal(link.substeps[1].status, 'pending')
 })
