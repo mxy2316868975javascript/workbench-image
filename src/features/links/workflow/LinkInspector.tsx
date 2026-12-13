@@ -7,12 +7,27 @@ import { SubstepTimeline } from '@/components/workflow/SubstepTimeline'
 import { WorkflowInspectorHeader } from '@/components/workflow/WorkflowInspectorHeader'
 import { WorkflowInspectorSection } from '@/components/workflow/WorkflowInspectorSection'
 import type { LinkImageLanguage } from '@/lib/link/generate'
-import type { GenerationConfig, LinkDraft } from '@/lib/link/types'
+import type { GenerationConfig, LinkDraft, LinkHealth } from '@/lib/link/types'
 import { platformLabel } from '@/lib/link/types'
 import { AnalysisPanels } from '../components/AnalysisPanels'
+import { DetailSections } from '../components/DetailSections'
 import { LinkImageGrid, type LinkImageItem } from '../components/LinkImageGrid'
 import { LoginPanel } from '../components/LoginPanel'
 import { SourceCard } from '../components/SourceCard'
+import {
+  buildAnalyzeDetails,
+  buildBatchDetails,
+  buildCleanDetails,
+  buildContentDetails,
+  buildDeliveryDetails,
+  buildLinkDetails,
+  buildLoginDetails,
+  buildPlanDetails,
+  buildReviewDetails,
+  buildSampleCheckDetails,
+  buildTranslationDetails,
+  buildVisionDetails,
+} from './inspector-details'
 import {
   deriveLinkNodes,
   enGenerationProgress,
@@ -29,23 +44,6 @@ import {
   type LinkRunMap,
 } from './model'
 
-const BODY_TITLE: Record<LinkNodeId, string> = {
-  link: '链接输入',
-  login: '登录说明',
-  content: '内容概览',
-  clean: '内容归档',
-  vision: '图片解析',
-  analyze: '分析结果',
-  review: '确认',
-  sample: '生成样图',
-  translate: '英文翻译',
-  batch: '批量生成',
-  'en-sample': '英文样图',
-  'en-batch': '英文批量',
-  preview: '结果预览',
-  'en-preview': '英文预览',
-}
-
 export interface LinkInspectorProps {
   draft: LinkDraft
   run: LinkRunMap
@@ -55,6 +53,9 @@ export interface LinkInspectorProps {
   /** 任一链路、抓取流水线或历史恢复中 */
   busy: boolean
   error: string | null
+  enError: string | null
+  health: LinkHealth | null
+  historyCount: number
   hasImageCache: boolean
   images: string[]
   generated: Record<number, string>
@@ -84,6 +85,9 @@ export function LinkInspector({
   runningEn,
   busy,
   error,
+  enError,
+  health,
+  historyCount,
   hasImageCache,
   images,
   generated,
@@ -115,7 +119,6 @@ export function LinkInspector({
   const currentProgress = english ? enGenerationProgress(draft) : generationProgress(draft)
   const sampleConfirmed = english ? isEnSampleConfirmed(draft) : isSampleConfirmed(draft)
   const hasSample = english ? hasEnSampleImage(draft) : hasSampleImage(draft)
-  const sampleCheck = english ? draft.enSampleCheck : draft.sampleCheck
   const generateDisabled =
     busy || !draft.noteContent || !isConfirmed(draft) || (english && (!draft.translation || hasStaleTranslation(draft)))
   const viewer = useImageViewer()
@@ -180,9 +183,10 @@ export function LinkInspector({
 
   const renderBody = () => {
     switch (node.id) {
-      case 'link':
+      case 'link': {
+        const sections = buildLinkDetails(draft, historyCount)
         return (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <Field
               label="链接"
               htmlFor="link-url"
@@ -227,24 +231,34 @@ export function LinkInspector({
             <p className="text-[9px] leading-4 text-ink-3">
               需要本地 pnpm dev / preview，并安装 ego-browser；静态部署没有抓取接口。
             </p>
+            <DetailSections sections={sections} />
           </div>
         )
+      }
 
-      case 'login':
+      case 'login': {
+        const sections = buildLoginDetails(draft, run, health)
         return (
-          <LoginPanel
-            platform={draft.platform}
-            message={node.error ?? ''}
-            running={busy}
-            onRetry={() => onRetry('login')}
-            onStop={onStop}
-          />
+          <div className="space-y-4">
+            <LoginPanel
+              platform={draft.platform}
+              message={node.error ?? ''}
+              running={busy}
+              done={Boolean(draft.source)}
+              onRetry={() => onRetry('login')}
+              onStop={onStop}
+            />
+            <DetailSections sections={sections} />
+          </div>
         )
+      }
 
-      case 'content':
+      case 'content': {
+        const sections = buildContentDetails(draft)
         return draft.source ? (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <SourceCard source={draft.source} />
+            <DetailSections sections={sections} />
             <Button
               size="sm"
               variant="secondary"
@@ -258,10 +272,12 @@ export function LinkInspector({
         ) : (
           <EmptyState title="还没有内容" description="抓取完成后会显示标题、作者、互动和配图。" />
         )
+      }
 
-      case 'vision':
+      case 'vision': {
+        const sections = buildVisionDetails(draft)
         return (
-          <div className="space-y-3">
+          <div className="space-y-4">
             {node.status === 'running' ? (
               <div className="flex items-center gap-2 text-[10px] text-ink-3">
                 <Spinner className="h-3 w-3" />
@@ -275,28 +291,7 @@ export function LinkInspector({
               />
             ) : null}
             {draft.noteContent ? (
-              <div className="space-y-2">
-                <div className="flex flex-wrap gap-1.5">
-                  <Badge tone="accent">{draft.noteContent.images.length} 张图</Badge>
-                  <Badge tone="info">{draft.noteContent.segments.length} 段文案</Badge>
-                  <Badge tone={draft.noteContent.quality.usable ? 'success' : 'warn'}>
-                    {draft.noteContent.quality.usable ? '文案可用' : '文案偏少'}
-                  </Badge>
-                </div>
-                <div className="space-y-1.5">
-                  {draft.noteContent.images.map((image) => (
-                    <div
-                      key={image.id}
-                      className="rounded-lg border border-line bg-subtle/25 px-2.5 py-2 text-[10px] leading-4"
-                    >
-                      <p className="font-medium text-ink">第 {image.index + 1} 张</p>
-                      <p className="mt-0.5 whitespace-pre-wrap text-ink-3">
-                        {image.textBlocks.map((block) => block.text).join(' / ') || '没有识别到文字'}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <DetailSections sections={sections} />
             ) : (
               <EmptyState title="还没有解析图片" description="抓取完成后会自动逐图识别文字和画面。" />
             )}
@@ -304,42 +299,20 @@ export function LinkInspector({
               size="sm"
               variant="secondary"
               leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-              disabled={running || !draft.source || images.length === 0}
+              disabled={running || !draft.source || images.filter(Boolean).length === 0}
               onClick={() => onRetry('vision')}
             >
               {draft.noteContent ? '重新解析图片' : '解析图片'}
             </Button>
           </div>
         )
+      }
 
-      case 'clean':
+      case 'clean': {
+        const sections = buildCleanDetails(draft)
         return draft.source ? (
-          <div className="space-y-3">
-            <div className="grid grid-cols-3 gap-1.5">
-              {[
-                { label: '配图', value: draft.source.imageUrls.length },
-                { label: '标签', value: draft.source.tags.length },
-                { label: '点赞', value: draft.source.stats.likes ?? '—' },
-              ].map((item) => (
-                <div key={item.label} className="rounded-lg border border-line bg-subtle/35 px-2 py-1.5">
-                  <p className="font-mono text-[13px] font-semibold tabular-nums text-ink">{item.value}</p>
-                  <p className="mt-0.5 text-[9px] text-ink-3">{item.label}</p>
-                </div>
-              ))}
-            </div>
-
-            {draft.source.tags.length > 0 ? (
-              <WorkflowInspectorSection title="标签">
-                <div className="flex flex-wrap gap-1">
-                  {draft.source.tags.map((tag) => (
-                    <span key={tag} className="rounded-md bg-subtle/70 px-1.5 py-0.5 text-[10px] text-ink-2">
-                      #{tag}
-                    </span>
-                  ))}
-                </div>
-              </WorkflowInspectorSection>
-            ) : null}
-
+          <div className="space-y-4">
+            <DetailSections sections={sections} />
             <Button
               size="sm"
               variant="secondary"
@@ -353,10 +326,12 @@ export function LinkInspector({
         ) : (
           <EmptyState title="还没有作品信息" description="抓取完成后会自动整理配图和元数据。" />
         )
+      }
 
-      case 'analyze':
+      case 'analyze': {
+        const sections = buildAnalyzeDetails(draft)
         return (
-          <div className="space-y-3">
+          <div className="space-y-4">
             {stale ? (
               <div className="flex items-start gap-1.5 rounded-lg border border-warn/30 bg-warn-soft/50 px-2.5 py-2 text-[10px] leading-4 text-warn">
                 <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
@@ -383,6 +358,7 @@ export function LinkInspector({
                 description="抓取作品后会自动做规则分析；配置文本模型后会补上摘要和洞察。"
               />
             )}
+            <DetailSections sections={sections} />
             <Button
               size="sm"
               variant="secondary"
@@ -394,10 +370,12 @@ export function LinkInspector({
             </Button>
           </div>
         )
+      }
 
-      case 'review':
+      case 'review': {
+        const sections = buildReviewDetails(draft)
         return (
-          <div className="space-y-3">
+          <div className="space-y-4">
             {draft.analysis ? (
               <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
                 <p className="text-[11px] leading-5 text-ink-2">{draft.analysis.summary}</p>
@@ -414,6 +392,8 @@ export function LinkInspector({
 
             {stale ? <p className="text-[10px] text-warn">分析结果已过期，先重新分析。</p> : null}
 
+            <DetailSections sections={sections} />
+
             <Button
               size="sm"
               variant="primary"
@@ -426,11 +406,14 @@ export function LinkInspector({
             <p className="text-[9px] leading-4 text-ink-3">确认后会直接打开预览弹窗；内容变化后需要重新确认。</p>
           </div>
         )
+      }
 
       case 'sample':
-      case 'en-sample':
+      case 'en-sample': {
+        const planSections = buildPlanDetails(draft, language)
+        const checkSections = buildSampleCheckDetails(draft, language)
         return (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
               <label className="flex items-center gap-2 text-[10px] text-ink-2">
                 <input
@@ -447,6 +430,7 @@ export function LinkInspector({
                 className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
               />
             </div>
+            <DetailSections sections={planSections} />
             {sampleImage ? (
               <LinkImageGrid
                 items={sampleItems}
@@ -476,25 +460,7 @@ export function LinkInspector({
                 description="按第 1 张原图生成一张，确认质量后再批量生成。"
               />
             )}
-            {sampleCheck ? (
-              <div className="rounded-lg border border-line bg-subtle/25 px-2.5 py-2 text-[10px] leading-4">
-                <p className={sampleCheck.matched ? 'text-success' : 'text-warn'}>
-                  {sampleCheck.matched
-                    ? '文字校对通过'
-                    : `文字校对：缺 ${sampleCheck.missing.length} 行 · 错 ${sampleCheck.mismatched.length} 处 · 多 ${sampleCheck.extra.length} 行`}
-                </p>
-                {sampleCheck.mismatched.slice(0, 3).map((item) => (
-                  <p key={`${item.expected}-${item.actual}`} className="mt-1 text-ink-3">
-                    应为「{item.expected}」→ 实际「{item.actual}」
-                  </p>
-                ))}
-                {sampleCheck.missing.slice(0, 3).map((line) => (
-                  <p key={line} className="mt-1 text-ink-3">
-                    缺少「{line}」
-                  </p>
-                ))}
-              </div>
-            ) : null}
+            <DetailSections sections={checkSections} />
             <div className="flex flex-wrap gap-2">
               {sampleImage ? (
                 <Button
@@ -528,10 +494,12 @@ export function LinkInspector({
             ) : null}
           </div>
         )
+      }
 
-      case 'translate':
+      case 'translate': {
+        const sections = buildTranslationDetails(draft)
         return (
-          <div className="space-y-3">
+          <div className="space-y-4">
             {node.status === 'running' ? (
               <div className="flex items-center gap-2 text-[10px] text-ink-3">
                 <Spinner className="h-3 w-3" />
@@ -539,31 +507,7 @@ export function LinkInspector({
               </div>
             ) : null}
             {draft.translation ? (
-              <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
-                <p className="text-[11px] font-medium text-ink">{draft.translation.title || '英文标题'}</p>
-                {draft.translation.paragraphs.length > 0 ? (
-                  <div className="space-y-1">
-                    {draft.translation.paragraphs.slice(0, 6).map((paragraph) => (
-                      <p key={paragraph.id} className="text-[10px] leading-4 text-ink-3">
-                        {paragraph.text}
-                      </p>
-                    ))}
-                  </div>
-                ) : null}
-                {draft.translation.tags.length > 0 ? (
-                  <div className="flex flex-wrap gap-1">
-                    {draft.translation.tags.map((tag) => (
-                      <span key={tag} className="rounded-md bg-subtle/70 px-1.5 py-0.5 text-[9px] text-ink-2">
-                        #{tag}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-                <p className="text-[9px] text-ink-3">
-                  {draft.translation.paragraphs.length} 段文案 · {Object.keys(draft.translation.imageLines).length}{' '}
-                  张图的文字已翻译
-                </p>
-              </div>
+              <DetailSections sections={sections} />
             ) : (
               <EmptyState title="还没有英文翻译" description="完成人工确认后，可以并行翻译英文文案和图上文字。" />
             )}
@@ -578,12 +522,14 @@ export function LinkInspector({
             </Button>
           </div>
         )
+      }
 
       case 'batch':
       case 'en-batch': {
         const progress = currentProgress
+        const sections = buildBatchDetails(draft, language)
         return (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <div className="grid grid-cols-3 gap-1.5">
               {[
                 { label: '已生成', value: progress.done },
@@ -637,6 +583,7 @@ export function LinkInspector({
                   ))}
               </div>
             ) : null}
+            <DetailSections sections={sections} />
             {!sampleConfirmed ? (
               <p className="text-[9px] leading-4 text-warn">
                 {english
@@ -685,9 +632,10 @@ export function LinkInspector({
       }
 
       case 'preview':
-      case 'en-preview':
+      case 'en-preview': {
+        const sections = buildDeliveryDetails(draft, language)
         return (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <div className="rounded-xl border border-success/30 bg-success-soft/40 px-3 py-3">
               <div className="flex items-center gap-2">
                 <Eye className="h-4 w-4 text-success" />
@@ -705,6 +653,7 @@ export function LinkInspector({
                 {new Date(english ? draft.enPreviewedAt : draft.previewedAt).toLocaleString('zh-CN')}
               </p>
             ) : null}
+            <DetailSections sections={sections} />
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
@@ -728,6 +677,7 @@ export function LinkInspector({
             </p>
           </div>
         )
+      }
     }
   }
 
@@ -743,10 +693,21 @@ export function LinkInspector({
         meta={node.startedAt ? <Elapsed startedAt={node.startedAt} active={node.status === 'running'} /> : null}
       />
 
+      {node.summary ? (
+        <p className="border-b border-line bg-panel/40 px-4 py-2 text-[10px] leading-4 text-ink-3">{node.summary}</p>
+      ) : null}
+
       {node.error ? (
         <div className="border-b border-danger/30 bg-danger-soft/60 px-4 py-2 text-[10px] leading-4 text-danger">
           <AlertTriangle className="mr-1 inline h-3 w-3" />
           {node.error}
+        </div>
+      ) : null}
+
+      {english && enError ? (
+        <div className="border-b border-danger/30 bg-danger-soft/60 px-4 py-2 text-[10px] leading-4 text-danger">
+          <AlertTriangle className="mr-1 inline h-3 w-3" />
+          {enError}
         </div>
       ) : null}
 
@@ -765,9 +726,7 @@ export function LinkInspector({
         </WorkflowInspectorSection>
       ) : null}
 
-      <WorkflowInspectorSection title={BODY_TITLE[node.id]} bordered className="px-4 py-3">
-        {renderBody()}
-      </WorkflowInspectorSection>
+      <div className="border-t border-line px-4 py-3">{renderBody()}</div>
     </div>
   )
 }

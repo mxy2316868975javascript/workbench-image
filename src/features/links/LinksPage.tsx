@@ -248,6 +248,9 @@ export function LinksPage() {
             runningEn={runningEn}
             busy={running}
             error={error}
+            enError={enError}
+            health={health}
+            historyCount={history.length}
             hasImageCache={images.filter(Boolean).length > 0}
             images={images}
             generated={generated}

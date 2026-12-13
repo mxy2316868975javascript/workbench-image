@@ -1,0 +1,702 @@
+/** 检查器详情数据：把 draft / run 派生成可渲染的 section，保持纯函数便于测试。 */
+
+import { isPlanComplete } from '../../../lib/link/plan-state.ts'
+import { buildDelivery } from '../../../lib/link/preview.ts'
+import { normalizeLinkUrl } from '../../../lib/link/project-key.ts'
+import type { LinkDraft, LinkHealth, LinkImagePlan, LinkSource } from '../../../lib/link/types.ts'
+import { platformLabel } from '../../../lib/link/types.ts'
+import {
+  CONTENT_TYPE_LABELS,
+  DELIVERY_LABELS,
+  type NoteCharacterRole,
+  type NoteImageRole,
+  type NoteTextKind,
+} from '../../../lib/noteContent.ts'
+import {
+  hasStaleAnalysis,
+  hasStaleTranslation,
+  isEnSampleConfirmed,
+  isSampleConfirmed,
+  type LinkNodeRun,
+  type LinkRunMap,
+} from './model.ts'
+
+export type DetailLanguage = 'zh' | 'en'
+
+export interface DetailField {
+  label: string
+  value: string
+}
+
+export interface DetailEntry {
+  heading?: string
+  fields: DetailField[]
+  lines?: string[]
+}
+
+export interface DetailSection {
+  id: string
+  title: string
+  meta?: string
+  entries: DetailEntry[]
+  collapsible?: boolean
+  defaultOpen?: boolean
+}
+
+const TEXT_KIND_LABELS: Record<NoteTextKind, string> = {
+  title: '标题',
+  heading: '小标题',
+  bullet: '列表',
+  paragraph: '段落',
+  quote: '引用',
+  other: '其他',
+}
+
+const IMAGE_ROLE_LABELS: Record<NoteImageRole, string> = {
+  cover: '封面',
+  slide: '内页',
+  photo: '照片',
+  screenshot: '截图',
+  other: '其他',
+}
+
+const CHARACTER_ROLE_LABELS: Record<NoteCharacterRole, string> = {
+  protagonist: '主角',
+  supporting: '配角',
+  narrator: '旁白',
+}
+
+const PLAN_STATUS_LABELS: Record<LinkImagePlan['status'], string> = {
+  idle: '待生成',
+  sample: '样图',
+  generating: '生成中',
+  done: '已生成',
+  error: '失败',
+}
+
+function field(label: string, value: string | number | null | undefined): DetailField | null {
+  if (value === null || value === undefined) return null
+  const text = String(value).trim()
+  return text ? { label, value: text } : null
+}
+
+function compact(fields: Array<DetailField | null>): DetailField[] {
+  return fields.filter((item): item is DetailField => item !== null)
+}
+
+function entry(heading: string | undefined, fields: Array<DetailField | null>, lines?: string[]): DetailEntry | null {
+  const items = compact(fields)
+  const content = [...new Set((lines ?? []).map((line) => line.trim()).filter(Boolean))]
+  if (!heading && items.length === 0 && content.length === 0) return null
+  return { heading, fields: items, lines: content.length > 0 ? content : undefined }
+}
+
+function section(
+  id: string,
+  title: string,
+  entries: Array<DetailEntry | null>,
+  options: Pick<DetailSection, 'meta' | 'collapsible' | 'defaultOpen'> = {},
+): DetailSection | null {
+  const items = entries.filter((item): item is DetailEntry => item !== null)
+  if (items.length === 0) return null
+  return { id, title, entries: items, ...options }
+}
+
+function sections(...items: Array<DetailSection | null>): DetailSection[] {
+  return items.filter((item): item is DetailSection => item !== null)
+}
+
+function truncate(value: string, maxLength: number): string {
+  const text = String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text
+}
+
+function formatDate(value: string): string {
+  if (!value) return ''
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+}
+
+function formatNumber(value: number | null): string {
+  return value === null ? '—' : new Intl.NumberFormat('zh-CN').format(value)
+}
+
+function formatPercent(value: number): string {
+  return `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%`
+}
+
+function planStatusLabel(plan: LinkImagePlan): string {
+  return PLAN_STATUS_LABELS[plan.status]
+}
+
+function loginPhase(draft: LinkDraft, run: LinkNodeRun | undefined): string {
+  if (draft.source) return '已登录'
+  if (!run) return '未开始'
+  if (run.status === 'running') return run.substep === 'scan' ? '等待扫码' : '检查登录态'
+  if (run.status === 'waiting') return '等待扫码'
+  if (run.status === 'error') return '登录失败'
+  if (run.status === 'aborted') return '已停止'
+  return '未开始'
+}
+
+function healthLabel(health: LinkHealth | null): string {
+  if (!health) return '检查中'
+  return health.ego ? '可用' : '未安装'
+}
+
+function sourceLinkFields(source: LinkSource): Array<DetailField | null> {
+  return [
+    field('作者 ID', source.authorId),
+    field('内容 ID', source.contentId),
+    field('原链接', source.url),
+    field('解析链接', source.resolvedUrl),
+    field('封面', source.coverUrl),
+    field('视频', source.videoUrl),
+  ]
+}
+
+export function buildLinkDetails(draft: LinkDraft, historyCount: number): DetailSection[] {
+  const source = draft.source
+  return sections(
+    section('link-recognized', '识别结果', [
+      entry(undefined, [
+        field('平台', draft.platform ? platformLabel(draft.platform) : '未识别'),
+        field('输入链接', draft.url || '未输入'),
+        field('标准化', draft.url ? normalizeLinkUrl(draft.url) : ''),
+        field('内容 ID', source?.contentId),
+        field('解析链接', source?.resolvedUrl),
+        field('已抓取', source ? `${source.title || '未命名'} · ${source.author || '未知作者'}` : '否'),
+      ]),
+    ]),
+    section(
+      'link-project',
+      '项目',
+      [
+        entry(undefined, [
+          field('项目名', draft.projectName || source?.title || '未命名项目'),
+          field('创建时间', formatDate(draft.createdAt)),
+          field('最近更新', formatDate(draft.updatedAt)),
+          field('历史记录', `${historyCount} 条`),
+          field('内容版本', draft.contentVersion),
+        ]),
+      ],
+      { collapsible: true, defaultOpen: true },
+    ),
+  )
+}
+
+export function buildLoginDetails(draft: LinkDraft, run: LinkRunMap, health: LinkHealth | null): DetailSection[] {
+  const loginRun = run.login
+  return sections(
+    section('login-env', '登录环境', [
+      entry(undefined, [
+        field('平台', draft.platform ? platformLabel(draft.platform) : '未识别'),
+        field('ego-browser', healthLabel(health)),
+        field('支持平台', health?.platforms.map((platform) => platformLabel(platform)).join('、')),
+        field('当前阶段', loginPhase(draft, loginRun)),
+        field('最后消息', loginRun?.detail || loginRun?.error),
+      ]),
+    ]),
+  )
+}
+
+export function buildContentDetails(draft: LinkDraft): DetailSection[] {
+  const source = draft.source
+  if (!source) return []
+  return sections(
+    section('content-tech', '链接与技术信息', [entry(undefined, sourceLinkFields(source))], {
+      collapsible: true,
+      defaultOpen: false,
+    }),
+    source.caption
+      ? section(
+          'content-caption',
+          '正文全文',
+          [entry(undefined, [field('字数', `${source.caption.length} 字`)], [source.caption])],
+          { collapsible: true, defaultOpen: false },
+        )
+      : null,
+    source.imageUrls.length > 0
+      ? section(
+          'content-images',
+          '配图清单',
+          [
+            entry(
+              undefined,
+              [field('数量', `${source.imageUrls.length} 张`)],
+              source.imageUrls.map((url, index) => `第 ${index + 1} 张：${url}`),
+            ),
+          ],
+          { collapsible: true, defaultOpen: false },
+        )
+      : null,
+    draft.warnings.length > 0 ? section('content-warnings', '抓取警告', [entry(undefined, [], draft.warnings)]) : null,
+  )
+}
+
+export function buildCleanDetails(draft: LinkDraft): DetailSection[] {
+  const source = draft.source
+  if (!source) return []
+  return sections(
+    section('clean-stats', '互动数据', [
+      entry(undefined, [
+        field('点赞', formatNumber(source.stats.likes)),
+        field('收藏', formatNumber(source.stats.collects)),
+        field('评论', formatNumber(source.stats.comments)),
+        field('分享', formatNumber(source.stats.shares)),
+      ]),
+    ]),
+    section('clean-archive', '归档结果', [
+      entry(undefined, [
+        field('配图', `${source.imageUrls.length} 张`),
+        field('标签', `${source.tags.length} 个`),
+        field('封面', source.coverUrl ? '已设置' : '未设置'),
+        field('正文', source.caption ? `${source.caption.length} 字` : '无'),
+        field('视频', source.videoUrl ? '有' : '无'),
+      ]),
+    ]),
+    source.tags.length > 0
+      ? section('clean-tags', '标签', [
+          entry(
+            undefined,
+            [],
+            source.tags.map((tag) => `#${tag}`),
+          ),
+        ])
+      : null,
+    source.imageUrls.length > 0
+      ? section(
+          'clean-images',
+          '配图清单',
+          [
+            entry(
+              undefined,
+              [field('数量', `${source.imageUrls.length} 张`)],
+              source.imageUrls.map((url, index) => `第 ${index + 1} 张：${url}`),
+            ),
+          ],
+          { collapsible: true, defaultOpen: false },
+        )
+      : null,
+    draft.warnings.length > 0 ? section('clean-warnings', '警告', [entry(undefined, [], draft.warnings)]) : null,
+  )
+}
+
+export function buildVisionDetails(draft: LinkDraft): DetailSection[] {
+  const content = draft.noteContent
+  if (!content) return []
+  const quality = content.quality
+  return sections(
+    section('vision-summary', '解析概览', [
+      entry(undefined, [
+        field('图片', `${content.images.length} 张`),
+        field('文案', `${content.segments.length} 段`),
+        field('角色', `${content.characters.length} 个`),
+        field('字数', quality.chars),
+        field('句子', quality.sentences),
+        field('OCR 覆盖', formatPercent(quality.ocrCoverage)),
+        field('可用性', quality.usable ? '可用' : '偏少'),
+        field('OCR 版本', draft.noteVisionVersion),
+      ]),
+    ]),
+    section(
+      'vision-images',
+      '逐图明细',
+      content.images.map((image) =>
+        entry(
+          `第 ${image.index + 1} 张`,
+          [
+            field('角色', IMAGE_ROLE_LABELS[image.role]),
+            field('置信度', formatPercent(image.confidence)),
+            field('文字块', `${image.textBlocks.length} 块`),
+            field('描述', truncate(image.description, 120)),
+            field('画风', truncate(image.style, 80)),
+            field('道具', truncate(image.props.join('、'), 80)),
+            field(
+              '人物',
+              truncate(
+                image.characters
+                  .map((character) => `${character.name}（${CHARACTER_ROLE_LABELS[character.role]}）`)
+                  .join('、'),
+                100,
+              ),
+            ),
+          ],
+          image.textBlocks.map((block) => `[${TEXT_KIND_LABELS[block.type]}] ${truncate(block.text, 160)}`),
+        ),
+      ),
+      { collapsible: true, defaultOpen: true },
+    ),
+    section(
+      'vision-segments',
+      '文案段落',
+      content.segments.map((segment) =>
+        entry(
+          `#${segment.id}`,
+          [
+            field('类型', TEXT_KIND_LABELS[segment.kind]),
+            field('来源', segment.source),
+            field('选中', segment.selected ? '是' : '否'),
+          ],
+          [truncate(segment.text, 220)],
+        ),
+      ),
+      { collapsible: true, defaultOpen: false },
+    ),
+    section(
+      'vision-characters',
+      '角色',
+      content.characters.map((character) =>
+        entry(character.name || '未命名角色', [
+          field('定位', CHARACTER_ROLE_LABELS[character.role]),
+          field('描述', truncate(character.description, 140)),
+          field('画风', truncate(character.style, 80)),
+          field('参考图', `${character.referenceImageIds.length} 张`),
+        ]),
+      ),
+      { collapsible: true, defaultOpen: false },
+    ),
+    draft.imagePlan.length > 0
+      ? section(
+          'vision-plan',
+          '画面计划',
+          draft.imagePlan.map((plan) =>
+            entry(
+              `第 ${plan.index + 1} 张`,
+              [field('状态', planStatusLabel(plan)), field('画面', truncate(plan.illustration, 140) || '未整理')],
+              plan.textLines,
+            ),
+          ),
+          { collapsible: true, defaultOpen: false },
+        )
+      : null,
+    quality.warnings.length > 0
+      ? section('vision-warnings', '质量警告', [entry(undefined, [], quality.warnings)])
+      : null,
+  )
+}
+
+export function buildAnalyzeDetails(draft: LinkDraft): DetailSection[] {
+  const analysis = draft.analysis
+  const structure = draft.noteContent?.structure
+  const content = draft.noteContent
+  return sections(
+    analysis
+      ? section('analyze-meta', '分析元信息', [
+          entry(undefined, [
+            field('来源', analysis.source === 'llm' ? '模型分析' : '规则分析'),
+            field('模型', analysis.model),
+            field('时间', formatDate(analysis.createdAt)),
+            field('分析版本', draft.analysisVersion),
+            field('内容版本', draft.contentVersion),
+            field('状态', hasStaleAnalysis(draft) ? '已过期' : '与内容一致'),
+          ]),
+        ])
+      : null,
+    structure
+      ? section('analyze-structure', '内容结构', [
+          entry(undefined, [
+            field('类型', CONTENT_TYPE_LABELS[structure.contentType]),
+            field('交付建议', DELIVERY_LABELS[structure.delivery.recommended]),
+            field('预计页数', structure.delivery.estimatedPages),
+            field('章节', `${structure.sections.length} 节`),
+            field('要点', `${structure.keyPoints.length} 条`),
+            field('金句', `${structure.quotes.length} 条`),
+            field('CTA', truncate(structure.cta, 120)),
+          ]),
+          ...structure.sections.map((item) =>
+            entry(item.title, [
+              field('段落', `${item.segmentIds.length} 段`),
+              field('图片', `${item.imageIds.length} 张`),
+            ]),
+          ),
+          structure.keyPoints.length > 0 ? entry('要点', [], structure.keyPoints) : null,
+          structure.quotes.length > 0 ? entry('金句', [], structure.quotes) : null,
+        ])
+      : null,
+    content
+      ? section(
+          'analyze-input',
+          '分析依据',
+          [
+            entry(undefined, [
+              field('正文', content.caption.cleaned ? `${content.caption.cleaned.length} 字` : '无'),
+              field('OCR 段落', `${content.segments.length} 段`),
+              field('OCR 覆盖', formatPercent(content.quality.ocrCoverage)),
+              field('角色', `${content.characters.length} 个`),
+            ]),
+          ],
+          { collapsible: true, defaultOpen: true },
+        )
+      : null,
+    draft.warnings.length > 0
+      ? section('analyze-warnings', '回退与警告', [entry(undefined, [], draft.warnings)])
+      : null,
+  )
+}
+
+export function buildReviewDetails(draft: LinkDraft): DetailSection[] {
+  const content = draft.noteContent
+  const selected = content?.segments.filter((segment) => segment.selected) ?? []
+  const tags = draft.source?.tags ?? []
+  return sections(
+    section(
+      'review-segments',
+      '待确认段落',
+      selected.length > 0
+        ? selected.map((segment) =>
+            entry(`#${segment.id} · ${TEXT_KIND_LABELS[segment.kind]}`, [], [truncate(segment.text, 220)]),
+          )
+        : [entry(undefined, [field('选中', '0 段')], ['未选择任何段落，交付会回退到原始正文。'])],
+      { collapsible: true, defaultOpen: true },
+    ),
+    section('review-delivery', '交付预览', [
+      entry(undefined, [
+        field('标题', draft.source?.title),
+        field('段落', `${selected.length} 段`),
+        field('标签', `${tags.length} 个`),
+        field('摘要', draft.analysis?.summary ? '已有' : '无'),
+        field('观察', `${draft.analysis?.insights.length ?? 0} 条`),
+      ]),
+    ]),
+    content
+      ? section(
+          'review-quality',
+          '内容质量',
+          [
+            entry(undefined, [
+              field('字数', content.quality.chars),
+              field('句子', content.quality.sentences),
+              field('OCR 覆盖', formatPercent(content.quality.ocrCoverage)),
+              field('可用性', content.quality.usable ? '可用' : '偏少'),
+            ]),
+          ],
+          { collapsible: true, defaultOpen: false },
+        )
+      : null,
+    section('review-version', '确认状态', [
+      entry(undefined, [
+        field('确认版本', draft.confirmedVersion || '未确认'),
+        field('分析版本', draft.analysisVersion),
+        field('内容版本', draft.contentVersion),
+        field('状态', draft.confirmedVersion ? (hasStaleAnalysis(draft) ? '已过期' : '已确认') : '待确认'),
+      ]),
+    ]),
+  )
+}
+
+export function buildPlanDetails(draft: LinkDraft, language: DetailLanguage): DetailSection[] {
+  const plans = language === 'en' ? draft.enImagePlan : draft.imagePlan
+  const first = plans[0]
+  if (!first) return []
+  return sections(
+    section(
+      'sample-plan',
+      language === 'en' ? '英文画面计划' : '画面计划',
+      [
+        entry(
+          `第 ${first.index + 1} 张`,
+          [
+            field('状态', planStatusLabel(first)),
+            field('图片 ID', first.imageId || '未生成'),
+            field('原图', first.sourceUrl),
+          ],
+          [
+            first.illustration ? `画面：${first.illustration}` : '画面：未整理',
+            ...first.textLines.map((line, index) => `文字 ${index + 1}：${line}`),
+          ],
+        ),
+      ],
+      { collapsible: true, defaultOpen: true },
+    ),
+    section(
+      'sample-config',
+      '生成配置',
+      [
+        entry(undefined, [
+          field('尺寸', draft.generationConfig.size),
+          field('样图版本', language === 'en' ? draft.enSampleVersion : draft.sampleVersion),
+          field(
+            '已确认',
+            language === 'en' ? (isEnSampleConfirmed(draft) ? '是' : '否') : isSampleConfirmed(draft) ? '是' : '否',
+          ),
+        ]),
+      ],
+      { collapsible: true, defaultOpen: false },
+    ),
+  )
+}
+
+export function buildSampleCheckDetails(draft: LinkDraft, language: DetailLanguage): DetailSection[] {
+  const check = language === 'en' ? draft.enSampleCheck : draft.sampleCheck
+  if (!check) return []
+  return sections(
+    section(
+      'sample-check',
+      '文字校对',
+      [
+        entry(
+          undefined,
+          [
+            field('结果', check.matched ? '通过' : '需检查'),
+            field('缺失', `${check.missing.length} 行`),
+            field('多余', `${check.extra.length} 行`),
+            field('错误', `${check.mismatched.length} 处`),
+          ],
+          [
+            ...check.missing.map((line) => `缺：${line}`),
+            ...check.extra.map((line) => `多：${line}`),
+            ...check.mismatched.map((item) => `错：${item.expected} → ${item.actual}`),
+          ],
+        ),
+      ],
+      { collapsible: true, defaultOpen: !check.matched },
+    ),
+  )
+}
+
+export function buildTranslationDetails(draft: LinkDraft): DetailSection[] {
+  const translation = draft.translation
+  if (!translation) return []
+  const content = draft.noteContent
+  const selected = content?.segments.filter((segment) => segment.selected) ?? []
+  const translatedById = new Map(translation.paragraphs.map((paragraph) => [paragraph.id, paragraph.text]))
+  const imagePlans = draft.imagePlan
+  return sections(
+    section('translate-summary', '翻译概览', [
+      entry(undefined, [
+        field('标题', translation.title),
+        field('段落', `${translation.paragraphs.length} 段`),
+        field('标签', `${translation.tags.length} 个`),
+        field('摘要', translation.summary ? '已有' : '无'),
+        field('观察', `${translation.insights.length} 条`),
+        field('逐图文字', `${Object.keys(translation.imageLines).length} 张`),
+        field('逐图画面', `${Object.keys(translation.imageIllustrations ?? {}).length} 张`),
+        field('翻译版本', draft.translationVersion),
+        field('内容版本', draft.contentVersion),
+        field('状态', hasStaleTranslation(draft) ? '已过期' : '与内容一致'),
+      ]),
+    ]),
+    section(
+      'translate-paragraphs',
+      '逐段对照',
+      selected.length > 0
+        ? selected.map((segment) =>
+            entry(`#${segment.id}`, [
+              field('中文', truncate(segment.text, 160)),
+              field('英文', truncate(translatedById.get(segment.id) ?? '未翻译', 200)),
+            ]),
+          )
+        : [entry(undefined, [field('选中', '0 段')], ['没有选中段落可翻译。'])],
+      { collapsible: true, defaultOpen: true },
+    ),
+    imagePlans.length > 0
+      ? section(
+          'translate-images',
+          '逐图文字与画面',
+          imagePlans.map((plan) => {
+            const englishLines = translation.imageLines[plan.index] ?? []
+            const englishIllustration = translation.imageIllustrations?.[plan.index] ?? ''
+            return entry(`第 ${plan.index + 1} 张`, [
+              field('中文文字', plan.textLines.join(' / ') || '无'),
+              field('英文文字', englishLines.join(' / ') || '未翻译'),
+              field('中文画面', truncate(plan.illustration, 120) || '无'),
+              field('英文画面', truncate(englishIllustration, 160) || '未翻译'),
+            ])
+          }),
+          { collapsible: true, defaultOpen: false },
+        )
+      : null,
+    translation.summary || translation.insights.length > 0
+      ? section(
+          'translate-text',
+          '摘要与观察',
+          [
+            translation.summary ? entry('摘要', [], [translation.summary]) : null,
+            translation.insights.length > 0 ? entry('观察', [], translation.insights) : null,
+          ],
+          { collapsible: true, defaultOpen: false },
+        )
+      : null,
+  )
+}
+
+export function buildBatchDetails(draft: LinkDraft, language: DetailLanguage): DetailSection[] {
+  const plans = language === 'en' ? draft.enImagePlan : draft.imagePlan
+  if (plans.length === 0) return []
+  const missing = plans.filter((plan) => !isPlanComplete(plan)).map((plan) => plan.index + 1)
+  return sections(
+    section(
+      'batch-status',
+      '逐张状态',
+      plans.map((plan) =>
+        entry(`第 ${plan.index + 1} 张`, [
+          field('状态', planStatusLabel(plan)),
+          field('图片 ID', plan.imageId || '未生成'),
+          field('文字行', `${plan.textLines.length} 行`),
+          field('原图', plan.sourceUrl),
+        ]),
+      ),
+      { collapsible: true, defaultOpen: true },
+    ),
+    section(
+      'batch-plans',
+      '画面计划',
+      plans.map((plan) =>
+        entry(`第 ${plan.index + 1} 张`, [field('画面', truncate(plan.illustration, 140) || '未整理')], plan.textLines),
+      ),
+      { collapsible: true, defaultOpen: false },
+    ),
+    missing.length > 0
+      ? section('batch-missing', '缺失', [
+          entry(undefined, [field('序号', missing.map((index) => `第 ${index} 张`).join('、'))]),
+        ])
+      : null,
+  )
+}
+
+export function buildDeliveryDetails(draft: LinkDraft, language: DetailLanguage): DetailSection[] {
+  const delivery = buildDelivery(draft, language)
+  const generated = delivery.images.filter((image) => image.generated)
+  const missing = delivery.images.filter((image) => !image.generated)
+  return sections(
+    section('preview-summary', '交付概览', [
+      entry(undefined, [
+        field('标题', delivery.title),
+        field('作者', delivery.author),
+        field('平台', delivery.platform),
+        field('段落', `${delivery.paragraphs.length} 段`),
+        field('标签', `${delivery.tags.length} 个`),
+        field('摘要', delivery.summary ? '已有' : '无'),
+        field('观察', `${delivery.insights.length} 条`),
+        field('生成图', `${generated.length} 张`),
+        field('缺图', `${missing.length} 张`),
+      ]),
+    ]),
+    section(
+      'preview-images',
+      '图片清单',
+      delivery.images.map((image) =>
+        entry(`第 ${image.index + 1} 张`, [
+          field('原图', image.sourceUrl || '无'),
+          field('生成图', image.generated || '未生成'),
+        ]),
+      ),
+      { collapsible: true, defaultOpen: false },
+    ),
+    section('preview-version', '版本', [
+      entry(undefined, [
+        field('预览时间', formatDate(language === 'en' ? draft.enPreviewedAt : draft.previewedAt)),
+        field('内容版本', draft.contentVersion),
+        field('分析版本', draft.analysisVersion),
+        field('翻译版本', language === 'en' ? draft.translationVersion : ''),
+        field('确认版本', draft.confirmedVersion),
+      ]),
+    ]),
+    delivery.warnings.length > 0
+      ? section('preview-warnings', '警告', [entry(undefined, [], delivery.warnings)])
+      : null,
+  )
+}
