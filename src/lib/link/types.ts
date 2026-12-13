@@ -46,6 +46,8 @@ export interface LinkTranslation {
   insights: string[]
   /** plan.index → 英文文字行 */
   imageLines: Record<number, string[]>
+  /** plan.index → 英文画面描述 */
+  imageIllustrations: Record<number, string>
 }
 
 export type LinkImagePlanStatus = 'idle' | 'sample' | 'generating' | 'done' | 'error'

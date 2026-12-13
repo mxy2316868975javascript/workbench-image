@@ -8,7 +8,7 @@ import { ResultPreviewModal } from './components/ResultPreviewModal'
 import { currentLinkDraftId, useLinkWorkflow } from './useLinkWorkflow'
 import { LinkInspector } from './workflow/LinkInspector'
 import { LinkWorkflowCanvas } from './workflow/LinkWorkflowCanvas'
-import { deriveLinkNodes, hasStaleAnalysis, isConfirmed } from './workflow/model'
+import { deriveLinkNodes, hasStaleAnalysis, hasStaleTranslation, isConfirmed } from './workflow/model'
 import './workflow/workflow.css'
 
 export function LinksPage() {
@@ -28,6 +28,7 @@ export function LinksPage() {
   const generated = useLinkWorkflow((state) => state.generated)
   const generatedEn = useLinkWorkflow((state) => state.generatedEn)
   const generatedPartial = useLinkWorkflow((state) => state.generatedPartial)
+  const generatedPartialEn = useLinkWorkflow((state) => state.generatedPartialEn)
   const setUrl = useLinkWorkflow((state) => state.setUrl)
   const select = useLinkWorkflow((state) => state.select)
   const start = useLinkWorkflow((state) => state.start)
@@ -41,6 +42,7 @@ export function LinksPage() {
   const confirmSample = useLinkWorkflow((state) => state.confirmSample)
   const updateGenerationConfig = useLinkWorkflow((state) => state.updateGenerationConfig)
   const previewOpen = useLinkWorkflow((state) => state.previewOpen)
+  const previewLanguage = useLinkWorkflow((state) => state.previewLanguage)
   const openPreview = useLinkWorkflow((state) => state.openPreview)
   const closePreview = useLinkWorkflow((state) => state.closePreview)
   const dedupeProjects = useLinkWorkflow((state) => state.dedupeProjects)
@@ -54,10 +56,14 @@ export function LinksPage() {
 
   const [historyOpen, setHistoryOpen] = useState(false)
   const nodes = useMemo(() => deriveLinkNodes({ draft, run }), [draft, run])
-  const previewLanguage =
+  const targetLanguage =
     selected === 'translate' || selected === 'en-sample' || selected === 'en-batch' || selected === 'en-preview'
       ? 'en'
       : 'zh'
+  const previewDisabled =
+    targetLanguage === 'en'
+      ? !draft.translation || hasStaleTranslation(draft)
+      : !isConfirmed(draft) || hasStaleAnalysis(draft)
 
   useEffect(() => {
     void (async () => {
@@ -97,8 +103,8 @@ export function LinksPage() {
                 size="sm"
                 variant="secondary"
                 leftIcon={<Eye className="h-3.5 w-3.5" />}
-                disabled={!isConfirmed(draft) || hasStaleAnalysis(draft)}
-                onClick={() => void openPreview(previewLanguage)}
+                disabled={previewDisabled}
+                onClick={() => void openPreview(targetLanguage)}
               >
                 预览
               </Button>
@@ -210,11 +216,12 @@ export function LinksPage() {
             runningZh={runningZh}
             runningEn={runningEn}
             error={error}
-            hasImageCache={images.length > 0}
+            hasImageCache={images.filter(Boolean).length > 0}
             images={images}
             generated={generated}
             generatedEn={generatedEn}
             generatedPartial={generatedPartial}
+            generatedPartialEn={generatedPartialEn}
             generationConfig={draft.generationConfig}
             onSetUrl={setUrl}
             onStart={() => void start()}

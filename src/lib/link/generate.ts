@@ -124,14 +124,16 @@ export function buildLinkImagePrompt(
   plan: LinkImagePlan,
   config: GenerationConfig,
   language: LinkImageLanguage = 'zh',
+  title?: string,
 ): string {
   const lines = stripAuthorLines(plan.textLines, source.author)
   const quoted = lines.map((line) => `「${line}」`).join('\n')
   const english = language === 'en'
+  const topic = title?.trim() || source.title || (english ? 'illustrated note' : '生活科普')
   return [
     english
-      ? `竖版英文科普图文卡片，尺寸 ${config.size}，主题：${source.title || '生活科普'}。`
-      : `竖版中文科普图文卡片，尺寸 ${config.size}，主题：${source.title || '生活科普'}。`,
+      ? `竖版英文科普图文卡片，尺寸 ${config.size}，主题：${topic}。`
+      : `竖版中文科普图文卡片，尺寸 ${config.size}，主题：${topic}。`,
     config.styleNote.trim() ? `画风：${config.styleNote.trim()}。` : '画风：干净的手绘插画，柔和配色，纸张质感。',
     `画面：${plan.illustration ? plan.illustration.replace(/[。.]$/, '') : '根据下方文字内容绘制相关场景'}。`,
     '画面上必须出现的文字，逐行如下，每一行都必须与给定内容完全一致：',
@@ -160,6 +162,7 @@ export async function generateLinkImage(input: {
   plan: LinkImagePlan
   config: GenerationConfig
   language?: LinkImageLanguage
+  title?: string
   referenceDataUrl?: string
   signal?: AbortSignal
   onPartial?: (dataUrl: string) => void
@@ -167,7 +170,7 @@ export async function generateLinkImage(input: {
   if (!ENDPOINTS.image.baseUrl || !ENDPOINTS.image.model) {
     throw new AppError({ kind: 'validation', message: '未配置图片模型，无法生成' })
   }
-  const prompt = buildLinkImagePrompt(input.source, input.plan, input.config, input.language ?? 'zh')
+  const prompt = buildLinkImagePrompt(input.source, input.plan, input.config, input.language ?? 'zh', input.title)
   const useReference = input.config.useReference && Boolean(input.referenceDataUrl)
   const referenceImages = useReference
     ? [{ dataUrl: input.referenceDataUrl as string, name: `source-${input.plan.index + 1}.webp` }]

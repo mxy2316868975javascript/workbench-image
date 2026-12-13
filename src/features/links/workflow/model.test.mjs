@@ -446,3 +446,18 @@ test('a failed fetch marks the first substep as error when no substep is reporte
   assert.equal(link.substeps[0].status, 'error')
   assert.equal(link.substeps[1].status, 'pending')
 })
+
+test('old translations without imageIllustrations are stale when plans have illustrations', () => {
+  const nodes = deriveLinkNodes({
+    draft: draft({
+      source: source(),
+      noteContent: noteContent(),
+      contentVersion: 'v1',
+      translationVersion: 'v1',
+      translation: translation(),
+      enImagePlan: [{ ...imagePlan('idle')[0], illustration: '中文画面' }],
+    }),
+    run: {},
+  })
+  assert.equal(view(nodes, 'translate').status, 'warning')
+})

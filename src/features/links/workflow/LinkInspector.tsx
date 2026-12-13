@@ -58,6 +58,7 @@ export interface LinkInspectorProps {
   generated: Record<number, string>
   generatedEn: Record<number, string>
   generatedPartial: Record<number, string>
+  generatedPartialEn: Record<number, string>
   generationConfig: GenerationConfig
   onSetUrl: (value: string) => void
   onStart: () => void
@@ -85,6 +86,7 @@ export function LinkInspector({
   generated,
   generatedEn,
   generatedPartial,
+  generatedPartialEn,
   generationConfig,
   onSetUrl,
   onStart,
@@ -106,11 +108,16 @@ export function LinkInspector({
   const english = language === 'en'
   const running = english ? runningEn : runningZh
   const currentGenerated = english ? generatedEn : generated
+  const currentPartial = english ? generatedPartialEn : generatedPartial
   const currentProgress = english ? enGenerationProgress(draft) : generationProgress(draft)
   const sampleConfirmed = english ? isEnSampleConfirmed(draft) : isSampleConfirmed(draft)
   const hasSample = english ? hasEnSampleImage(draft) : hasSampleImage(draft)
   const sampleCheck = english ? draft.enSampleCheck : draft.sampleCheck
-  const generateDisabled = running || !draft.noteContent || !isConfirmed(draft) || (english && !draft.translation)
+  const generateDisabled =
+    running ||
+    !draft.noteContent ||
+    !isConfirmed(draft) ||
+    (english && (!draft.translation || hasStaleTranslation(draft)))
   const viewer = useImageViewer()
   const sourceItems = useMemo<LinkImageItem[]>(
     () =>
@@ -131,26 +138,29 @@ export function LinkInspector({
     [draft.source?.imageUrls, images],
   )
   const currentPlans = english ? draft.enImagePlan : draft.imagePlan
-  const sampleImage = currentGenerated[0] ?? generatedPartial[0]
+  const sampleIndex = currentPlans[0]?.index ?? 0
+  const sampleImage = currentGenerated[sampleIndex] ?? currentPartial[sampleIndex]
   const sampleItems = useMemo<LinkImageItem[]>(() => {
     const items: LinkImageItem[] = []
-    if (sourceItems[0]) items.push({ ...sourceItems[0], id: 'sample-source-0', label: '原图 1' })
+    if (sourceItems[0]) {
+      items.push({ ...sourceItems[0], id: `sample-source-${sampleIndex}`, label: `原图 ${sampleIndex + 1}` })
+    }
     if (sampleImage) {
       items.push({
-        id: 'sample-0',
+        id: `sample-${sampleIndex}`,
         src: sampleImage,
-        label: currentGenerated[0] ? '样图 1' : '生成中 1',
-        alt: '样图 1',
-        downloadName: 'sample-1.png',
+        label: currentGenerated[sampleIndex] ? `样图 ${sampleIndex + 1}` : `生成中 ${sampleIndex + 1}`,
+        alt: `样图 ${sampleIndex + 1}`,
+        downloadName: `sample-${sampleIndex + 1}.png`,
       })
     }
     return items
-  }, [sourceItems, currentGenerated, sampleImage])
+  }, [sourceItems, currentGenerated, sampleImage, sampleIndex])
   const generatedItems = useMemo<LinkImageItem[]>(
     () =>
       currentPlans
         .map((plan): LinkImageItem | null => {
-          const src = currentGenerated[plan.index] ?? generatedPartial[plan.index]
+          const src = currentGenerated[plan.index] ?? currentPartial[plan.index]
           return src
             ? {
                 id: `generated-${plan.index}`,
@@ -162,7 +172,7 @@ export function LinkInspector({
             : null
         })
         .filter((item): item is LinkImageItem => item !== null),
-    [currentPlans, currentGenerated, generatedPartial],
+    [currentPlans, currentGenerated, currentPartial],
   )
   if (!node) return null
   const confirmed = isConfirmed(draft)
@@ -485,7 +495,7 @@ export function LinkInspector({
               </div>
             ) : null}
             <div className="flex flex-wrap gap-2">
-              {currentGenerated[0] ? (
+              {sampleImage ? (
                 <Button
                   size="sm"
                   variant="primary"
@@ -500,7 +510,7 @@ export function LinkInspector({
                 size="sm"
                 variant="secondary"
                 leftIcon={<Check className="h-3.5 w-3.5" />}
-                disabled={!currentGenerated[0] || sampleConfirmed}
+                disabled={!hasSample || sampleConfirmed}
                 onClick={() => onConfirmSample(language)}
               >
                 {english ? '确认英文样图' : '确认样图'}
@@ -510,7 +520,7 @@ export function LinkInspector({
               <p className="text-[10px] text-success">
                 {english ? '英文样图已确认，可以批量生成英文图。' : '样图已确认，可以批量生成。'}
               </p>
-            ) : currentGenerated[0] ? (
+            ) : hasSample ? (
               <p className="text-[9px] leading-4 text-ink-3">
                 检查文字是否清晰、内容是否对应原图；确认后才会生成剩余图片。
               </p>

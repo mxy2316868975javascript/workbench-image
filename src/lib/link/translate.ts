@@ -10,7 +10,7 @@ import type { LinkAnalysis, LinkSource, LinkTranslation } from './types'
 export { parseTranslation } from './translate-parse.ts'
 
 const TRANSLATE_SYSTEM_PROMPT = `你在把中文图文内容翻译成英文。
-用户会给你标题、正文段落（带 id）、标签、摘要、观察和每张图的文字行（带 index）。
+用户会给你标题、正文段落（带 id）、标签、摘要、观察，以及每张图的画面描述和文字行（带 index）。
 只输出 JSON：
 {
   "title": "英文标题",
@@ -18,21 +18,23 @@ const TRANSLATE_SYSTEM_PROMPT = `你在把中文图文内容翻译成英文。
   "tags": ["english keyword"],
   "summary": "英文摘要",
   "insights": ["英文观察"],
-  "imageLines": {"0": ["line 1", "line 2"]}
+  "imageLines": {"0": ["line 1", "line 2"]},
+  "imageIllustrations": {"0": "English illustration description"}
 }
 规则：
 - 忠实翻译，不增删信息，不解释。
 - 标题简洁，适合作为图片标题。
 - 标签翻译成英文关键词，不带 #。
-- imageLines 必须逐行翻译，行数和顺序与输入一致，不要合并或拆分。
+- imageLines 必须逐行翻译，行数和顺序与输入一致，不要合并、拆分或省略。
+- imageIllustrations 把画面描述翻译成英文，保留主体、构图和配色信息，不要重复文字行。
 - 只输出 JSON，不要 Markdown 代码块或解释。`
 
 export async function translateLinkContent(input: {
   source: LinkSource
   noteContent: {
     segments: Array<{ id: string; text: string; selected: boolean }>
-    images: Array<{ index: number; textBlocks: Array<{ text: string }> }>
   }
+  plans: Array<{ index: number; illustration: string; textLines: string[] }>
   analysis: LinkAnalysis | null
   signal?: AbortSignal
   onProgress?: (progress: ChatJsonProgress) => void
@@ -42,12 +44,10 @@ export async function translateLinkContent(input: {
   }
 
   const segments = input.noteContent.segments.filter((segment) => segment.selected && segment.text.trim())
-  const imageLines = input.noteContent.images.map((image) => ({
-    index: image.index,
-    lines: stripAuthorLines(image.textBlocks.map((block) => block.text).filter(Boolean), input.source.author).slice(
-      0,
-      40,
-    ),
+  const imageLines = input.plans.map((plan) => ({
+    index: plan.index,
+    illustration: plan.illustration.trim(),
+    lines: stripAuthorLines(plan.textLines, input.source.author).slice(0, 40),
   }))
 
   const content: ChatContentPart[] = [
@@ -60,9 +60,14 @@ export async function translateLinkContent(input: {
         `观察：${(input.analysis?.insights ?? []).join('；') || '无'}`,
         '正文段落：',
         segments.map((segment) => `- [${segment.id}] ${segment.text}`).join('\n') || '无',
-        '每图文字行：',
+        '每图画面与文字：',
         imageLines
-          .map((image) => `第 ${image.index + 1} 张：\n${image.lines.map((line) => `- ${line}`).join('\n') || '无'}`)
+          .map(
+            (image) =>
+              `第 ${image.index + 1} 张：\n画面：${image.illustration || '无'}\n文字：\n${
+                image.lines.map((line) => `- ${line}`).join('\n') || '无'
+              }`,
+          )
           .join('\n'),
       ].join('\n'),
     },
@@ -79,7 +84,7 @@ export async function translateLinkContent(input: {
       messages,
       temperature: 0.2,
       maxTokens: 12_000,
-      stream: false,
+      stream: true,
     },
     {
       baseMaxTokens: 12_000,
@@ -93,12 +98,13 @@ export async function translateLinkContent(input: {
         assertTranslationComplete(parsed, {
           paragraphIds: segments.map((segment) => segment.id),
           lineCounts: Object.fromEntries(imageLines.map((image) => [image.index, image.lines.length])),
+          illustrationIndexes: imageLines.filter((image) => image.illustration).map((image) => image.index),
         })
         return parsed
       },
       signal: input.signal,
       onProgress: input.onProgress,
-      connectTimeoutMs: 60_000,
+      connectTimeoutMs: 120_000,
       idleTimeoutMs: 180_000,
       logLabel: '链接拆解·英文翻译',
     },

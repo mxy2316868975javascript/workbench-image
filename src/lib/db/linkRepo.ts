@@ -110,6 +110,15 @@ function sanitizeTranslation(value: unknown): LinkTranslation | null {
       imageLines[index] = lines.filter((line): line is string => typeof line === 'string').slice(0, 40)
     }
   }
+  const imageIllustrations: Record<number, string> = {}
+  if (isRecord(value.imageIllustrations)) {
+    for (const [key, text] of Object.entries(value.imageIllustrations)) {
+      const index = Number(key)
+      if (!Number.isFinite(index)) continue
+      const illustration = readString(text).slice(0, 600)
+      if (illustration) imageIllustrations[index] = illustration
+    }
+  }
   return {
     title: readString(value.title),
     paragraphs,
@@ -117,6 +126,7 @@ function sanitizeTranslation(value: unknown): LinkTranslation | null {
     summary: readString(value.summary),
     insights: readStringArray(value.insights).slice(0, 8),
     imageLines,
+    imageIllustrations,
   }
 }
 

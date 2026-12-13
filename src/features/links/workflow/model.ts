@@ -113,11 +113,11 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     id: 'vision',
     index: 5,
     title: '解析图片',
-    hint: '逐图 OCR + 整理文案',
+    hint: '逐图 OCR + 文案与画面计划',
     icon: ScanText,
     position: { x: 384, y: 180 },
     handles: { target: 'right', source: 'left' },
-    substeps: [sub('ocr', '逐图识别'), sub('structure', '整理文案')],
+    substeps: [sub('ocr', '逐图识别'), sub('structure', '整理文案'), sub('plan', '整理画面')],
     review: false,
   },
   analyze: {
@@ -332,7 +332,13 @@ export function enGenerationProgress(draft: LinkDraft): { done: number; total: n
 }
 
 export function hasStaleTranslation(draft: LinkDraft): boolean {
-  return Boolean(draft.translation && draft.translationVersion !== draft.contentVersion)
+  const translation = draft.translation
+  if (!translation) return false
+  if (draft.translationVersion !== draft.contentVersion) return true
+  // 旧版翻译没有 imageIllustrations；计划里有画面描述时要求重新翻译。
+  return draft.enImagePlan.some(
+    (plan) => Boolean(plan.illustration.trim()) && !translation.imageIllustrations?.[plan.index]?.trim(),
+  )
 }
 
 export function hasSampleImage(draft: LinkDraft): boolean {

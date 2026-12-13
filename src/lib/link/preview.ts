@@ -1,26 +1,23 @@
-/** 链接拆解交付物：把标题、正文段落、标签、图片和摘要整理成可复制的结果。 */
-import type { LinkDraft } from './types'
+/** 链接拆解交付物：按语言派生标题、正文段落、标签、图片和摘要。 */
+import type { LinkImageLanguage } from './generate.ts'
+import type { LinkDraft, LinkImagePlan } from './types'
 import { platformLabel } from './types.ts'
 
 export interface LinkDeliveryImage {
   index: number
-  /** 交付文件名，不含实际 data URL */
-  source: string
+  /** 原图 URL；导出包不包含原图文件 */
+  sourceUrl: string
+  /** 导出包里的生成图文件名 */
   generated: string | null
-}
-
-export interface LinkDeliveryEnglish {
-  title: string
-  paragraphs: string[]
-  tags: string[]
-  summary: string
-  insights: string[]
 }
 
 export interface LinkDelivery {
   title: string
   author: string
+  /** 中文平台名，给界面展示 */
   platform: string
+  /** xhs / douyin，给 manifest 和 JSON 消费方 */
+  platformCode: string
   url: string
   publishedAt: string
   paragraphs: string[]
@@ -28,13 +25,70 @@ export interface LinkDelivery {
   summary: string
   insights: string[]
   images: LinkDeliveryImage[]
-  english: LinkDeliveryEnglish | null
   warnings: string[]
 }
 
-/** 统一从 source + noteContent + 生成结果派生交付物，避免各处各自兜底。 */
-export function buildDelivery(draft: LinkDraft): LinkDelivery {
+export interface DeliveryOptions {
+  /** 导出时由 pickGenerated 的结果传入，确保 result.json 和 manifest 一致 */
+  generatedIndexes?: Set<number>
+}
+
+function deliveryImages(
+  sourceUrls: string[],
+  plan: LinkImagePlan[],
+  language: LinkImageLanguage,
+  generatedIndexes?: Set<number>,
+): LinkDeliveryImage[] {
+  const prefix = language === 'en' ? 'generated-en' : 'generated'
+  return sourceUrls.map((sourceUrl, index) => {
+    const hasGenerated = generatedIndexes
+      ? generatedIndexes.has(index)
+      : plan.some((item) => item.index === index && (item.status === 'done' || item.status === 'sample'))
+    return {
+      index,
+      sourceUrl,
+      generated: hasGenerated ? `${prefix}-${index + 1}.png` : null,
+    }
+  })
+}
+
+/** 统一从 source + noteContent / translation 派生交付物。 */
+export function buildDelivery(
+  draft: LinkDraft,
+  language: LinkImageLanguage = 'zh',
+  options: DeliveryOptions = {},
+): LinkDelivery {
   const source = draft.source
+  const images = source?.imageUrls ?? []
+  const plan = (language === 'en' ? draft.enImagePlan : draft.imagePlan) ?? []
+  const platform = source ? platformLabel(source.platform) : '未知平台'
+  const platformCode = source?.platform ?? ''
+  const selectedIds = new Set(
+    draft.noteContent?.segments.filter((segment) => segment.selected).map((segment) => segment.id) ?? [],
+  )
+
+  if (language === 'en') {
+    const translation = draft.translation
+    const paragraphs =
+      translation?.paragraphs
+        .filter((item) => selectedIds.size === 0 || selectedIds.has(item.id))
+        .map((item) => item.text) ?? []
+    return {
+      title: translation?.title ?? '',
+      author: source?.author ?? '',
+      platform,
+      platformCode,
+      url: source?.url ?? '',
+      publishedAt: source?.publishedAt ?? '',
+      paragraphs,
+      tags: translation?.tags ?? [],
+      summary: translation?.summary ?? '',
+      insights: translation?.insights ?? [],
+      images: deliveryImages(images, plan, 'en', options.generatedIndexes),
+      warnings: draft.warnings,
+    }
+  }
+
   const segments =
     draft.noteContent?.segments
       .filter((segment) => segment.selected)
@@ -46,39 +100,23 @@ export function buildDelivery(draft: LinkDraft): LinkDelivery {
         .map((line) => line.trim())
         .filter(Boolean)
     : []
-  const images = source?.imageUrls ?? []
   return {
     title: source?.title ?? '',
     author: source?.author ?? '',
-    platform: source ? platformLabel(source.platform) : '未知平台',
+    platform,
+    platformCode,
     url: source?.url ?? '',
     publishedAt: source?.publishedAt ?? '',
     paragraphs: segments.length > 0 ? segments : captionParagraphs,
     tags: source?.tags ?? [],
     summary: draft.analysis?.summary ?? '',
     insights: draft.analysis?.insights ?? [],
-    images: images.map((_, index) => ({
-      index,
-      source: `source-${index + 1}.png`,
-      generated: draft.imagePlan.some((plan) => plan.index === index && plan.status === 'done')
-        ? `generated-${index + 1}.png`
-        : null,
-    })),
-    english: draft.translation
-      ? {
-          title: draft.translation.title,
-          paragraphs: draft.translation.paragraphs.map((item) => item.text),
-          tags: draft.translation.tags,
-          summary: draft.translation.summary,
-          insights: draft.translation.insights,
-        }
-      : null,
+    images: deliveryImages(images, plan, 'zh', options.generatedIndexes),
     warnings: draft.warnings,
   }
 }
 
-export function buildMarkdown(draft: LinkDraft): string {
-  const delivery = buildDelivery(draft)
+function buildChineseMarkdown(delivery: LinkDelivery): string {
   const lines: string[] = [`# ${delivery.title || '链接拆解结果'}`, '']
 
   if (delivery.author) lines.push(`- 作者：${delivery.author}`)
@@ -100,30 +138,53 @@ export function buildMarkdown(draft: LinkDraft): string {
   if (delivery.images.length > 0) {
     lines.push('## 图片', '')
     for (const image of delivery.images) {
-      lines.push(`- 第 ${image.index + 1} 张：${image.source}${image.generated ? ` / ${image.generated}` : ''}`)
+      lines.push(`- 第 ${image.index + 1} 张：${image.generated ?? '未生成'}`)
     }
   }
   return lines.join('\n').trim()
 }
 
-export function buildEnglishMarkdown(draft: LinkDraft): string {
-  const english = buildDelivery(draft).english
-  if (!english) return ''
-  const lines: string[] = [`# ${english.title || 'Untitled'}`, '']
-  if (english.tags.length > 0) lines.push(`Tags: ${english.tags.join(', ')}`, '')
-  if (english.paragraphs.length > 0) {
+function buildEnglishMarkdownFrom(delivery: LinkDelivery): string {
+  const lines: string[] = [`# ${delivery.title || 'Untitled'}`, '']
+  if (delivery.author) lines.push(`- Author: ${delivery.author}`)
+  if (delivery.url) lines.push(`- URL: ${delivery.url}`)
+  if (delivery.publishedAt) lines.push(`- Published: ${delivery.publishedAt}`)
+  if (delivery.author || delivery.url || delivery.publishedAt) lines.push('')
+  if (delivery.warnings.length > 0) lines.push(`> ${delivery.warnings.join('; ')}`, '')
+  if (delivery.tags.length > 0) lines.push(`Tags: ${delivery.tags.join(', ')}`, '')
+  if (delivery.paragraphs.length > 0) {
     lines.push('## Content', '')
-    for (const paragraph of english.paragraphs) lines.push(paragraph, '')
+    for (const paragraph of delivery.paragraphs) lines.push(paragraph, '')
   }
-  if (english.summary) lines.push('## Summary', '', english.summary, '')
-  if (english.insights.length > 0) {
+  if (delivery.summary) lines.push('## Summary', '', delivery.summary, '')
+  if (delivery.insights.length > 0) {
     lines.push('## Insights', '')
-    for (const insight of english.insights) lines.push(`- ${insight}`)
+    for (const insight of delivery.insights) lines.push(`- ${insight}`)
     lines.push('')
+  }
+  if (delivery.images.length > 0) {
+    lines.push('## Images', '')
+    for (const image of delivery.images) {
+      lines.push(`- Image ${image.index + 1}: ${image.generated ?? 'not generated'}`)
+    }
   }
   return lines.join('\n').trim()
 }
 
-export function buildJson(draft: LinkDraft): string {
-  return JSON.stringify(buildDelivery(draft), null, 2)
+export function buildMarkdown(
+  draft: LinkDraft,
+  language: LinkImageLanguage = 'zh',
+  options: DeliveryOptions = {},
+): string {
+  const delivery = buildDelivery(draft, language, options)
+  return language === 'en' ? buildEnglishMarkdownFrom(delivery) : buildChineseMarkdown(delivery)
+}
+
+/** 兼容旧调用：等价于 buildMarkdown(draft, 'en')。 */
+export function buildEnglishMarkdown(draft: LinkDraft): string {
+  return buildMarkdown(draft, 'en')
+}
+
+export function buildJson(draft: LinkDraft, language: LinkImageLanguage = 'zh', options: DeliveryOptions = {}): string {
+  return JSON.stringify(buildDelivery(draft, language, options), null, 2)
 }

@@ -32,6 +32,7 @@ import { type TextVerifyResult, verifyImageText } from '@/lib/link/verify'
 import { computeSampleVersion, isSampleVersionStale, sampleVersionOf } from '@/lib/link/version'
 import { runLinkVision } from '@/lib/link/vision'
 import type { ParsedNoteContent } from '@/lib/noteContent'
+import type { ChatJsonProgress } from '@/lib/openai/json'
 import {
   deriveLinkNodes,
   hasEnSampleImage,
@@ -244,6 +245,33 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       configPersistTimer = null
       void persistDraft()
     }, 400)
+  }
+
+  /**
+   * 旧数据或 vision 阶段整理失败时，补建一次画面计划。
+   * 中文样图和英文翻译都从这里取同一份 illustration / textLines。
+   */
+  const ensureImagePlans = async (input: {
+    draftId: string
+    signal?: AbortSignal
+    onProgress?: (progress: ChatJsonProgress) => void
+  }): Promise<LinkImagePlan[]> => {
+    const draft = get().draft
+    if (draft.id !== input.draftId) return []
+    const base = draft.imagePlan.slice()
+    if (base.length === 0) return []
+    if (base.some((plan) => plan.illustration.trim() || plan.textLines.length > 0)) return base
+    if (!draft.source || !draft.noteContent) return base
+    const drafts = await buildImagePlans({
+      source: draft.source,
+      images: draft.noteContent.images,
+      signal: input.signal,
+      onProgress: input.onProgress,
+    })
+    const plans = applyPlanDrafts(base, drafts)
+    if (get().draft.id !== input.draftId) return plans
+    set((state) => ({ draft: { ...state.draft, imagePlan: plans, updatedAt: nowIso() } }))
+    return plans
   }
 
   const applySnapshot = (snapshot: LinkJobSnapshot): void => {
@@ -891,7 +919,41 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         })
         if (get().draft.id !== draftId) return
         const content = stripNoteContent(result.content)
-        const plans: LinkImagePlan[] = content.images.map((image) => ({
+        const warnings = [...result.warnings]
+        let planDrafts: ImagePlanDraft[] = []
+        set((state) => ({
+          run: {
+            ...state.run,
+            vision: runEntry('running', 'plan', {
+              startedAt: state.run.vision?.startedAt ?? Date.now(),
+            }),
+          },
+          statusMessage: '整理画面计划',
+        }))
+        try {
+          planDrafts = await buildImagePlans({
+            source: current.source,
+            images: result.images,
+            signal,
+            onProgress: (progress) => {
+              set((state) => ({
+                run: {
+                  ...state.run,
+                  vision: runEntry('running', 'plan', {
+                    detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
+                    startedAt: state.run.vision?.startedAt ?? Date.now(),
+                  }),
+                },
+                statusMessage: `整理画面 · 已接收 ${progress.contentChars} 字`,
+              }))
+            },
+          })
+        } catch (error) {
+          if (isAbort(error) || signal.aborted) throw error
+          warnings.push(`画面计划整理失败，生成时会再试一次：${messageOf(error)}`)
+        }
+        if (get().draft.id !== draftId) return
+        const basePlans: LinkImagePlan[] = content.images.map((image) => ({
           index: image.index,
           sourceUrl: current.source?.imageUrls[image.index] ?? '',
           illustration: '',
@@ -899,6 +961,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           imageId: null,
           status: 'idle' as const,
         }))
+        const plans = applyPlanDrafts(basePlans, planDrafts)
         set((state) => ({
           draft: {
             ...state.draft,
@@ -915,14 +978,14 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             sampleVersion: '',
             confirmedSampleVersion: '',
             sampleCheck: null,
-            warnings: [...new Set([...state.draft.warnings, ...result.warnings])].slice(0, 20),
+            warnings: [...new Set([...state.draft.warnings, ...warnings])].slice(0, 20),
             updatedAt: nowIso(),
           },
           generated: {},
           generatedEn: {},
           generatedPartial: {},
           generatedPartialEn: {},
-          run: { ...state.run, vision: doneRun('structure') },
+          run: { ...state.run, vision: doneRun('plan') },
           statusMessage: '图片解析完成',
           error: null,
           runningZh: false,
@@ -1092,9 +1155,30 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         run: { ...state.run, translate: runEntry('running', 'text') },
       }))
       try {
+        const plans = await ensureImagePlans({
+          draftId,
+          signal,
+          onProgress: (progress) => {
+            set((state) => ({
+              run: {
+                ...state.run,
+                translate: runEntry('running', 'text', {
+                  detail: `整理画面 · 已接收 ${progress.contentChars} 字`,
+                  startedAt: state.run.translate?.startedAt ?? Date.now(),
+                }),
+              },
+              enStatusMessage: `整理画面 · 已接收 ${progress.contentChars} 字`,
+            }))
+          },
+        })
+        if (get().draft.id !== draftId) return
+        if (plans.length === 0) {
+          throw new AppError({ kind: 'validation', message: '还没有可翻译的图片计划' })
+        }
         const translation = await translateLinkContent({
           source: current.source,
-          noteContent: current.noteContent,
+          noteContent: { segments: current.noteContent.segments },
+          plans,
           analysis: current.analysis,
           signal,
           onProgress: (progress) => {
@@ -1111,8 +1195,9 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           },
         })
         if (get().draft.id !== draftId) return
-        const enPlans = current.imagePlan.map((plan) => ({
+        const enPlans = plans.map((plan) => ({
           ...plan,
+          illustration: translation.imageIllustrations[plan.index] ?? '',
           textLines: translation.imageLines[plan.index] ?? [],
           imageId: null,
           status: 'idle' as const,
@@ -1223,7 +1308,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set({ error: '先在人工确认节点确认文案' })
         return
       }
-      if (english && !current.translation) {
+      if (english && (!current.translation || hasStaleTranslation(current))) {
         set({ error: '先完成英文翻译，再生成英文样图' })
         return
       }
@@ -1260,41 +1345,25 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           : { ...state.run, sample: runEntry('running', 'plan') },
       }))
       try {
-        const drafts = await buildImagePlans({
-          source: current.source,
-          images: current.noteContent.images,
-          signal,
-          onProgress: (progress) => {
-            set((state) => ({
-              run: english
-                ? {
-                    ...state.run,
-                    'en-sample': runEntry('running', 'plan', {
-                      detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
-                      startedAt: state.run['en-sample']?.startedAt ?? Date.now(),
-                    }),
-                  }
-                : {
+        const plans = english
+          ? plansFor(get().draft, 'en')
+          : await ensureImagePlans({
+              draftId,
+              signal,
+              onProgress: (progress) => {
+                set((state) => ({
+                  run: {
                     ...state.run,
                     sample: runEntry('running', 'plan', {
                       detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
                       startedAt: state.run.sample?.startedAt ?? Date.now(),
                     }),
                   },
-              ...(english
-                ? { enStatusMessage: `整理画面 · 已接收 ${progress.contentChars} 字` }
-                : { statusMessage: `整理画面 · 已接收 ${progress.contentChars} 字` }),
-            }))
-          },
-        })
+                  statusMessage: `整理画面 · 已接收 ${progress.contentChars} 字`,
+                }))
+              },
+            })
         if (get().draft.id !== draftId) return
-        let plans = applyPlanDrafts(basePlans, drafts)
-        if (english) {
-          plans = plans.map((plan) => ({
-            ...plan,
-            textLines: current.translation?.imageLines[plan.index] ?? plan.textLines,
-          }))
-        }
         const samplePlan = plans[0]
         if (!samplePlan) {
           throw new AppError({ kind: 'validation', message: '生成计划为空' })
@@ -1322,6 +1391,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           plan: samplePlan,
           config: get().draft.generationConfig,
           language,
+          title: english ? get().draft.translation?.title : undefined,
           referenceDataUrl: get().images[samplePlan.index],
           signal,
           onPartial: (dataUrl) => {
@@ -1593,6 +1663,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
               plan,
               config,
               language,
+              title: english ? get().draft.translation?.title : undefined,
               referenceDataUrl: get().images[plan.index],
               signal,
               onPartial: (dataUrl) => {
@@ -1808,6 +1879,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           plan,
           config,
           language,
+          title: english ? get().draft.translation?.title : undefined,
           referenceDataUrl: get().images[index],
           signal,
           onPartial: (dataUrl) => {

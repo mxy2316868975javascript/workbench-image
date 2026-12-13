@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildDelivery, buildEnglishMarkdown, buildJson, buildMarkdown } from './preview.ts'
+import { buildDelivery, buildJson, buildMarkdown } from './preview.ts'
 
 function draft() {
   return {
@@ -102,8 +102,21 @@ test('delivery includes title, selected segments, tags and images', () => {
   assert.deepEqual(delivery.tags, ['谐音梗'])
   assert.deepEqual(delivery.paragraphs, ['第一段正文'])
   assert.equal(delivery.images.length, 2)
+  assert.equal(delivery.images[0].sourceUrl, 'https://example.com/1.webp')
   assert.equal(delivery.images[0].generated, 'generated-1.png')
   assert.equal(delivery.images[1].generated, null)
+  assert.equal(delivery.platform, '小红书')
+  assert.equal(delivery.platformCode, 'xhs')
+})
+
+test('generatedIndexes overrides plan status for export parity', () => {
+  const delivery = buildDelivery(draft(), 'zh', { generatedIndexes: new Set([1]) })
+  assert.equal(delivery.images[0].generated, null)
+  assert.equal(delivery.images[1].generated, 'generated-2.png')
+
+  const parsed = JSON.parse(buildJson(draft(), 'zh', { generatedIndexes: new Set([1]) }))
+  assert.equal(parsed.images[0].generated, null)
+  assert.equal(parsed.images[1].generated, 'generated-2.png')
 })
 
 test('markdown includes title, paragraphs, tags, images and summary', () => {
@@ -114,7 +127,8 @@ test('markdown includes title, paragraphs, tags, images and summary', () => {
   assert.ok(markdown.includes('标签：谐音梗'))
   assert.ok(markdown.includes('## 摘要'))
   assert.ok(markdown.includes('## 观察'))
-  assert.ok(markdown.includes('source-1.png'))
+  assert.ok(markdown.includes('generated-1.png'))
+  assert.ok(!markdown.includes('source-1.png'))
 })
 
 test('json delivery has stable shape without joke fields', () => {
@@ -125,11 +139,8 @@ test('json delivery has stable shape without joke fields', () => {
   assert.equal('jokePairs' in parsed, false)
 })
 
-test('english delivery and markdown appear when translation exists', () => {
+test('english delivery and markdown use the translation', () => {
   const base = draft()
-  assert.equal(buildDelivery(base).english, null)
-  assert.equal(buildEnglishMarkdown(base), '')
-
   const translated = {
     ...base,
     translation: {
@@ -139,18 +150,35 @@ test('english delivery and markdown appear when translation exists', () => {
       summary: 'A note about homophone jokes.',
       insights: ['The images are the riddle'],
       imageLines: { 0: ['line'] },
+      imageIllustrations: { 0: 'English illustration' },
     },
+    enImagePlan: [
+      {
+        index: 0,
+        sourceUrl: 'https://example.com/1.webp',
+        illustration: '',
+        textLines: ['line'],
+        imageId: 'img-en-1',
+        status: 'done',
+      },
+    ],
   }
-  const delivery = buildDelivery(translated)
-  assert.equal(delivery.english?.title, 'A generation, a punchline')
-  assert.deepEqual(delivery.english?.paragraphs, ['First paragraph'])
-  assert.deepEqual(delivery.english?.tags, ['pun'])
+  const delivery = buildDelivery(translated, 'en')
+  assert.equal(delivery.title, 'A generation, a punchline')
+  assert.deepEqual(delivery.paragraphs, ['First paragraph'])
+  assert.deepEqual(delivery.tags, ['pun'])
+  assert.equal(delivery.summary, 'A note about homophone jokes.')
+  assert.equal(delivery.images[0]?.generated, 'generated-en-1.png')
 
-  const markdown = buildEnglishMarkdown(translated)
+  const markdown = buildMarkdown(translated, 'en')
   assert.ok(markdown.includes('# A generation, a punchline'))
+  assert.ok(markdown.includes('- Author: 豚个自在'))
+  assert.ok(markdown.includes('- URL: https://xhslink.com/o/1'))
+  assert.ok(markdown.includes('- Published: 2026-10-14T13:19:18.000Z'))
   assert.ok(markdown.includes('Tags: pun'))
   assert.ok(markdown.includes('## Content'))
   assert.ok(markdown.includes('## Summary'))
   assert.ok(markdown.includes('## Insights'))
   assert.ok(markdown.includes('The images are the riddle'))
+  assert.ok(markdown.includes('generated-en-1.png'))
 })

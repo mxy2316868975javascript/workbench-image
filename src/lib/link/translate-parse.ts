@@ -46,6 +46,15 @@ export function parseTranslation(raw: string, expectedIndexes: number[]): LinkTr
   for (const index of expectedIndexes) {
     if (!imageLines[index]) imageLines[index] = []
   }
+  const imageIllustrations: Record<number, string> = {}
+  if (isRecord(record.imageIllustrations)) {
+    for (const [key, value] of Object.entries(record.imageIllustrations)) {
+      const index = Number(key)
+      if (!Number.isFinite(index)) continue
+      const text = readString(value, 600)
+      if (text) imageIllustrations[index] = text
+    }
+  }
   const title = readString(record.title, 200)
   if (!title) throw new AppError({ kind: 'validation', message: '翻译结果缺少标题' })
   return {
@@ -55,14 +64,17 @@ export function parseTranslation(raw: string, expectedIndexes: number[]): LinkTr
     summary: readString(record.summary, 1_200),
     insights: readStringArray(record.insights, 8),
     imageLines,
+    imageIllustrations,
   }
 }
 
 export interface TranslationExpectation {
   /** 输入里所有选中段落的 id，翻译结果必须逐段覆盖 */
   paragraphIds: string[]
-  /** 每张图输入的文字行数，用于发现模型漏译整张图 */
+  /** 每张图输入的文字行数；翻译结果必须逐行对应 */
   lineCounts: Record<number, number>
+  /** 原图有画面描述的 index，翻译结果必须有英文描述 */
+  illustrationIndexes?: number[]
 }
 
 /** 校验翻译是否完整；推理模型输出被 maxTokens 截断时，这里会触发重试。 */
@@ -75,13 +87,22 @@ export function assertTranslationComplete(translation: LinkTranslation, expected
       message: `翻译结果缺少 ${missing.length} 段正文（${missing.slice(0, 3).join('、')}）`,
     })
   }
-  const emptyImages = Object.entries(expected.lineCounts)
-    .filter(([index, count]) => count > 0 && (translation.imageLines[Number(index)]?.length ?? 0) === 0)
+  const wrongLines = Object.entries(expected.lineCounts)
+    .filter(([index, count]) => (translation.imageLines[Number(index)]?.length ?? 0) !== count)
     .map(([index]) => Number(index) + 1)
-  if (emptyImages.length > 0) {
+  if (wrongLines.length > 0) {
     throw new AppError({
       kind: 'validation',
-      message: `翻译结果缺少第 ${emptyImages.join('、')} 张图的文字行`,
+      message: `翻译结果与第 ${wrongLines.join('、')} 张图的文字行数不一致`,
+    })
+  }
+  const missingIllustrations = (expected.illustrationIndexes ?? []).filter(
+    (index) => !translation.imageIllustrations[index]?.trim(),
+  )
+  if (missingIllustrations.length > 0) {
+    throw new AppError({
+      kind: 'validation',
+      message: `翻译结果缺少第 ${missingIllustrations.map((index) => index + 1).join('、')} 张图的画面描述`,
     })
   }
 }
