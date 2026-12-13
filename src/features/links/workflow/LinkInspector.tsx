@@ -52,6 +52,8 @@ export interface LinkInspectorProps {
   nodeId: LinkNodeId
   runningZh: boolean
   runningEn: boolean
+  /** 任一链路、抓取流水线或历史恢复中 */
+  busy: boolean
   error: string | null
   hasImageCache: boolean
   images: string[]
@@ -80,6 +82,7 @@ export function LinkInspector({
   nodeId,
   runningZh,
   runningEn,
+  busy,
   error,
   hasImageCache,
   images,
@@ -114,10 +117,7 @@ export function LinkInspector({
   const hasSample = english ? hasEnSampleImage(draft) : hasSampleImage(draft)
   const sampleCheck = english ? draft.enSampleCheck : draft.sampleCheck
   const generateDisabled =
-    running ||
-    !draft.noteContent ||
-    !isConfirmed(draft) ||
-    (english && (!draft.translation || hasStaleTranslation(draft)))
+    busy || !draft.noteContent || !isConfirmed(draft) || (english && (!draft.translation || hasStaleTranslation(draft)))
   const viewer = useImageViewer()
   const sourceItems = useMemo<LinkImageItem[]>(
     () =>
@@ -235,7 +235,7 @@ export function LinkInspector({
           <LoginPanel
             platform={draft.platform}
             message={node.error ?? ''}
-            running={running}
+            running={busy}
             onRetry={() => onRetry('login')}
             onStop={onStop}
           />
@@ -249,7 +249,7 @@ export function LinkInspector({
               size="sm"
               variant="secondary"
               leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-              disabled={running}
+              disabled={busy}
               onClick={() => onRetry('content')}
             >
               重新抓取
@@ -344,6 +344,7 @@ export function LinkInspector({
               size="sm"
               variant="secondary"
               leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+              disabled={busy}
               onClick={() => onRetry('clean')}
             >
               重新清洗
@@ -417,7 +418,7 @@ export function LinkInspector({
               size="sm"
               variant="primary"
               leftIcon={<Check className="h-3.5 w-3.5" />}
-              disabled={!draft.analysis || stale || confirmed}
+              disabled={!draft.analysis || stale || confirmed || busy}
               onClick={onConfirm}
             >
               {confirmed ? '已确认' : '确认分析'}
@@ -510,7 +511,7 @@ export function LinkInspector({
                 size="sm"
                 variant="secondary"
                 leftIcon={<Check className="h-3.5 w-3.5" />}
-                disabled={!hasSample || sampleConfirmed}
+                disabled={!hasSample || sampleConfirmed || busy}
                 onClick={() => onConfirmSample(language)}
               >
                 {english ? '确认英文样图' : '确认样图'}
@@ -627,7 +628,7 @@ export function LinkInspector({
                       <Button
                         size="sm"
                         variant="ghost"
-                        disabled={running || !sampleConfirmed}
+                        disabled={busy || !sampleConfirmed}
                         onClick={() => onRetryImage(plan.index, language)}
                       >
                         重新生成
@@ -658,7 +659,7 @@ export function LinkInspector({
                 size="sm"
                 variant="primary"
                 leftIcon={<Play className="h-3.5 w-3.5" />}
-                disabled={running || !sampleConfirmed}
+                disabled={busy || !sampleConfirmed}
                 onClick={() => onRunBatch(language)}
               >
                 {english ? '批量生成英文图' : '批量生成剩余'}

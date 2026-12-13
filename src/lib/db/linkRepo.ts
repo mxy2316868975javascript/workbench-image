@@ -242,6 +242,19 @@ export async function saveLinkProject(draft: LinkDraft): Promise<LinkProjectReco
   return record
 }
 
+/** 只改项目名，不动 updatedAt，避免改名改变去重排序。 */
+export async function renameLinkProject(id: string, name: string): Promise<void> {
+  const db = await getDB()
+  const record = await db.get('linkProjects', id)
+  if (!record) return
+  const projectName = name.slice(0, 80)
+  await db.put('linkProjects', {
+    ...record,
+    title: projectName || record.draft.source?.title || '',
+    draft: { ...record.draft, projectName },
+  })
+}
+
 export async function deleteLinkProject(id: string): Promise<void> {
   const db = await getDB()
   await db.delete('linkProjects', id)

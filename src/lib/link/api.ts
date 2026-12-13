@@ -24,7 +24,8 @@ function readStatus(value: unknown): LinkJobStatus {
 }
 
 function readPlatform(value: unknown): LinkPlatform {
-  return value === 'douyin' ? 'douyin' : 'xhs'
+  if (value === 'xhs' || value === 'douyin') return value
+  throw new AppError({ kind: 'validation', message: '抓取服务返回了未知平台' })
 }
 
 async function requestJson<T>(path: string, init: RequestInit, signal?: AbortSignal): Promise<T> {

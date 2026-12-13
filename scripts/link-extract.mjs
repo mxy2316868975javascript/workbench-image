@@ -68,8 +68,22 @@ export function assertLinkUrl(value) {
   return { url: parsed.toString(), platform }
 }
 
+export function parseCount(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : null
+  const text = String(value ?? '').trim()
+  if (!text) return null
+  const match = text.match(/^([\d.]+)\s*([万亿wW])?$/)
+  if (!match) return null
+  const base = Number.parseFloat(match[1])
+  if (!Number.isFinite(base)) return null
+  const unit = match[2]
+  if (unit === '万' || unit === 'w' || unit === 'W') return Math.round(base * 10000)
+  if (unit === '亿') return Math.round(base * 100000000)
+  return Math.round(base)
+}
+
 function readStat(value) {
-  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : null
+  return parseCount(value)
 }
 
 function cleanText(value, maxLength = 2_000) {
@@ -86,7 +100,7 @@ function cleanText(value, maxLength = 2_000) {
     .slice(0, maxLength)
 }
 
-function normalizeXhsSource(job, raw) {
+export function normalizeXhsSource(job, raw) {
   const url = String(raw?.url ?? job.url)
   const idMatch = url.match(/\/(?:explore|discovery\/item)\/([0-9a-f]+)/i)
 
@@ -133,10 +147,10 @@ function normalizeXhsSource(job, raw) {
     authorId: '',
     publishedAt: stats.publishedAt || '',
     stats: {
-      likes: stats.likes,
-      collects: stats.collects,
-      comments: stats.comments,
-      shares: stats.shares,
+      likes: readStat(stats.likes),
+      collects: readStat(stats.collects),
+      comments: readStat(stats.comments),
+      shares: readStat(stats.shares),
     },
     tags: parsed.tags.length > 0 ? parsed.tags : Array.isArray(raw?.tags) ? raw.tags.slice(0, 12) : [],
     caption: parsed.desc || cleanText(raw?.desc, 3_000),
@@ -167,14 +181,14 @@ async function normalizeXhsResult(job, raw) {
   }
 }
 
-function parsePublished(value) {
+export function parsePublished(value) {
   const text = cleanText(value, 40)
   if (!text) return ''
   const date = new Date(text.replace(' ', 'T'))
-  return Number.isNaN(date.getTime()) ? text : date.toISOString()
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString()
 }
 
-function normalizeDouyinSource(job, raw) {
+export function normalizeDouyinSource(job, raw) {
   const aweme = raw?.aweme ?? null
   const dom = raw?.dom ?? {}
   const stats = aweme?.statistics ?? {}
@@ -195,7 +209,7 @@ function normalizeDouyinSource(job, raw) {
   const createTime = Number(aweme?.create_time ?? 0)
   const url = String(raw?.url ?? job.url)
   const idMatch = url.match(/\/(?:video|note)\/(\d+)/)
-  const contentId = String(aweme?.aweme_id ?? (idMatch ? idMatch[1] : ''))
+  const contentId = String(aweme?.aweme_id ?? aweme?.awemeId ?? (idMatch ? idMatch[1] : ''))
   const bodyText = cleanText(raw?.bodyText ?? '', 3_000)
 
   return {
@@ -222,7 +236,7 @@ function normalizeDouyinSource(job, raw) {
         },
     tags: [...new Set([...extraTags, ...captionTags])].slice(0, 12),
     caption: desc || domTitle || bodyText,
-    imageUrls: [...new Set([cover, ...images].filter(Boolean))],
+    imageUrls: [...new Set(images.filter(Boolean))],
     coverUrl: cover,
     videoUrl: play,
   }
@@ -398,10 +412,10 @@ try {
           tags: (note.tagList || []).map((item) => clean(item.name)).filter(Boolean).slice(0, 12),
           imageUrls: noteImages.length > 0 ? noteImages : [...new Set(images)],
           stats: {
-            likes: parseInt(note.interactInfo && note.interactInfo.likedCount, 10) || null,
-            collects: parseInt(note.interactInfo && note.interactInfo.collectedCount, 10) || null,
-            comments: parseInt(note.interactInfo && note.interactInfo.commentCount, 10) || null,
-            shares: parseInt(note.interactInfo && note.interactInfo.shareCount, 10) || null,
+            likes: note.interactInfo?.likedCount ?? null,
+            collects: note.interactInfo?.collectedCount ?? null,
+            comments: note.interactInfo?.commentCount ?? null,
+            shares: note.interactInfo?.shareCount ?? null,
           },
           publishedAt: note.time ? new Date(Number(note.time)).toISOString() : "",
         }

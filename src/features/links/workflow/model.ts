@@ -368,9 +368,9 @@ export function canRunNode(id: LinkNodeId, draft: LinkDraft): boolean {
     case 'review':
       return Boolean(draft.analysis) && !isConfirmed(draft)
     case 'sample':
-      return Boolean(draft.noteContent && draft.confirmedVersion)
+      return Boolean(draft.noteContent && isConfirmed(draft))
     case 'translate':
-      return Boolean(draft.noteContent && draft.confirmedVersion)
+      return Boolean(draft.noteContent && isConfirmed(draft))
     case 'batch':
       return isSampleConfirmed(draft)
     case 'en-sample':

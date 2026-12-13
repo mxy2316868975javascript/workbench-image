@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { assertLinkUrl, detectPlatform, extractUrlFromText } from './link-extract.mjs'
+import {
+  assertLinkUrl,
+  detectPlatform,
+  extractUrlFromText,
+  normalizeDouyinSource,
+  normalizeXhsSource,
+  parseCount,
+  parsePublished,
+} from './link-extract.mjs'
 
 test('detects xiaohongshu and douyin hosts only', () => {
   assert.equal(detectPlatform('https://xhslink.com/o/abc'), 'xhs')
@@ -24,4 +32,62 @@ test('rejects non-platform links', () => {
     url: 'https://xhslink.com/o/1',
     platform: 'xhs',
   })
+})
+
+test('parses counts with 万/亿 and keeps zero', () => {
+  assert.equal(parseCount('1.2万'), 12000)
+  assert.equal(parseCount('3亿'), 300000000)
+  assert.equal(parseCount('1.2w'), 12000)
+  assert.equal(parseCount(0), 0)
+  assert.equal(parseCount('0'), 0)
+  assert.equal(parseCount(''), null)
+  assert.equal(parseCount('abc'), null)
+})
+
+test('published dates fall back to empty instead of raw text', () => {
+  assert.equal(parsePublished('2026-10-14 13:19:18').startsWith('2026-10-14'), true)
+  assert.equal(parsePublished('昨天'), '')
+  assert.equal(parsePublished(''), '')
+})
+
+test('douyin imageUrls exclude the cover', () => {
+  const source = normalizeDouyinSource(
+    { url: 'https://v.douyin.com/x/' },
+    {
+      url: 'https://www.douyin.com/note/1',
+      aweme: {
+        aweme_id: '1',
+        desc: '标题',
+        images: [{ url_list: ['https://img/1.webp'] }],
+        video: { cover: { url_list: ['https://img/cover.webp'] } },
+        statistics: { digg_count: 0 },
+      },
+    },
+  )
+  assert.deepEqual(source.imageUrls, ['https://img/1.webp'])
+  assert.equal(source.coverUrl, 'https://img/cover.webp')
+  assert.equal(source.contentId, '1')
+  assert.equal(source.stats.likes, 0)
+})
+
+test('xhs source parses counts from strings', () => {
+  const source = normalizeXhsSource(
+    { url: 'https://xhslink.com/o/1' },
+    {
+      url: 'https://www.xiaohongshu.com/explore/abc123',
+      source: {
+        title: '标题',
+        desc: '正文',
+        author: '作者',
+        tags: [],
+        imageUrls: ['https://img/1.webp'],
+        publishedAt: '2026-10-14T13:19:18.000Z',
+        stats: { likes: '1.2万', collects: 0, comments: '3', shares: null },
+      },
+    },
+  )
+  assert.equal(source.stats.likes, 12000)
+  assert.equal(source.stats.collects, 0)
+  assert.equal(source.stats.comments, 3)
+  assert.equal(source.contentId, 'abc123')
 })

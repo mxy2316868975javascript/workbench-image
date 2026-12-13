@@ -17,7 +17,9 @@ export function LinksPage() {
   const selected = useLinkWorkflow((state) => state.selected)
   const runningZh = useLinkWorkflow((state) => state.runningZh)
   const runningEn = useLinkWorkflow((state) => state.runningEn)
-  const running = runningZh || runningEn
+  const pipelineRunning = useLinkWorkflow((state) => state.pipelineRunning)
+  const restoring = useLinkWorkflow((state) => state.restoring)
+  const running = runningZh || runningEn || pipelineRunning || restoring
   const statusMessage = useLinkWorkflow((state) => state.statusMessage)
   const enStatusMessage = useLinkWorkflow((state) => state.enStatusMessage)
   const error = useLinkWorkflow((state) => state.error)
@@ -215,6 +217,7 @@ export function LinksPage() {
             nodeId={selected}
             runningZh={runningZh}
             runningEn={runningEn}
+            busy={running}
             error={error}
             hasImageCache={images.filter(Boolean).length > 0}
             images={images}

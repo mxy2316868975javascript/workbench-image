@@ -7,7 +7,13 @@ import {
   putLinkImageDataUrl,
   replaceLinkImage,
 } from '@/lib/db/linkImages'
-import { deleteLinkProjects, getLinkProject, listLinkProjects, saveLinkProject } from '@/lib/db/linkRepo'
+import {
+  deleteLinkProjects,
+  getLinkProject,
+  listLinkProjects,
+  renameLinkProject,
+  saveLinkProject,
+} from '@/lib/db/linkRepo'
 import type { LinkProjectRecord } from '@/lib/db/types'
 import { AppError, messageOf } from '@/lib/errors'
 import { blobToDataUrl } from '@/lib/image-data'
@@ -16,7 +22,14 @@ import { cancelLinkJob, checkLinkHealth, createLinkJob, fetchLinkImage, pollLink
 import { buildImagePlans, generateLinkImage, type ImagePlanDraft, type LinkImageLanguage } from '@/lib/link/generate'
 import { analyzeLinkText, isLinkLlmConfigured } from '@/lib/link/llm'
 import { isPlanComplete, resetPlanOutputs, selectPlanImageRecords } from '@/lib/link/plan-state'
-import { linkProjectKey, normalizeLinkUrl, pickProjectWinners, projectKeyOfRecord } from '@/lib/link/project-key'
+import {
+  type LinkProjectTarget,
+  linkProjectKey,
+  normalizeLinkUrl,
+  pickProjectWinners,
+  projectKeyOfRecord,
+  resolveLinkProjectTarget,
+} from '@/lib/link/project-key'
 import { translateLinkContent } from '@/lib/link/translate'
 import {
   DEFAULT_GENERATION_CONFIG,
@@ -130,6 +143,22 @@ export function createEmptyLinkDraft(): LinkDraft {
   }
 }
 
+function draftForFetch(
+  target: { id: string; createdAt: string; projectName: string },
+  parsed: { url: string; platform: LinkDraft['platform'] },
+): LinkDraft {
+  const base = createEmptyLinkDraft()
+  return {
+    ...base,
+    id: target.id,
+    projectName: target.projectName,
+    url: parsed.url,
+    platform: parsed.platform,
+    createdAt: target.createdAt,
+    updatedAt: nowIso(),
+  }
+}
+
 function runEntry(status: LinkNodeRunStatus, substep: string | null, extra: Partial<LinkNodeRun> = {}): LinkNodeRun {
   return {
     status,
@@ -158,6 +187,8 @@ function phaseNode(phase: string): LinkNodeId {
 }
 
 let activePoll: AbortController | null = null
+let jobAbort: AbortController | null = null
+let runEpoch = 0
 let analyzeAbort: AbortController | null = null
 let visionAbort: AbortController | null = null
 let generateZhAbort: AbortController | null = null
@@ -173,6 +204,10 @@ export interface LinkWorkflowState {
   runningZh: boolean
   /** 英文翻译与英文生图链路 */
   runningEn: boolean
+  /** finishJob 的抓取 → 下载 → OCR 全流程 */
+  pipelineRunning: boolean
+  /** 打开历史项目后恢复图片的短窗口 */
+  restoring: boolean
   statusMessage: string
   enStatusMessage: string
   error: string | null
@@ -245,6 +280,69 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       configPersistTimer = null
       void persistDraft()
     }, 400)
+  }
+
+  const abortAll = (): void => {
+    activePoll?.abort()
+    activePoll = null
+    jobAbort?.abort()
+    jobAbort = null
+    analyzeAbort?.abort()
+    analyzeAbort = null
+    visionAbort?.abort()
+    visionAbort = null
+    generateZhAbort?.abort()
+    generateZhAbort = null
+    generateEnAbort?.abort()
+    generateEnAbort = null
+    downloadAbort?.abort()
+    downloadAbort = null
+    translateAbort?.abort()
+    translateAbort = null
+  }
+
+  const revokeGeneratedUrls = (): void => {
+    for (const url of [...Object.values(get().generated), ...Object.values(get().generatedEn)]) {
+      if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+    }
+  }
+
+  const nextEpoch = (): number => {
+    runEpoch += 1
+    return runEpoch
+  }
+
+  const isCurrentRun = (epoch: number, draftId: string): boolean => runEpoch === epoch && get().draft.id === draftId
+
+  /** 开始/继续/重试共用的抓取准备：作废旧任务、决定项目 id、必要时先落库。 */
+  const prepareFetch = async (
+    target: LinkProjectTarget,
+    parsed: { url: string; platform: LinkDraft['platform'] },
+  ): Promise<LinkDraft | null> => {
+    const draft = draftForFetch(target, parsed)
+    const epoch = nextEpoch()
+    abortAll()
+    set({
+      draft,
+      run: {},
+      selected: 'link',
+      error: null,
+      statusMessage: '',
+      jobId: null,
+      images: [],
+      generated: {},
+      generatedEn: {},
+      generatedPartial: {},
+      generatedPartialEn: {},
+      previewOpen: false,
+      pipelineRunning: false,
+      restoring: false,
+    })
+    if (!target.fromHistory) {
+      const saved = await persistDraft()
+      if (!saved) return null
+    }
+    return isCurrentRun(epoch, draft.id) ? draft : null
   }
 
   /**
@@ -343,10 +441,13 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
   }
 
   const finishJob = async (result: LinkJobResult): Promise<void> => {
+    set({ pipelineRunning: true })
+    const epoch = runEpoch
     try {
       const source = result.source
       const contentVersion = result.fetchedAt || nowIso()
       const current = get().draft
+      if (!isCurrentRun(epoch, current.id)) return
       const key = linkProjectKey({
         platform: source.platform,
         contentId: source.contentId,
@@ -364,6 +465,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           ...state.draft,
           id: projectId,
           projectName,
+          platform: source.platform,
           createdAt,
           source,
           warnings: result.warnings.slice(),
@@ -408,16 +510,23 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set({ runningZh: false, statusMessage: '保存失败，已停止后续下载' })
         return
       }
+      if (!isCurrentRun(epoch, projectId)) return
       await deleteLinkImagesByDraft(projectId)
       await get().runClean({ force: true })
       await get().downloadSourceImages()
     } catch (error) {
       const message = messageOf(error)
       set({ runningZh: false, error: message, statusMessage: message })
+    } finally {
+      set({ pipelineRunning: false, runningZh: false })
     }
   }
 
   const beginJob = async (target: LinkDraft, force = false): Promise<void> => {
+    if (get().runningZh || get().runningEn || get().pipelineRunning) {
+      set({ error: '当前任务还在运行，先点「停止」再开始' })
+      return
+    }
     set({
       runningZh: true,
       statusMessage: '准备打开页面',
@@ -427,10 +536,12 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       selected: 'login',
     })
     try {
-      const { jobId } = await createLinkJob(target.url, { force })
+      jobAbort?.abort()
+      jobAbort = new AbortController()
+      activePoll = jobAbort
+      const { jobId } = await createLinkJob(target.url, { force }, jobAbort.signal)
       set({ jobId })
-      activePoll = new AbortController()
-      await pollLinkJob(jobId, { onSnapshot: applySnapshot, signal: activePoll.signal })
+      await pollLinkJob(jobId, { onSnapshot: applySnapshot, signal: jobAbort.signal })
     } catch (error) {
       if (isAbort(error)) {
         set({ runningZh: false, statusMessage: '已停止' })
@@ -451,6 +562,8 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     selected: 'link',
     runningZh: false,
     runningEn: false,
+    pipelineRunning: false,
+    restoring: false,
     statusMessage: '',
     enStatusMessage: '',
     error: null,
@@ -468,22 +581,27 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
 
     setUrl: (value) => {
       const parsed = parseLinkInput(value)
-      set((state) => ({
-        draft: {
-          ...state.draft,
-          url: parsed.url || value,
-          platform: parsed.url ? (parsed.platform ?? state.draft.platform) : null,
-          updatedAt: nowIso(),
-        },
-        error: parsed.error,
-        statusMessage: '',
-      }))
+      set((state) => {
+        const nextUrl = normalizeLinkUrl(parsed.url)
+        const sourceUrl = normalizeLinkUrl(state.draft.source?.resolvedUrl || state.draft.source?.url || '')
+        return {
+          draft: {
+            ...state.draft,
+            url: parsed.url || value,
+            platform: parsed.url ? parsed.platform : null,
+            updatedAt: nowIso(),
+          },
+          error: parsed.error,
+          statusMessage:
+            state.draft.source && nextUrl && sourceUrl && nextUrl !== sourceUrl ? '链接已修改，点「开始」重新抓取' : '',
+        }
+      })
     },
 
     select: (id) => set({ selected: id }),
 
     start: async (inputUrl) => {
-      if (get().runningZh || get().runningEn) {
+      if (get().runningZh || get().runningEn || get().pipelineRunning || get().restoring) {
         set({ error: '当前任务还在运行，先点「停止」再开始', statusMessage: '任务运行中' })
         return
       }
@@ -493,59 +611,18 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         return
       }
       const current = get().draft
-      const empty =
-        !current.source && !current.noteContent && current.imagePlan.length === 0 && current.enImagePlan.length === 0
-      const currentUrl = normalizeLinkUrl(current.source?.resolvedUrl ?? current.url)
-      const nextUrl = normalizeLinkUrl(parsed.url)
-      let projectId = current.id
-      let createdAt = current.createdAt
-      let projectName = current.projectName
-      if (!empty && currentUrl && nextUrl !== currentUrl) {
-        const hit = get().history.find((record) =>
-          [record.draft.url, record.draft.source?.resolvedUrl]
-            .filter((value): value is string => Boolean(value))
-            .map((value) => normalizeLinkUrl(value))
-            .includes(nextUrl),
-        )
-        if (hit) {
-          projectId = hit.id
-          createdAt = hit.draft.createdAt
-          projectName = hit.draft.projectName
-        } else {
-          projectId = crypto.randomUUID()
-          createdAt = nowIso()
-          projectName = ''
-        }
-      }
-      const base = createEmptyLinkDraft()
-      const draft: LinkDraft = {
-        ...base,
-        id: projectId,
-        projectName,
+      const target = resolveLinkProjectTarget({
+        draft: current,
         url: parsed.url,
-        platform: parsed.platform,
-        createdAt,
-        updatedAt: nowIso(),
-      }
-      set({
-        draft,
-        run: {},
-        selected: 'link',
-        error: null,
-        statusMessage: '',
-        jobId: null,
-        images: [],
-        generated: {},
-        generatedEn: {},
-        generatedPartial: {},
-        generatedPartialEn: {},
-        previewOpen: false,
+        history: get().history,
       })
+      const draft = await prepareFetch(target, parsed)
+      if (!draft) return
       await beginJob(draft, true)
     },
 
     continueRun: async () => {
-      if (get().runningZh || get().runningEn) {
+      if (get().runningZh || get().runningEn || get().pipelineRunning || get().restoring) {
         set({ error: '当前任务还在运行，先点「停止」再继续', statusMessage: '任务运行中' })
         return
       }
@@ -554,15 +631,32 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set({ error: '先粘贴链接', selected: 'link' })
         return
       }
-      // 没有作品信息：从头抓取。
-      if (!current.source) {
-        await beginJob(current, true)
+      const parsed = parseLinkInput(current.url)
+      if (parsed.error) {
+        set({ error: parsed.error, selected: 'link' })
+        return
+      }
+      const target = resolveLinkProjectTarget({
+        draft: current,
+        url: parsed.url,
+        history: get().history,
+      })
+      // URL 变了，或还没有作品信息：按抓取流程重新准备项目。
+      if (!current.source || target.id !== current.id) {
+        const draft = await prepareFetch(target, parsed)
+        if (!draft) return
+        await beginJob(draft, true)
         return
       }
       // 有作品信息但没有 OCR：补下载配图并解析。
       if (!current.noteContent) {
-        if (get().images.length === 0) {
-          await get().downloadSourceImages()
+        if (get().images.filter(Boolean).length === 0) {
+          set({ runningZh: true })
+          try {
+            await get().downloadSourceImages()
+          } finally {
+            set({ runningZh: false })
+          }
         } else {
           await get().runVision()
         }
@@ -589,7 +683,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         return
       }
       // 还有未生成的图：批量生成剩余。
-      if (current.imagePlan.some((plan) => plan.status !== 'done')) {
+      if (current.imagePlan.some((plan) => !isPlanComplete(plan))) {
         await get().runBatch()
         return
       }
@@ -602,6 +696,8 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       if (stopZh) {
         activePoll?.abort()
         activePoll = null
+        jobAbort?.abort()
+        jobAbort = null
         analyzeAbort?.abort()
         analyzeAbort = null
         visionAbort?.abort()
@@ -628,7 +724,16 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           if (englishNode ? stopEn : stopZh) run[key] = { ...entry, status: 'aborted' }
         }
         return {
-          ...(stopZh ? { runningZh: false, jobId: null, error: null, statusMessage: '已停止' } : {}),
+          ...(stopZh
+            ? {
+                runningZh: false,
+                pipelineRunning: false,
+                restoring: false,
+                jobId: null,
+                error: null,
+                statusMessage: '已停止',
+              }
+            : {}),
           ...(stopEn ? { runningEn: false, enError: null, enStatusMessage: '已停止' } : {}),
           run,
         }
@@ -637,7 +742,11 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
 
     retry: (id) => {
       const englishNode = id === 'translate' || id === 'en-sample' || id === 'en-batch' || id === 'en-preview'
-      if (englishNode ? get().runningEn : get().runningZh) return
+      if (get().pipelineRunning || get().restoring) return
+      const sharedNode =
+        id === 'link' || id === 'login' || id === 'content' || id === 'clean' || id === 'vision' || id === 'analyze'
+      const busy = sharedNode ? get().runningZh || get().runningEn : englishNode ? get().runningEn : get().runningZh
+      if (busy) return
       if (id === 'clean') {
         void get().runClean()
         return
@@ -684,17 +793,33 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         return
       }
       if (!get().draft.url) return
-      void beginJob(get().draft, true)
+      const current = get().draft
+      const parsed = parseLinkInput(current.url)
+      if (parsed.error) {
+        set({ error: parsed.error, selected: 'link' })
+        return
+      }
+      const target = resolveLinkProjectTarget({ draft: current, url: parsed.url, history: get().history })
+      if (current.source && target.id === current.id) {
+        void beginJob(current, true)
+        return
+      }
+      void (async () => {
+        const draft = await prepareFetch(target, parsed)
+        if (!draft) return
+        await beginJob(draft, true)
+      })()
     },
 
     runClean: async (options) => {
       const current = get().draft
       if (!current.source) return
-      if (!options?.force && (get().runningZh || get().runningEn)) {
+      if (!options?.force && (get().runningZh || get().runningEn || get().pipelineRunning || get().restoring)) {
         set({ error: '当前任务还在运行，先点「停止」再清洗' })
         return
       }
       const draftId = current.id
+      const epoch = runEpoch
       set((state) => ({
         runningZh: true,
         statusMessage: '清洗内容',
@@ -710,7 +835,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         imageUrls,
         coverUrl: current.source.coverUrl || imageUrls[0] || '',
       }
-      if (get().draft.id !== draftId) return
+      if (!isCurrentRun(epoch, draftId)) return
       set((state) => ({
         draft: { ...state.draft, source, updatedAt: nowIso() },
         run: { ...state.run, clean: doneRun('stats'), analyze: undefined },
@@ -729,6 +854,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     downloadSourceImages: async () => {
       const current = get().draft
       const draftId = current.id
+      const epoch = runEpoch
       const urls = current.source?.imageUrls ?? []
       if (!current.source || urls.length === 0) {
         set((state) => ({ run: { ...state.run, content: doneRun('media') } }))
@@ -808,7 +934,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         }))
         return
       }
-      if (get().draft.id !== draftId) return
+      if (!isCurrentRun(epoch, draftId)) return
       set((state) => ({
         images: [...images],
         draft: {
@@ -830,9 +956,11 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
 
     loadSourceImages: async () => {
       const current = get().draft
+      const epoch = runEpoch
       const urls = current.source?.imageUrls ?? []
       try {
         const rows = await listLinkImages(current.id)
+        if (!isCurrentRun(epoch, current.id)) return
         const sources = rows.filter((row) => row.kind === 'source')
         if (sources.length === 0) {
           set({ images: urls })
@@ -848,7 +976,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         }
         set({ images })
       } catch {
-        set({ images: urls })
+        if (isCurrentRun(epoch, current.id)) set({ images: urls })
       }
     },
 
@@ -856,6 +984,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       const current = get().draft
       if (!current.source) return
       const draftId = current.id
+      const epoch = runEpoch
       if (get().runningZh) {
         set({ error: '当前任务还在运行，先点「停止」再开始' })
         return
@@ -917,7 +1046,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             }))
           },
         })
-        if (get().draft.id !== draftId) return
+        if (!isCurrentRun(epoch, draftId)) return
         const content = stripNoteContent(result.content)
         const warnings = [...result.warnings]
         let planDrafts: ImagePlanDraft[] = []
@@ -952,7 +1081,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           if (isAbort(error) || signal.aborted) throw error
           warnings.push(`画面计划整理失败，生成时会再试一次：${messageOf(error)}`)
         }
-        if (get().draft.id !== draftId) return
+        if (!isCurrentRun(epoch, draftId)) return
         const basePlans: LinkImagePlan[] = content.images.map((image) => ({
           index: image.index,
           sourceUrl: current.source?.imageUrls[image.index] ?? '',
@@ -975,6 +1104,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             confirmedEnSampleVersion: '',
             enSampleCheck: null,
             enPreviewedAt: '',
+            previewedAt: '',
             sampleVersion: '',
             confirmedSampleVersion: '',
             sampleCheck: null,
@@ -985,7 +1115,18 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           generatedEn: {},
           generatedPartial: {},
           generatedPartialEn: {},
-          run: { ...state.run, vision: doneRun('plan') },
+          run: {
+            ...state.run,
+            vision: doneRun('plan'),
+            analyze: undefined,
+            sample: undefined,
+            batch: undefined,
+            translate: undefined,
+            'en-sample': undefined,
+            'en-batch': undefined,
+            preview: undefined,
+            'en-preview': undefined,
+          },
           statusMessage: '图片解析完成',
           error: null,
           runningZh: false,
@@ -1016,6 +1157,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       const current = get().draft
       if (!current.source) return
       const draftId = current.id
+      const epoch = runEpoch
       const contentVersion = current.contentVersion || nowIso()
       analyzeAbort?.abort()
       analyzeAbort = new AbortController()
@@ -1073,7 +1215,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         warnings.push('未配置文本模型，使用规则分析')
       }
 
-      if (get().draft.id !== draftId) return
+      if (!isCurrentRun(epoch, draftId)) return
       const analysis = analyzeLink(current.source, llm)
       set((state) => ({
         draft: {
@@ -1101,7 +1243,17 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         generatedEn: {},
         generatedPartial: {},
         generatedPartialEn: {},
-        run: { ...state.run, analyze: doneRun(llm ? 'llm' : 'rules'), preview: undefined },
+        run: {
+          ...state.run,
+          analyze: doneRun(llm ? 'llm' : 'rules'),
+          sample: undefined,
+          batch: undefined,
+          translate: undefined,
+          'en-sample': undefined,
+          'en-batch': undefined,
+          preview: undefined,
+          'en-preview': undefined,
+        },
         selected: 'review',
         runningZh: false,
         previewOpen: false,
@@ -1136,8 +1288,13 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       const current = get().draft
       if (!current.source || !current.noteContent) return
       const draftId = current.id
+      const epoch = runEpoch
       if (get().runningEn) {
         set({ enError: '英文链路还在运行，先点「停止」再翻译' })
+        return
+      }
+      if (get().pipelineRunning || get().restoring) {
+        set({ enError: '抓取或恢复还在进行，稍后再翻译' })
         return
       }
       if (!isConfirmed(current)) {
@@ -1171,7 +1328,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             }))
           },
         })
-        if (get().draft.id !== draftId) return
+        if (!isCurrentRun(epoch, draftId)) return
         if (plans.length === 0) {
           throw new AppError({ kind: 'validation', message: '还没有可翻译的图片计划' })
         }
@@ -1194,7 +1351,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             }))
           },
         })
-        if (get().draft.id !== draftId) return
+        if (!isCurrentRun(epoch, draftId)) return
         const enPlans = plans.map((plan) => ({
           ...plan,
           illustration: translation.imageIllustrations[plan.index] ?? '',
@@ -1299,6 +1456,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     generateSample: async (language = 'zh') => {
       const current = get().draft
       const draftId = current.id
+      const epoch = runEpoch
       const english = language === 'en'
       if (!current.source || !current.noteContent) {
         set({ error: '先完成图片解析' })
@@ -1318,6 +1476,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             ? { enError: '英文链路还在运行，先点「停止」再继续' }
             : { error: '当前任务还在运行，先点「停止」再开始' },
         )
+        return
+      }
+      if (get().pipelineRunning || get().restoring) {
+        set(english ? { enError: '抓取或恢复还在进行，稍后再生成' } : { error: '抓取或恢复还在进行，稍后再生成' })
         return
       }
       const basePlans = plansFor(current, language)
@@ -1363,7 +1525,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
                 }))
               },
             })
-        if (get().draft.id !== draftId) return
+        if (!isCurrentRun(epoch, draftId)) return
         const samplePlan = plans[0]
         if (!samplePlan) {
           throw new AppError({ kind: 'validation', message: '生成计划为空' })
@@ -1402,7 +1564,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             )
           },
         })
-        if (get().draft.id !== draftId) return
+        if (!isCurrentRun(epoch, draftId)) return
         const saved = await putLinkImageDataUrl({
           draftId,
           index: samplePlan.index,
@@ -1500,7 +1662,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         }
         await persistDraft()
       } catch (error) {
-        if (get().draft.id !== draftId) return
+        if (!isCurrentRun(epoch, draftId)) return
         if (isAbort(error)) {
           set((state) => ({
             ...(english
@@ -1583,6 +1745,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     runBatch: async (language = 'zh') => {
       const current = get().draft
       const draftId = current.id
+      const epoch = runEpoch
       const source = current.source
       const english = language === 'en'
       if (!source) return
@@ -1606,6 +1769,12 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           english
             ? { enError: '英文链路还在运行，先点「停止」再继续' }
             : { error: '当前任务还在运行，先点「停止」再开始' },
+        )
+        return
+      }
+      if (get().pipelineRunning || get().restoring) {
+        set(
+          english ? { enError: '抓取或恢复还在进行，稍后再批量生成' } : { error: '抓取或恢复还在进行，稍后再批量生成' },
         )
         return
       }
@@ -1639,7 +1808,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       const worker = async (): Promise<void> => {
         for (;;) {
           if (signal.aborted) return
-          if (get().draft.id !== draftId) return
+          if (!isCurrentRun(epoch, draftId)) return
           const plan = queue.shift()
           if (!plan) return
           set((state) => ({
@@ -1674,7 +1843,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
                 )
               },
             })
-            if (get().draft.id !== draftId) return
+            if (!isCurrentRun(epoch, draftId)) return
             const saved = await putLinkImageDataUrl({
               draftId,
               index: plan.index,
@@ -1776,7 +1945,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         }
       }
       await Promise.all(Array.from({ length: Math.min(2, targets.length) }, () => worker()))
-      if (get().draft.id !== draftId) return
+      if (!isCurrentRun(epoch, draftId)) return
       await persistDraft()
       if (signal.aborted) {
         set((state) => ({
@@ -1823,6 +1992,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     regenerateImage: async (index, language = 'zh') => {
       const current = get().draft
       const draftId = current.id
+      const epoch = runEpoch
       const english = language === 'en'
       if (!current.source) return
       if (english ? get().runningEn : get().runningZh) {
@@ -1831,6 +2001,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             ? { enError: '英文链路还在运行，先点「停止」再继续' }
             : { error: '当前任务还在运行，先点「停止」再继续' },
         )
+        return
+      }
+      if (get().pipelineRunning || get().restoring) {
+        set(english ? { enError: '抓取或恢复还在进行，稍后再重试' } : { error: '抓取或恢复还在进行，稍后再重试' })
         return
       }
       const sampleVersion = english ? current.enSampleVersion : current.sampleVersion
@@ -1890,7 +2064,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             )
           },
         })
-        if (get().draft.id !== draftId) return
+        if (!isCurrentRun(epoch, draftId)) return
         const saved = await putLinkImageDataUrl({
           draftId,
           index,
@@ -1967,9 +2141,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     refreshGeneratedImages: async () => {
       const current = get().draft
       if (!current.id) return
+      const epoch = runEpoch
       try {
         const rows = await listLinkImages(current.id)
-        if (get().draft.id !== current.id) return
+        if (!isCurrentRun(epoch, current.id)) return
         const generated: Record<number, string> = {}
         const generatedEn: Record<number, string> = {}
         for (const url of [...Object.values(get().generated), ...Object.values(get().generatedEn)]) {
@@ -2045,11 +2220,15 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     },
 
     loadProject: async (id) => {
+      const jobId = get().jobId
+      nextEpoch()
+      abortAll()
+      if (jobId) void cancelLinkJob(jobId)
       try {
         const record = await getLinkProject(id)
         if (!record) {
           forgetCurrent()
-          set({ error: '记录不存在或已删除' })
+          set({ error: '记录不存在或已删除', restoring: false })
           return
         }
         const nodes = deriveLinkNodes({ draft: record.draft, run: {} })
@@ -2058,6 +2237,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           nodes.find((node) => node.status === 'waiting_human') ??
           nodes.find((node) => node.status === 'ready') ??
           nodes[nodes.length - 1]
+        revokeGeneratedUrls()
         rememberCurrent(record.draft.id)
         set({
           draft: record.draft,
@@ -2071,6 +2251,8 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           jobId: null,
           runningZh: false,
           runningEn: false,
+          pipelineRunning: false,
+          restoring: true,
           previewOpen: false,
           previewLanguage: 'zh',
           statusMessage: '',
@@ -2078,10 +2260,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           error: null,
           enError: null,
         })
-        void get().refreshGeneratedImages()
-        void get().loadSourceImages()
+        await Promise.all([get().refreshGeneratedImages(), get().loadSourceImages()])
+        if (get().draft.id === record.draft.id) set({ restoring: false })
       } catch (error) {
-        set({ error: `打开记录失败：${messageOf(error)}` })
+        set({ error: `打开记录失败：${messageOf(error)}`, restoring: false })
       }
     },
 
@@ -2105,15 +2287,18 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     dedupeProjects: async () => {
       try {
         const records = await listLinkProjects()
+        const current = currentLinkDraftId()
         const { keep, remove } = pickProjectWinners(records)
-        const removeIds = remove.map((record) => record.id)
+        // 正在抓取的新项目还没有 source，保留当前这条，避免刷新后 URL 丢失。
+        const removeIds = remove
+          .filter((record) => !(record.id === current && !record.draft.source))
+          .map((record) => record.id)
         if (removeIds.length === 0) {
           await get().loadHistory()
           return 0
         }
         await deleteLinkProjects(removeIds)
         await deleteLinkImagesByDrafts(removeIds)
-        const current = currentLinkDraftId()
         if (current && removeIds.includes(current)) {
           const removed = remove.find((record) => record.id === current)
           const key = removed ? projectKeyOfRecord(removed) : ''
@@ -2137,17 +2322,13 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       const trimmed = name.trim().slice(0, 80)
       if (!trimmed) return
       try {
+        await renameLinkProject(id, trimmed)
         if (id === get().draft.id) {
           set((state) => ({
-            draft: { ...state.draft, projectName: trimmed, updatedAt: nowIso() },
+            draft: { ...state.draft, projectName: trimmed },
             statusMessage: '项目已改名',
           }))
-          await persistDraft()
-          return
         }
-        const record = await getLinkProject(id)
-        if (!record) return
-        await saveLinkProject({ ...record.draft, projectName: trimmed, updatedAt: nowIso() })
         await get().loadHistory()
       } catch (error) {
         set({ error: `改名失败：${messageOf(error)}` })
@@ -2155,8 +2336,11 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     },
 
     newDraft: () => {
+      nextEpoch()
       get().stop()
+      abortAll()
       forgetCurrent()
+      revokeGeneratedUrls()
       set({
         draft: createEmptyLinkDraft(),
         run: {},
@@ -2169,6 +2353,8 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         jobId: null,
         runningZh: false,
         runningEn: false,
+        pipelineRunning: false,
+        restoring: false,
         previewOpen: false,
         previewLanguage: 'zh',
         statusMessage: '',
@@ -2189,6 +2375,8 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     saveCurrent: async () => {
       const current = get().draft
       if (!current.url && !current.source) return
+      const existing = get().history.find((record) => record.id === current.id)
+      if (existing?.draft.source && !current.source) return
       await persistDraft()
     },
   }

@@ -13,9 +13,13 @@ export function extractUrlFromText(value: string): string
 
 export function assertLinkUrl(value: string): LinkUrlInfo
 
-export function normalizeXhsComments(raw: unknown): unknown[]
+export function parseCount(value: unknown): number | null
 
-export function normalizeDouyinComments(raw: unknown): unknown[]
+export function parsePublished(value: unknown): string
+
+export function normalizeXhsSource(job: unknown, raw: unknown): Record<string, unknown>
+
+export function normalizeDouyinSource(job: unknown, raw: unknown): Record<string, unknown>
 
 export function linkHealth(): Promise<{ ego: boolean; platforms: LinkPlatform[] }>
 
