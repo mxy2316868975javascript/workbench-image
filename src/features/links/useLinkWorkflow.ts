@@ -61,6 +61,7 @@ import { computeSampleVersion, coverVersionOf, isSampleVersionStale, sampleVersi
 import { parseLinkCoverImage, runLinkVision } from '@/lib/link/vision'
 import type { ParsedNoteContent } from '@/lib/noteContent'
 import type { ChatJsonProgress } from '@/lib/openai/json'
+import { createProgressThrottle, withProgress } from '@/lib/progress-throttle'
 import {
   canGenerateSingleImage,
   deriveLinkNodes,
@@ -1170,47 +1171,51 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         run: { ...state.run, vision: runEntry('running', 'ocr') },
       }))
       try {
-        const result = await runLinkVision({
-          source: current.source,
-          images: get().images,
-          signal,
-          onPhase: (phase) => {
-            set((state) => ({
-              run: {
-                ...state.run,
-                vision: runEntry('running', phase, {
-                  startedAt: state.run.vision?.startedAt ?? Date.now(),
-                }),
-              },
-              statusMessage: phase === 'ocr' ? '逐图解析中' : '整理文案中',
-            }))
-          },
-          onProgress: (done, total) => {
-            set((state) => ({
-              run: {
-                ...state.run,
-                vision: runEntry('running', 'ocr', {
-                  done,
-                  total,
-                  startedAt: state.run.vision?.startedAt ?? Date.now(),
-                }),
-              },
-              statusMessage: `逐图解析 ${done}/${total}`,
-            }))
-          },
-          onStructureProgress: (progress) => {
-            set((state) => ({
-              run: {
-                ...state.run,
-                vision: runEntry('running', 'structure', {
-                  detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
-                  startedAt: state.run.vision?.startedAt ?? Date.now(),
-                }),
-              },
-              statusMessage: `整理文案 · 已接收 ${progress.contentChars} 字`,
-            }))
-          },
+        const source = current.source
+        const structureProgress = createProgressThrottle<ChatJsonProgress>((progress) => {
+          set((state) => ({
+            run: {
+              ...state.run,
+              vision: runEntry('running', 'structure', {
+                detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
+                startedAt: state.run.vision?.startedAt ?? Date.now(),
+              }),
+            },
+            statusMessage: `整理文案 · 已接收 ${progress.contentChars} 字`,
+          }))
         })
+        const result = await withProgress(structureProgress, () =>
+          runLinkVision({
+            source,
+            images: get().images,
+            signal,
+            onPhase: (phase) => {
+              set((state) => ({
+                run: {
+                  ...state.run,
+                  vision: runEntry('running', phase, {
+                    startedAt: state.run.vision?.startedAt ?? Date.now(),
+                  }),
+                },
+                statusMessage: phase === 'ocr' ? '逐图解析中' : '整理文案中',
+              }))
+            },
+            onProgress: (done, total) => {
+              set((state) => ({
+                run: {
+                  ...state.run,
+                  vision: runEntry('running', 'ocr', {
+                    done,
+                    total,
+                    startedAt: state.run.vision?.startedAt ?? Date.now(),
+                  }),
+                },
+                statusMessage: `逐图解析 ${done}/${total}`,
+              }))
+            },
+            onStructureProgress: structureProgress.push,
+          }),
+        )
         if (!isCurrentRun(epoch, draftId)) return
         const content = stripNoteContent(result.content)
         const warnings = [...result.warnings]
@@ -1225,24 +1230,28 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           statusMessage: '整理画面计划',
         }))
         try {
-          planDrafts = await buildImagePlans({
-            source: current.source,
-            images: result.images,
-            authorTerms: result.authorTerms,
-            signal,
-            onProgress: (progress) => {
-              set((state) => ({
-                run: {
-                  ...state.run,
-                  vision: runEntry('running', 'plan', {
-                    detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
-                    startedAt: state.run.vision?.startedAt ?? Date.now(),
-                  }),
-                },
-                statusMessage: `整理画面 · 已接收 ${progress.contentChars} 字`,
-              }))
-            },
+          const source = current.source
+          const planProgress = createProgressThrottle<ChatJsonProgress>((progress) => {
+            set((state) => ({
+              run: {
+                ...state.run,
+                vision: runEntry('running', 'plan', {
+                  detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
+                  startedAt: state.run.vision?.startedAt ?? Date.now(),
+                }),
+              },
+              statusMessage: `整理画面 · 已接收 ${progress.contentChars} 字`,
+            }))
           })
+          planDrafts = await withProgress(planProgress, () =>
+            buildImagePlans({
+              source,
+              images: result.images,
+              authorTerms: result.authorTerms,
+              signal,
+              onProgress: planProgress.push,
+            }),
+          )
         } catch (error) {
           if (isAbort(error) || signal.aborted) throw error
           warnings.push(`画面计划整理失败，生成时会再试一次：${messageOf(error)}`)
@@ -1353,23 +1362,27 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           },
         }))
         try {
-          const text = await analyzeLinkText({
-            source: current.source,
-            platform: current.source.platform,
-            signal,
-            onProgress: (progress) => {
-              set((state) => ({
-                run: {
-                  ...state.run,
-                  analyze: runEntry('running', 'llm', {
-                    detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
-                    startedAt: state.run.analyze?.startedAt ?? Date.now(),
-                  }),
-                },
-                statusMessage: `内容分析 · 已接收 ${progress.contentChars} 字`,
-              }))
-            },
+          const source = current.source
+          const analyzeProgress = createProgressThrottle<ChatJsonProgress>((progress) => {
+            set((state) => ({
+              run: {
+                ...state.run,
+                analyze: runEntry('running', 'llm', {
+                  detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
+                  startedAt: state.run.analyze?.startedAt ?? Date.now(),
+                }),
+              },
+              statusMessage: `内容分析 · 已接收 ${progress.contentChars} 字`,
+            }))
           })
+          const text = await withProgress(analyzeProgress, () =>
+            analyzeLinkText({
+              source,
+              platform: source.platform,
+              signal,
+              onProgress: analyzeProgress.push,
+            }),
+          )
           llm = {
             summary: text.summary,
             insights: text.insights,
@@ -1530,28 +1543,32 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         ]
         const episodeCount = countEpisodeFacts(sourceTexts)
         const facts = extractFacts(sourceTexts)
-        const brief = await buildCoverBrief({
-          source: current.source,
-          summary: current.analysis?.summary,
-          paragraphs,
-          coverText: sourceLines,
-          coverDescription: sourceDescription,
-          episodeCount,
-          facts,
-          signal,
-          onProgress: (progress) => {
-            set((state) => ({
-              run: {
-                ...state.run,
-                cover: runEntry('running', 'brief', {
-                  detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
-                  startedAt: state.run.cover?.startedAt ?? Date.now(),
-                }),
-              },
-              statusMessage: `封面建议 · 已接收 ${progress.contentChars} 字`,
-            }))
-          },
+        const source = current.source
+        const coverProgress = createProgressThrottle<ChatJsonProgress>((progress) => {
+          set((state) => ({
+            run: {
+              ...state.run,
+              cover: runEntry('running', 'brief', {
+                detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
+                startedAt: state.run.cover?.startedAt ?? Date.now(),
+              }),
+            },
+            statusMessage: `封面建议 · 已接收 ${progress.contentChars} 字`,
+          }))
         })
+        const brief = await withProgress(coverProgress, () =>
+          buildCoverBrief({
+            source,
+            summary: current.analysis?.summary,
+            paragraphs,
+            coverText: sourceLines,
+            coverDescription: sourceDescription,
+            episodeCount,
+            facts,
+            signal,
+            onProgress: coverProgress.push,
+          }),
+        )
         if (!isCurrentRun(epoch, draftId)) return
         // 候选标题里的「6个」「第5条」也要过一遍校验，模型编的会被删掉；剩下的必须能对上真实素材。
         const titles = groundCoverTitles(sanitizeCandidateTitles(brief.titles, episodeCount), facts)
@@ -1847,47 +1864,55 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         run: { ...state.run, translate: runEntry('running', 'text') },
       }))
       try {
-        const plans = await ensureImagePlans({
-          draftId,
-          signal,
-          onProgress: (progress) => {
-            set((state) => ({
-              run: {
-                ...state.run,
-                translate: runEntry('running', 'text', {
-                  detail: `整理画面 · 已接收 ${progress.contentChars} 字`,
-                  startedAt: state.run.translate?.startedAt ?? Date.now(),
-                }),
-              },
-              enStatusMessage: `整理画面 · 已接收 ${progress.contentChars} 字`,
-            }))
-          },
+        const planProgress = createProgressThrottle<ChatJsonProgress>((progress) => {
+          set((state) => ({
+            run: {
+              ...state.run,
+              translate: runEntry('running', 'text', {
+                detail: `整理画面 · 已接收 ${progress.contentChars} 字`,
+                startedAt: state.run.translate?.startedAt ?? Date.now(),
+              }),
+            },
+            enStatusMessage: `整理画面 · 已接收 ${progress.contentChars} 字`,
+          }))
         })
+        const plans = await withProgress(planProgress, () =>
+          ensureImagePlans({
+            draftId,
+            signal,
+            onProgress: planProgress.push,
+          }),
+        )
         if (!isCurrentRun(epoch, draftId)) return
         if (plans.length === 0) {
           throw new AppError({ kind: 'validation', message: '还没有可翻译的图片计划' })
         }
-        const translation = await translateLinkContent({
-          source: current.source,
-          noteContent: { segments: current.noteContent.segments },
-          plans,
-          analysis: current.analysis,
-          authorTerms: current.authorTerms,
-          sourceTitle: current.coverBrief?.titles[current.coverBrief.selectedTitle] || undefined,
-          signal,
-          onProgress: (progress) => {
-            set((state) => ({
-              run: {
-                ...state.run,
-                translate: runEntry('running', 'text', {
-                  detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
-                  startedAt: state.run.translate?.startedAt ?? Date.now(),
-                }),
-              },
-              enStatusMessage: `翻译英文 · 已接收 ${progress.contentChars} 字`,
-            }))
-          },
+        const source = current.source
+        const segments = current.noteContent.segments
+        const translateProgress = createProgressThrottle<ChatJsonProgress>((progress) => {
+          set((state) => ({
+            run: {
+              ...state.run,
+              translate: runEntry('running', 'text', {
+                detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
+                startedAt: state.run.translate?.startedAt ?? Date.now(),
+              }),
+            },
+            enStatusMessage: `翻译英文 · 已接收 ${progress.contentChars} 字`,
+          }))
         })
+        const translation = await withProgress(translateProgress, () =>
+          translateLinkContent({
+            source,
+            noteContent: { segments },
+            plans,
+            analysis: current.analysis,
+            authorTerms: current.authorTerms,
+            sourceTitle: current.coverBrief?.titles[current.coverBrief.selectedTitle] || undefined,
+            signal,
+            onProgress: translateProgress.push,
+          }),
+        )
         if (!isCurrentRun(epoch, draftId)) return
         const enPlans = plans.map((plan) => ({
           ...plan,
@@ -2051,24 +2076,30 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           : { ...state.run, sample: runEntry('running', 'plan') },
       }))
       try {
-        const plans = english
-          ? plansFor(get().draft, 'en')
-          : await ensureImagePlans({
+        let plans: LinkImagePlan[]
+        if (english) {
+          plans = plansFor(get().draft, 'en')
+        } else {
+          const planProgress = createProgressThrottle<ChatJsonProgress>((progress) => {
+            set((state) => ({
+              run: {
+                ...state.run,
+                sample: runEntry('running', 'plan', {
+                  detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
+                  startedAt: state.run.sample?.startedAt ?? Date.now(),
+                }),
+              },
+              statusMessage: `整理画面 · 已接收 ${progress.contentChars} 字`,
+            }))
+          })
+          plans = await withProgress(planProgress, () =>
+            ensureImagePlans({
               draftId,
               signal,
-              onProgress: (progress) => {
-                set((state) => ({
-                  run: {
-                    ...state.run,
-                    sample: runEntry('running', 'plan', {
-                      detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
-                      startedAt: state.run.sample?.startedAt ?? Date.now(),
-                    }),
-                  },
-                  statusMessage: `整理画面 · 已接收 ${progress.contentChars} 字`,
-                }))
-              },
-            })
+              onProgress: planProgress.push,
+            }),
+          )
+        }
         if (!isCurrentRun(epoch, draftId)) return
         const samplePlan = plans[0]
         if (!samplePlan) {
