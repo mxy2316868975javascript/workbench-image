@@ -687,6 +687,7 @@ export function LinkInspector({
         index={node.definition.index}
         title={node.definition.title}
         icon={node.definition.icon}
+        stage={node.definition.stage}
         status={node.status}
         statusLabel={LINK_STATUS_LABEL[node.status]}
         hint={node.definition.hint}

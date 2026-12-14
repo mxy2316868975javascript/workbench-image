@@ -1,0 +1,38 @@
+/*
+ * 工作流阶段色：只负责节点身份（图标底、左边轨、阶段名）。
+ * 状态色在 workflow-node.css 里按 data-status 覆盖，两层互不占用。
+ */
+[data-stage] {
+  --wf-stage: var(--text-3);
+}
+
+[data-stage="capture"] {
+  --wf-stage: var(--stage-capture);
+}
+
+[data-stage="analyze"] {
+  --wf-stage: var(--stage-analyze);
+}
+
+[data-stage="review"] {
+  --wf-stage: var(--stage-review);
+}
+
+[data-stage="generate"] {
+  --wf-stage: var(--stage-generate);
+}
+
+[data-stage="deliver"] {
+  --wf-stage: var(--stage-deliver);
+}
+
+/* 检查器顶部图标底：与节点图标同一套阶段色，尺寸由调用方给。 */
+.wf-stage-tile {
+  border-color: color-mix(in srgb, var(--wf-stage) 26%, var(--border));
+  background: color-mix(in srgb, var(--wf-stage) 10%, var(--bg-subtle));
+  color: color-mix(in srgb, var(--wf-stage) 80%, var(--text-2));
+}
+
+.wf-stage-text {
+  color: var(--wf-stage);
+}

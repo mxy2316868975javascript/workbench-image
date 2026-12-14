@@ -199,7 +199,8 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 ## UI 与样式
 
 - 设计 token 在 `styles/index.css` 的 `:root` 中，通过 `@theme inline` 映射为 Tailwind 颜色（`bg-panel`、`text-ink-2`、`border-line`、`bg-canvas-paper` 等）。
-- 配色采用单一暗色的「Dark Studio（暗房工作室）」：深炭底（`#0f1115`）、悬浮墨灰层（`#161920`）、暗房安全灯琥珀（`#f0883e`），而成片画布保持纸白（`--canvas-paper`），让图像作品成为唯一高光焦点。
+- 配色采用单一暗色的「Dark Studio（暗房工作室）」：深炭底（`#0f1115`）、悬浮墨灰层（`#161920`）、主强调绿（`#7ee787`），而成片画布保持纸白（`--canvas-paper`），让图像作品成为唯一高光焦点。
+- 工作流节点用双轴配色：阶段色（`--stage-capture/analyze/review/generate/deliver`）只负责身份，落在图标底、左边轨和 STEP 行阶段名；状态色只负责状态 chip、进度条和异常描边。已完成的连线保持中性灰，避免整片绿色抢掉阶段色。
 - 色块强调底上的字用 `text-on-accent`，不要写硬编码黑白；遮罩层用 `bg-scrim/*`，不要写 `bg-black/*`。新增语义时优先扩 token，别落硬编码色。
 - 外层导航采用左侧窄边栏 `AppRail`（移动端自动退化为顶栏）配合底部路由感知的 `StatusBar`。
 - `components/ui` 提供 Button、IconButton、Input、Textarea、Select、Field、Badge、Spinner、EmptyState、Modal、PageHeader。

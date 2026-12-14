@@ -17,6 +17,12 @@
   --accent-strong: #a5f3b0;
   --accent-soft: rgb(126 231 135 / 0.16);
   --on-accent: #07180d;
+  /* 工作流阶段色：只表达节点身份，不参与状态语义 */
+  --stage-capture: #67e8f9;
+  --stage-analyze: #a78bfa;
+  --stage-review: #f9a8d4;
+  --stage-generate: #7ee787;
+  --stage-deliver: #93c5fd;
   --scrim: #06070a;
   --canvas-paper: #faf6ec;
   --paper-ink-1: #26221c;

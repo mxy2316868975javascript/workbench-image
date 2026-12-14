@@ -15,7 +15,8 @@ export type LinkFlowNode = Node<LinkNodeData, 'link'>
 
 function visualStatus(status: WorkflowStatusKey): WorkflowNodeVisualStatus {
   if (status === 'pending') return 'idle'
-  if (status === 'canceled') return 'warning'
+  // 取消不是警告：沿用 skipped 的中性虚线，避免和真正的异常抢注意力
+  if (status === 'canceled') return 'skipped'
   return status
 }
 
@@ -32,6 +33,7 @@ export function LinkWorkflowNode({ data, selected }: NodeProps<LinkFlowNode>) {
       index={node.definition.index}
       title={node.definition.title}
       icon={node.definition.icon}
+      stage={node.definition.stage}
       status={visualStatus(node.status)}
       statusLabel={LINK_STATUS_LABEL[node.status]}
       summary={node.summary}

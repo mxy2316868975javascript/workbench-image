@@ -2,7 +2,9 @@ import { Handle, Position } from '@xyflow/react'
 import type { LucideIcon } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
 import { cn } from '@/lib/cn'
+import { WORKFLOW_STAGE_LABEL, type WorkflowStage } from './WorkflowStage'
 import { WorkflowStatusChip } from './WorkflowStatus'
+import './workflow-stage.css'
 import './workflow-node.css'
 
 export type WorkflowNodeVisualStatus =
@@ -27,6 +29,7 @@ export interface WorkflowNodeCardProps {
   index: number
   title: string
   icon: LucideIcon
+  stage: WorkflowStage
   status: WorkflowNodeVisualStatus
   statusLabel: string
   summary: string
@@ -72,13 +75,14 @@ function Ports({ specs, kind }: { specs: NodePortSpec[] | undefined; kind: 'targ
 
 /**
  * 三套工作流共用的节点卡：固定「标题行 / 摘要 / 页脚」三段，高度不随进度或错误变化。
- * 状态只由一条语义色贯穿：图标底色、状态点、边框和底部进度条。
+ * 阶段色负责身份（图标、左轨、阶段名），状态色负责进度（chip、进度条、异常描边）。
  */
 export function WorkflowNodeCard({
   nodeId,
   index,
   title,
   icon: Icon,
+  stage,
   status,
   statusLabel,
   summary,
@@ -102,6 +106,7 @@ export function WorkflowNodeCard({
   return (
     <div
       data-node-id={nodeId}
+      data-stage={stage}
       data-status={status}
       data-selected={selected ? 'true' : undefined}
       className={cn('wf-node', className)}
@@ -118,8 +123,12 @@ export function WorkflowNodeCard({
         </span>
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-[14px] font-semibold leading-5 text-ink">{title}</h3>
-          <p className="mt-px font-mono text-[9.5px] uppercase leading-3 tracking-[0.16em] text-ink-3">
-            Step {String(index).padStart(2, '0')}
+          <p className="mt-px flex items-center gap-1.5 font-mono text-[9.5px] leading-3 tracking-[0.16em] text-ink-3">
+            <span className="wf-node__stage font-sans text-[10px] font-medium normal-case tracking-[0.02em]">
+              {WORKFLOW_STAGE_LABEL[stage]}
+            </span>
+            <span aria-hidden="true" className="h-2 w-px shrink-0 bg-line" />
+            <span className="uppercase">Step {String(index).padStart(2, '0')}</span>
           </p>
         </div>
         <WorkflowStatusChip status={status} label={statusLabel} />

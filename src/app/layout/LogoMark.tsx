@@ -1,14 +1,19 @@
+import { useId } from 'react'
+
 /**
  * 分裂式字标：两笔错位形成中缝，倒转 180° 后中缝落在底部，像两格分镜拼在一起。
  * 笔画用粉紫到青的品牌渐变，底色由外层深色 tile 承载，不再依赖 currentColor。
  */
 export function LogoMark({ className }: { className?: string }) {
+  // 同页可能同时挂载桌面侧栏和移动端顶栏两个实例，渐变 id 必须唯一
+  const gradientId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+
   return (
     <svg viewBox="0 0 40 40" fill="none" aria-hidden="true" className={className}>
       <defs>
         {/* gradientTransform 抵消外层 rotate，保证渐变始终从左下粉紫走向右上青绿 */}
         <linearGradient
-          id="logo-mark-gradient"
+          id={gradientId}
           x1="5"
           y1="28"
           x2="35"
@@ -25,7 +30,7 @@ export function LogoMark({ className }: { className?: string }) {
       </defs>
       <g
         transform="rotate(180 20 20)"
-        stroke="url(#logo-mark-gradient)"
+        stroke={`url(#${gradientId})`}
         strokeWidth={3.8}
         strokeLinecap="butt"
         strokeLinejoin="bevel"

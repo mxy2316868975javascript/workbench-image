@@ -31,11 +31,11 @@ interface LinkWorkflowCanvasProps {
 
 const REACHED: ReadonlySet<WorkflowStatusKey> = new Set<WorkflowStatusKey>(['success', 'ready', 'skipped'])
 
-/** 边的颜色只表达“走到哪了”：进入运行/等待节点=蓝，进入错误节点=红，已走过=绿，其余=灰。 */
+/** 边的颜色只表达“走到哪了”：运行=蓝，等待人工/警告=琥珀，错误=红，已走过=中性灰。 */
 function edgeTone(source: WorkflowStatusKey, target: WorkflowStatusKey): WorkflowEdgeTone {
-  if (target === 'running' || target === 'waiting_human') return 'active'
+  if (target === 'running') return 'active'
+  if (target === 'waiting_human' || target === 'warning') return 'warn'
   if (target === 'error') return 'error'
-  if (target === 'warning') return 'warn'
   if (REACHED.has(source) && REACHED.has(target)) return 'done'
   return 'idle'
 }
@@ -149,7 +149,10 @@ function CanvasInner({ nodes, selectedId, onSelect, active }: LinkWorkflowCanvas
           showInteractive={false}
           fitViewOptions={{ padding: 28, maxZoom: 1, minZoom: 0.3 }}
         />
-        <WorkflowMiniMap statusOf={(node) => (node.data as LinkNodeData | undefined)?.node.status ?? 'idle'} />
+        <WorkflowMiniMap
+          statusOf={(node) => (node.data as LinkNodeData | undefined)?.node.status ?? 'idle'}
+          stageOf={(node) => (node.data as LinkNodeData | undefined)?.node.definition.stage}
+        />
       </ReactFlow>
     </div>
   )

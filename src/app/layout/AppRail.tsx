@@ -1,4 +1,4 @@
-import { Activity, BookUser, Home, Info, Link2 } from 'lucide-react'
+import { Activity, BookUser, Home, Info, Link2, type LucideIcon } from 'lucide-react'
 import { Link, NavLink } from 'react-router-dom'
 import { cn } from '@/lib/cn'
 import { APP_NAME } from '@/lib/env'
@@ -12,8 +12,37 @@ const NAV_ITEMS = [
   { to: '/characters', label: '角色卡', icon: BookUser, end: false },
 ] as const
 
-/** 深色品牌砖：底色与导航一致，青绿微光衬托粉紫到青的渐变字标，与 public/favicon.svg 保持一致 */
-const BRAND_TILE = 'bg-[#12151b] ring-1 ring-inset ring-white/10 shadow-[0_0_20px_-6px_rgb(95_232_224/0.5)]'
+/** 品牌砖：底色与侧栏一致，细描边加冷色微光托住粉紫到青的渐变字标 */
+const BRAND_TILE = 'bg-[#12151b] ring-1 ring-inset ring-white/[0.08] shadow-[0_0_12px_-6px_rgb(108_252_254/0.35)]'
+
+/** 侧栏单项：图标在上、标签在下；选中只提亮中性底和字色，绿色留给边缘指示条 */
+const RAIL_ITEM =
+  'group relative flex w-full flex-col items-center gap-1.5 rounded-xl py-2 text-[11px] font-medium leading-none transition-colors'
+
+function railItemClass(active: boolean): string {
+  return cn(RAIL_ITEM, active ? 'bg-subtle text-accent' : 'text-ink-3 hover:bg-subtle/55 hover:text-ink-2')
+}
+
+/** 选中项左缘的荧光条：贴住侧栏外沿，与中性选中底一起标记当前位置 */
+function RailActiveBar() {
+  return (
+    <span
+      aria-hidden="true"
+      className="absolute top-1/2 -left-2 h-[18px] w-[3px] -translate-y-1/2 rounded-r-full bg-accent shadow-[0_0_10px_rgb(126_231_135/0.55)]"
+    />
+  )
+}
+
+function RailIcon({ icon: Icon, active = false }: { icon: LucideIcon; active?: boolean }) {
+  return (
+    <span className="flex h-5 w-5 items-center justify-center">
+      <Icon
+        strokeWidth={active ? 2.1 : 1.8}
+        className={cn('h-[18px] w-[18px]', active && 'drop-shadow-[0_0_6px_rgb(126_231_135/0.5)]')}
+      />
+    </span>
+  )
+}
 
 export function AppRail() {
   const openDialog = useAppStore((state) => state.openDialog)
@@ -25,74 +54,63 @@ export function AppRail() {
 
   return (
     <>
-      <aside
-        aria-label="主导航"
-        className="hidden w-16 shrink-0 flex-col items-center justify-between border-r border-line bg-panel py-3 md:flex"
-      >
-        <div className="flex w-full flex-col items-center gap-4">
+      <aside className="hidden w-[72px] shrink-0 flex-col items-center justify-between border-r border-line/70 bg-[#12151b] py-3.5 md:flex">
+        <div className="flex w-full flex-col items-center gap-5">
           <Link
             to="/"
             aria-label={APP_NAME}
             title={APP_NAME}
             className={cn(
-              'flex h-10 w-10 items-center justify-center rounded-xl shadow-xs transition-transform hover:scale-105',
+              'flex h-9 w-9 items-center justify-center rounded-[11px] transition-transform duration-150 hover:scale-[1.04]',
               BRAND_TILE,
             )}
           >
-            <LogoMark className="h-10 w-10" />
+            <LogoMark className="h-9 w-9" />
           </Link>
 
-          <nav className="flex w-full flex-col items-center gap-1.5 px-2">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.end}
-                  className={({ isActive }) =>
-                    cn(
-                      'group relative flex w-full flex-col items-center gap-1 rounded-xl py-2 text-[10px] font-medium transition-colors',
-                      isActive ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:bg-hover hover:text-ink',
-                    )
-                  }
-                >
-                  {({ isActive }) => (
-                    <>
-                      {isActive ? (
-                        <span className="absolute left-0 top-2.5 bottom-2.5 w-0.5 rounded-r bg-accent" />
-                      ) : null}
-                      <Icon className="h-4.5 w-4.5" />
-                      <span>{item.label}</span>
-                    </>
-                  )}
-                </NavLink>
-              )
-            })}
+          <nav aria-label="主导航" className="flex w-full flex-col items-center gap-1 px-2">
+            {NAV_ITEMS.map((item) => (
+              <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => railItemClass(isActive)}>
+                {({ isActive }) => (
+                  <>
+                    {isActive ? <RailActiveBar /> : null}
+                    <RailIcon icon={item.icon} active={isActive} />
+                    <span className="tracking-[0.02em]">{item.label}</span>
+                  </>
+                )}
+              </NavLink>
+            ))}
           </nav>
         </div>
 
-        <div className="flex w-full flex-col items-center gap-1.5 px-2">
+        <div className="flex w-full flex-col items-center gap-1 px-2">
+          <span aria-hidden="true" className="mb-1.5 h-px w-9 bg-line/80" />
+
           <button
             type="button"
             onClick={toggleActivity}
             aria-expanded={activityOpen}
             aria-controls="activity-panel"
             title="调用记录"
-            className={cn(
-              'relative flex w-full cursor-pointer flex-col items-center gap-1 rounded-xl py-2 text-[10px] font-medium transition-colors',
-              activityOpen ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:bg-hover hover:text-ink',
-            )}
+            className={cn('cursor-pointer', railItemClass(activityOpen))}
           >
-            <span className="relative">
-              <Activity className={cn('h-4 w-4', isRunning && 'animate-pulse text-accent')} />
+            {activityOpen ? <RailActiveBar /> : null}
+            <span className="relative flex h-5 w-5 items-center justify-center">
+              <Activity
+                strokeWidth={activityOpen ? 2.1 : 1.8}
+                className={cn(
+                  'h-[18px] w-[18px]',
+                  isRunning && 'animate-pulse text-accent',
+                  activityOpen && !isRunning && 'drop-shadow-[0_0_6px_rgb(126_231_135/0.5)]',
+                )}
+              />
               {unread > 0 ? (
-                <span className="absolute -top-1 -right-1.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-bold text-on-accent">
+                <span className="absolute -top-1 -right-2 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-accent px-1 text-[9px] leading-none font-bold text-on-accent">
                   {unread > 9 ? '9+' : unread}
                 </span>
               ) : null}
             </span>
-            <span>日志</span>
+            <span className="tracking-[0.02em]">日志</span>
           </button>
 
           <button
@@ -100,21 +118,22 @@ export function AppRail() {
             onClick={() => openDialog('about')}
             title="关于"
             aria-label="关于"
-            className="flex h-9 w-full cursor-pointer items-center justify-center rounded-xl text-ink-3 transition-colors hover:bg-hover hover:text-ink"
+            className={cn('cursor-pointer', railItemClass(false))}
           >
-            <Info className="h-4 w-4" />
+            <RailIcon icon={Info} />
+            <span className="tracking-[0.02em]">关于</span>
           </button>
         </div>
       </aside>
 
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-panel px-3 md:hidden">
-        <Link to="/" aria-label={APP_NAME} className="flex shrink-0 items-center gap-2">
-          <span className={cn('flex h-7 w-7 items-center justify-center rounded-lg', BRAND_TILE)}>
-            <LogoMark className="h-7 w-7" />
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-panel px-3 md:hidden">
+        <Link to="/" aria-label={APP_NAME} className="flex shrink-0 items-center">
+          <span className={cn('flex h-8 w-8 items-center justify-center rounded-lg', BRAND_TILE)}>
+            <LogoMark className="h-8 w-8" />
           </span>
         </Link>
 
-        <nav className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+        <nav aria-label="主导航" className="flex min-w-0 flex-1 items-center justify-center gap-1 overflow-x-auto">
           {NAV_ITEMS.map((item) => (
             <NavLink
               key={item.to}
@@ -122,8 +141,8 @@ export function AppRail() {
               end={item.end}
               className={({ isActive }) =>
                 cn(
-                  'shrink-0 rounded-lg px-2 py-1 text-xs font-medium transition-colors',
-                  isActive ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:bg-hover hover:text-ink',
+                  'shrink-0 rounded-lg px-2.5 py-2 text-xs font-medium leading-none transition-colors',
+                  isActive ? 'bg-subtle text-accent' : 'text-ink-3 hover:bg-subtle/55 hover:text-ink-2',
                 )
               }
             >
@@ -136,9 +155,9 @@ export function AppRail() {
           type="button"
           onClick={() => openDialog('about')}
           aria-label="关于"
-          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-ink-3 hover:bg-hover hover:text-ink"
+          className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-subtle/55 hover:text-ink-2"
         >
-          <Info className="h-4 w-4" />
+          <Info className="h-4 w-4" strokeWidth={1.8} />
         </button>
       </header>
     </>

@@ -1,11 +1,13 @@
 import { MiniMap, type MiniMapNodeProps, type Node } from '@xyflow/react'
 import type { CSSProperties } from 'react'
 import { cn } from '@/lib/cn'
+import type { WorkflowStage } from './WorkflowStage'
 import type { WorkflowStatusKey } from './WorkflowStatus'
 import './workflow-minimap.css'
 
 export interface WorkflowMiniMapProps {
   statusOf: (node: Node) => WorkflowStatusKey
+  stageOf?: (node: Node) => WorkflowStage | undefined
   className?: string
   style?: CSSProperties
 }
@@ -80,8 +82,8 @@ function WorkflowMiniMapNode({ x, y, width, height, className, selected }: MiniM
   )
 }
 
-/** 三套画布共用的缩略图：圆角微缩卡 + 状态轨 + 选中环。 */
-export function WorkflowMiniMap({ statusOf, className, style }: WorkflowMiniMapProps) {
+/** 三套画布共用的缩略图：圆角微缩卡 + 阶段填充 + 状态轨 + 选中环。 */
+export function WorkflowMiniMap({ statusOf, stageOf, className, style }: WorkflowMiniMapProps) {
   return (
     <MiniMap
       position="bottom-left"
@@ -91,7 +93,10 @@ export function WorkflowMiniMap({ statusOf, className, style }: WorkflowMiniMapP
       className={cn('workflow-minimap', className)}
       style={{ width: 160, height: 110, ...style }}
       nodeComponent={WorkflowMiniMapNode}
-      nodeClassName={(node) => `wf-mini--${statusOf(node)}`}
+      nodeClassName={(node) => {
+        const stage = stageOf?.(node)
+        return cn(`wf-mini--${statusOf(node)}`, stage && `wf-mini--stage-${stage}`)
+      }}
       maskColor="color-mix(in srgb, var(--bg) 55%, transparent)"
       maskStrokeColor="color-mix(in srgb, var(--text-1) 28%, transparent)"
       maskStrokeWidth={1}

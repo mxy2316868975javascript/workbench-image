@@ -14,6 +14,7 @@ import {
   Sparkles,
   UserCheck,
 } from 'lucide-react'
+import type { WorkflowStage } from '../../../components/workflow/WorkflowStage.ts'
 import type { WorkflowStatusKey } from '../../../components/workflow/WorkflowStatus.ts'
 import { isPlanComplete } from '../../../lib/link/plan-state.ts'
 import type { LinkDraft } from '../../../lib/link/types.ts'
@@ -54,6 +55,8 @@ export interface LinkNodeDefinition {
   index: number
   title: string
   hint: string
+  /** 业务阶段：只决定节点身份色，不影响状态推导 */
+  stage: WorkflowStage
   icon: LucideIcon
   position: XYPosition
   handles: LinkNodeHandle
@@ -70,6 +73,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     index: 1,
     title: '链接解析',
     hint: '小红书 / 抖音链接',
+    stage: 'capture',
     icon: Link2,
     position: { x: 0, y: 0 },
     handles: { target: null, source: 'right' },
@@ -81,6 +85,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     index: 2,
     title: '登录平台',
     hint: '扫码后自动继续',
+    stage: 'capture',
     icon: LogIn,
     position: { x: 384, y: 0 },
     handles: { target: 'left', source: 'right' },
@@ -92,6 +97,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     index: 3,
     title: '读取内容',
     hint: '标题、作者、互动和配图',
+    stage: 'capture',
     icon: FileText,
     position: { x: 768, y: 0 },
     handles: { target: 'left', source: 'bottom' },
@@ -103,6 +109,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     index: 4,
     title: '清洗归档',
     hint: '去重配图、整理元数据',
+    stage: 'analyze',
     icon: Filter,
     position: { x: 768, y: 180 },
     handles: { target: 'top', source: 'left' },
@@ -114,6 +121,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     index: 5,
     title: '解析图片',
     hint: '逐图 OCR + 文案与画面计划',
+    stage: 'analyze',
     icon: ScanText,
     position: { x: 384, y: 180 },
     handles: { target: 'right', source: 'left' },
@@ -125,6 +133,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     index: 6,
     title: '内容拆解',
     hint: '规则摘要 + 模型洞察',
+    stage: 'analyze',
     icon: Sparkles,
     position: { x: 0, y: 180 },
     handles: { target: 'right', source: 'bottom' },
@@ -136,6 +145,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     index: 7,
     title: '人工确认',
     hint: '确认文案后再生成',
+    stage: 'review',
     icon: UserCheck,
     position: { x: 0, y: 360 },
     handles: { target: 'top', source: 'right' },
@@ -147,6 +157,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     index: 8,
     title: '生成样图',
     hint: '先出一张，确认质量',
+    stage: 'generate',
     icon: ImagePlus,
     position: { x: 384, y: 360 },
     handles: { target: 'left', source: 'right' },
@@ -158,6 +169,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     index: 9,
     title: '英文翻译',
     hint: '并行生成英文文案与英文图',
+    stage: 'generate',
     icon: Languages,
     position: { x: 384, y: 540 },
     handles: { target: 'left', source: 'right' },
@@ -169,6 +181,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     index: 10,
     title: '批量生成',
     hint: '按原图逐张生成',
+    stage: 'generate',
     icon: Images,
     position: { x: 768, y: 360 },
     handles: { target: 'left', source: 'right' },
@@ -180,6 +193,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     index: 11,
     title: '英文样图',
     hint: '先出一张英文图，确认质量',
+    stage: 'generate',
     icon: ImagePlus,
     position: { x: 768, y: 540 },
     handles: { target: 'left', source: 'bottom' },
@@ -191,6 +205,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     index: 12,
     title: '英文批量',
     hint: '按原图逐张生成英文图',
+    stage: 'generate',
     icon: Images,
     position: { x: 768, y: 720 },
     handles: { target: 'top', source: 'right' },
@@ -202,6 +217,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     index: 13,
     title: '结果预览',
     hint: '原图与生成图对照',
+    stage: 'deliver',
     icon: Eye,
     position: { x: 1152, y: 360 },
     handles: { target: 'left', source: null },
@@ -213,6 +229,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     index: 14,
     title: '英文预览',
     hint: '英文交付与英文图对照',
+    stage: 'deliver',
     icon: Eye,
     position: { x: 1152, y: 720 },
     handles: { target: 'left', source: null },

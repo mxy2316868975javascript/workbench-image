@@ -1,8 +1,8 @@
 /* 工作流节点卡的共享皮肤：三套画布共用，尺寸由调用方给。 */
 .wf-node {
   --wf-tone: var(--text-3);
-  --wf-border: var(--border);
-  --wf-rail: var(--border);
+  --wf-border: color-mix(in srgb, var(--wf-stage) 14%, var(--border));
+  --wf-rail: var(--wf-stage);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -51,9 +51,8 @@
 }
 
 .wf-node[data-status="success"] {
+  /* 完成状态只留在 chip 和进度条，卡片保持阶段色，不再整片染青 */
   --wf-tone: var(--success);
-  --wf-rail: var(--success);
-  --wf-border: color-mix(in srgb, var(--success) 18%, var(--border));
 }
 
 .wf-node[data-status="warning"] {
@@ -75,7 +74,7 @@
 }
 
 .wf-node:hover {
-  border-color: color-mix(in srgb, var(--wf-tone) 44%, var(--border));
+  border-color: color-mix(in srgb, var(--wf-rail) 44%, var(--border));
   border-left-color: var(--wf-rail);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.05),
@@ -97,10 +96,15 @@
   height: 30px;
   flex: none;
   place-items: center;
-  border: 1px solid color-mix(in srgb, var(--wf-tone) 24%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--wf-stage) 26%, var(--border));
   border-radius: 9px;
-  background: color-mix(in srgb, var(--wf-tone) 10%, var(--bg-subtle));
-  color: color-mix(in srgb, var(--wf-tone) 72%, var(--text-2));
+  background: color-mix(in srgb, var(--wf-stage) 10%, var(--bg-subtle));
+  color: color-mix(in srgb, var(--wf-stage) 80%, var(--text-2));
+}
+
+/* 阶段名和图标同色，让颜色有文字解释，不靠色觉单独辨认 */
+.wf-node__stage {
+  color: var(--wf-stage);
 }
 
 .wf-node__summary {
