@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { upsertLinkHistory } from '@/lib/db/linkHistory'
 import {
   deleteLinkImagesByDraft,
   deleteLinkImagesByDrafts,
@@ -12,6 +13,7 @@ import {
   getLinkProject,
   listLinkProjects,
   renameLinkProject,
+  sanitizeLinkProject,
   saveLinkProject,
 } from '@/lib/db/linkRepo'
 import type { LinkProjectRecord } from '@/lib/db/types'
@@ -294,10 +296,15 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
   const persistDraft = async (): Promise<boolean> => {
     try {
       const draft = get().draft
-      await saveLinkProject(draft)
+      const saved = await saveLinkProject(draft)
+      const item = sanitizeLinkProject(saved)
       rememberCurrent(draft.id)
-      const history = await listLinkProjects()
-      set({ history })
+      // 只并入刚保存的这一条，避免每次保存都全量读表并深清洗所有项目。
+      set((state) => ({
+        history: item
+          ? upsertLinkHistory(state.history, item)
+          : state.history.filter((record) => record.id !== draft.id),
+      }))
       return true
     } catch (error) {
       set({ error: `保存失败：${messageOf(error)}` })
