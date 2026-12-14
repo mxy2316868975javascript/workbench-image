@@ -5,6 +5,9 @@ import {
   DEFAULT_GENERATION_CONFIG,
   type GenerationConfig,
   type LinkAnalysis,
+  type LinkCoverBrief,
+  type LinkCoverLine,
+  type LinkCoverLineRole,
   type LinkDraft,
   type LinkImagePlan,
   type LinkSource,
@@ -152,7 +155,57 @@ function sanitizeGenerationConfig(value: unknown): GenerationConfig {
   return {
     styleNote: readString(value.styleNote).slice(0, 200),
     useReference: value.useReference === true,
+    coverUseReference: value.coverUseReference !== false,
     size: readString(value.size) || DEFAULT_GENERATION_CONFIG.size,
+    signature: typeof value.signature === 'string' ? value.signature.slice(0, 40) : DEFAULT_GENERATION_CONFIG.signature,
+  }
+}
+
+function sanitizeCoverLines(value: unknown): LinkCoverLine[] {
+  if (!Array.isArray(value)) return []
+  const roles: LinkCoverLineRole[] = ['title', 'subtitle', 'series', 'badge', 'other']
+  const lines: LinkCoverLine[] = []
+  for (const item of value) {
+    if (!isRecord(item)) continue
+    const text = readString(item.text).trim().slice(0, 40)
+    if (!text) continue
+    const role = roles.includes(item.role as LinkCoverLineRole) ? (item.role as LinkCoverLineRole) : 'other'
+    lines.push({ role, text, fromSource: item.fromSource === true })
+    if (lines.length >= 6) break
+  }
+  return lines
+}
+
+function sanitizeCoverSource(value: unknown): LinkDraft['coverSource'] {
+  if (!isRecord(value)) return null
+  const ocrVersion = readString(value.ocrVersion)
+  const ocrSourceUrl = readString(value.ocrSourceUrl)
+  return {
+    lines: readStringArray(value.lines).slice(0, 40),
+    illustration: readString(value.illustration).slice(0, 600),
+    ...(ocrVersion ? { ocrVersion } : {}),
+    ...(ocrSourceUrl ? { ocrSourceUrl } : {}),
+  }
+}
+
+function sanitizeCoverBrief(value: unknown): LinkCoverBrief | null {
+  if (!isRecord(value)) return null
+  const titles = readStringArray(value.titles)
+    .map((title) => title.trim())
+    .filter(Boolean)
+    .slice(0, 3)
+  if (titles.length === 0) return null
+  const selected = Number(value.selectedTitle)
+  return {
+    titles,
+    coverLine: readString(value.coverLine).slice(0, 40),
+    coverLines: sanitizeCoverLines(value.coverLines),
+    coverVisual: readString(value.coverVisual).slice(0, 400),
+    hook: readString(value.hook).slice(0, 200),
+    caption: readStringArray(value.caption).slice(0, 4),
+    cta: readString(value.cta).slice(0, 200),
+    tags: readStringArray(value.tags).slice(0, 8),
+    selectedTitle: Number.isFinite(selected) ? Math.min(Math.max(0, Math.trunc(selected)), titles.length - 1) : 0,
   }
 }
 
@@ -171,6 +224,11 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
     source,
     analysis: sanitizeAnalysis(value.analysis),
     noteContent: sanitizeNoteContent(value.noteContent),
+    authorTerms: readStringArray(value.authorTerms).slice(0, 20),
+    coverBrief: sanitizeCoverBrief(value.coverBrief),
+    coverVersion: readString(value.coverVersion),
+    confirmedCoverVersion: readString(value.confirmedCoverVersion),
+    coverSource: sanitizeCoverSource(value.coverSource),
     noteVisionVersion: readString(value.noteVisionVersion),
     imagePlan: sanitizeImagePlan(value.imagePlan),
     enImagePlan: sanitizeImagePlan(value.enImagePlan),

@@ -4,7 +4,7 @@ import type { LinkImageRecord } from '@/lib/db/types'
 import { AppError } from '@/lib/errors'
 import { buildManifest, extensionFor, packageFilename, pickGenerated } from '@/lib/link/export-package'
 import type { LinkImageLanguage } from '@/lib/link/generate'
-import { buildJson, buildMarkdown } from '@/lib/link/preview'
+import { buildDelivery, buildJson, buildMarkdown } from '@/lib/link/preview'
 import type { LinkDraft } from '@/lib/link/types'
 import { buildZip, downloadBlob, type ZipEntry } from '@/lib/zip'
 
@@ -44,6 +44,7 @@ export async function exportLinkPackage(
 
   const exportedAt = Date.now()
   const generatedIndexes = new Set(picked.picked.map((item) => item.index))
+  const delivery = buildDelivery(draft, language, { generatedIndexes })
   entries.push({
     path: english ? 'result-en.md' : 'result.md',
     data: buildMarkdown(draft, language, { generatedIndexes }),
@@ -56,10 +57,12 @@ export async function exportLinkPackage(
     path: 'manifest.json',
     data: JSON.stringify(
       buildManifest({
-        title: draft.source?.title ?? '',
+        title: delivery.title,
         author: draft.source?.author ?? '',
         platform: draft.source?.platform ?? '',
         url: draft.source?.url ?? '',
+        tags: delivery.tags,
+        coverLines: delivery.coverLines,
         images: english ? [] : imageNames,
         missing: english ? [] : picked.missing,
         imagesEn: english ? imageNames : undefined,
@@ -88,6 +91,7 @@ export async function downloadLinkPackage(
   language: LinkImageLanguage = 'zh',
 ): Promise<ExportLinkResult> {
   const result = await exportLinkPackage(draft, language)
-  downloadBlob(result.blob, packageFilename(draft.source?.title ?? '', new Date(), language))
+  const title = buildDelivery(draft, language).title || draft.source?.title || ''
+  downloadBlob(result.blob, packageFilename(title, new Date(), language))
   return result
 }

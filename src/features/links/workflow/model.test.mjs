@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  canGenerateSingleImage,
   deriveLinkNodes,
   hasEnSampleImage,
   hasStaleTranslation,
@@ -9,6 +10,7 @@ import {
   isPreviewed,
   LINK_EDGES,
   LINK_NODE_IDS,
+  needsCoverOcr,
 } from './model.ts'
 
 function draft(overrides = {}) {
@@ -210,6 +212,17 @@ test('sample waits for confirmed analysis, then human confirmation', () => {
     contentVersion: 'v1',
     analysisVersion: 'v1',
     confirmedVersion: 'v1',
+    coverBrief: {
+      titles: ['测试标题一'],
+      coverLine: '封面文案',
+      coverVisual: '一个主体',
+      hook: '开头',
+      cta: '结尾',
+      tags: [],
+      selectedTitle: 0,
+    },
+    coverVersion: 'c1-test',
+    confirmedCoverVersion: 'c1-test',
     imagePlan: imagePlan('idle'),
   }
   const ready = deriveLinkNodes({ draft: draft(base), run: {} })
@@ -254,9 +267,10 @@ test('batch completes when every plan is generated', () => {
   assert.equal(view(done, 'batch').status, 'success')
 })
 
-test('workflow keeps 14 nodes with two independent chains', () => {
-  assert.equal(LINK_NODE_IDS.length, 14)
+test('workflow keeps 15 nodes with two independent chains', () => {
+  assert.equal(LINK_NODE_IDS.length, 15)
   assert.deepEqual(LINK_NODE_IDS.slice(7), [
+    'review',
     'sample',
     'translate',
     'batch',
@@ -265,6 +279,13 @@ test('workflow keeps 14 nodes with two independent chains', () => {
     'preview',
     'en-preview',
   ])
+})
+
+test('analyze flows through the cover node before review', () => {
+  const pairs = LINK_EDGES.map((item) => `${item.source}->${item.target}`)
+  assert.ok(pairs.includes('analyze->cover'))
+  assert.ok(pairs.includes('cover->review'))
+  assert.ok(!pairs.includes('analyze->review'))
 })
 
 test('review forks into two independent chains', () => {
@@ -460,4 +481,57 @@ test('old translations without imageIllustrations are stale when plans have illu
     run: {},
   })
   assert.equal(view(nodes, 'translate').status, 'warning')
+})
+
+test('single image generation needs confirmed copy and cover', () => {
+  const ready = {
+    source: source(),
+    noteContent: noteContent(),
+    analysis: analysis(),
+    contentVersion: 'v1',
+    analysisVersion: 'v1',
+    confirmedVersion: 'v1',
+    coverBrief: {
+      titles: ['标题'],
+      coverLine: '封面',
+      coverLines: [{ role: 'title', text: '封面', fromSource: false }],
+      coverVisual: '主体',
+      hook: '',
+      caption: [],
+      cta: '',
+      tags: [],
+      selectedTitle: 0,
+    },
+    coverVersion: 'c1',
+    confirmedCoverVersion: 'c1',
+  }
+  assert.equal(canGenerateSingleImage(draft(ready)), true)
+  assert.equal(canGenerateSingleImage(draft({ ...ready, confirmedVersion: 'v0' })), false)
+  assert.equal(canGenerateSingleImage(draft({ ...ready, noteContent: null })), false)
+  assert.equal(canGenerateSingleImage(draft({ ...ready, confirmedCoverVersion: '' })), false)
+})
+
+test('cover outside imageUrls needs its own OCR once per content version', () => {
+  const douyin = draft({
+    source: { ...source(), coverUrl: 'https://p3.douyinpic.com/cover.webp' },
+    contentVersion: 'v1',
+  })
+  assert.equal(needsCoverOcr(douyin), true)
+  assert.equal(
+    needsCoverOcr({
+      ...douyin,
+      coverSource: { lines: ['第一行'], illustration: '', ocrVersion: 'v1' },
+    }),
+    false,
+  )
+  // 小红书封面就是第一张图，不需要单独识别。
+  assert.equal(
+    needsCoverOcr(
+      draft({
+        source: { ...source(), coverUrl: 'https://example.com/1.webp' },
+        contentVersion: 'v1',
+      }),
+    ),
+    false,
+  )
 })

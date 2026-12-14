@@ -43,6 +43,14 @@ export function LinksPage() {
   const generateSample = useLinkWorkflow((state) => state.generateSample)
   const runBatch = useLinkWorkflow((state) => state.runBatch)
   const confirmAnalysis = useLinkWorkflow((state) => state.confirmAnalysis)
+  const runCover = useLinkWorkflow((state) => state.runCover)
+  const selectCoverTitle = useLinkWorkflow((state) => state.selectCoverTitle)
+  const updateCoverLine = useLinkWorkflow((state) => state.updateCoverLine)
+  const addCoverLine = useLinkWorkflow((state) => state.addCoverLine)
+  const removeCoverLine = useLinkWorkflow((state) => state.removeCoverLine)
+  const resetCoverLinesFromSource = useLinkWorkflow((state) => state.resetCoverLinesFromSource)
+  const restoreOriginalCover = useLinkWorkflow((state) => state.restoreOriginalCover)
+  const confirmCover = useLinkWorkflow((state) => state.confirmCover)
   const confirmSample = useLinkWorkflow((state) => state.confirmSample)
   const updateGenerationConfig = useLinkWorkflow((state) => state.updateGenerationConfig)
   const previewOpen = useLinkWorkflow((state) => state.previewOpen)
@@ -275,6 +283,14 @@ export function LinksPage() {
             onRetry={retry}
             onRetryImage={(index, language) => void regenerateImage(index, language)}
             onConfirm={() => void confirmAnalysis()}
+            onRunCover={() => void runCover()}
+            onSelectCoverTitle={(index) => selectCoverTitle(index)}
+            onUpdateCoverLine={(index, text) => updateCoverLine(index, text)}
+            onAddCoverLine={(role) => addCoverLine(role)}
+            onRemoveCoverLine={(index) => removeCoverLine(index)}
+            onResetCoverLines={() => resetCoverLinesFromSource()}
+            onRestoreOriginalCover={() => restoreOriginalCover()}
+            onConfirmCover={() => confirmCover()}
             onGenerateSample={(language) => void generateSample(language)}
             onConfirmSample={(language) => confirmSample(language)}
             onRunBatch={(language) => void runBatch(language)}

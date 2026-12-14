@@ -1,6 +1,7 @@
 /** 翻译结果解析：纯逻辑，不依赖网络模块，便于单测。 */
 import { AppError } from '../errors.ts'
 import { extractJson } from '../openai/extract-json.ts'
+import { scrubAuthorText } from './author-filter.ts'
 import type { LinkTranslation } from './types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -22,13 +23,14 @@ function readStringArray(value: unknown, maxItems: number): string[] {
 }
 
 /** 解析翻译结果，并按原图 index 补齐缺失的 imageLines。 */
-export function parseTranslation(raw: string, expectedIndexes: number[]): LinkTranslation {
+export function parseTranslation(raw: string, expectedIndexes: number[], authorTerms: string[] = []): LinkTranslation {
   const value = extractJson(raw, '翻译模型')
   const record = isRecord(value) ? value : {}
+  const scrub = (text: string) => scrubAuthorText(text, authorTerms)
   const paragraphs = Array.isArray(record.paragraphs)
     ? record.paragraphs
         .filter(isRecord)
-        .map((item) => ({ id: readString(item.id, 80), text: readString(item.text, 1_200) }))
+        .map((item) => ({ id: readString(item.id, 80), text: scrub(readString(item.text, 1_200)) }))
         .filter((item) => item.id && item.text)
     : []
   const imageLines: Record<number, string[]> = {}
@@ -38,7 +40,7 @@ export function parseTranslation(raw: string, expectedIndexes: number[]): LinkTr
       if (!Number.isFinite(index) || !Array.isArray(lines)) continue
       imageLines[index] = lines
         .filter((line): line is string => typeof line === 'string')
-        .map((line) => line.trim())
+        .map((line) => scrub(line.trim()))
         .filter(Boolean)
         .slice(0, 40)
     }
@@ -51,18 +53,18 @@ export function parseTranslation(raw: string, expectedIndexes: number[]): LinkTr
     for (const [key, value] of Object.entries(record.imageIllustrations)) {
       const index = Number(key)
       if (!Number.isFinite(index)) continue
-      const text = readString(value, 600)
+      const text = scrub(readString(value, 600))
       if (text) imageIllustrations[index] = text
     }
   }
-  const title = readString(record.title, 200)
+  const title = scrub(readString(record.title, 200))
   if (!title) throw new AppError({ kind: 'validation', message: '翻译结果缺少标题' })
   return {
     title,
     paragraphs,
-    tags: readStringArray(record.tags, 12),
-    summary: readString(record.summary, 1_200),
-    insights: readStringArray(record.insights, 8),
+    tags: readStringArray(record.tags, 12).map(scrub).filter(Boolean),
+    summary: scrub(readString(record.summary, 1_200)),
+    insights: readStringArray(record.insights, 8).map(scrub).filter(Boolean),
     imageLines,
     imageIllustrations,
   }

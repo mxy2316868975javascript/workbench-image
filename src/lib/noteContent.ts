@@ -1,6 +1,7 @@
 /** 小红书笔记内容包：图片文字、文案片段、角色候选和交付建议。 */
 
 import { cleanXhsCopy, splitSentences } from './comicCopy.ts'
+import { scrubAuthorText } from './link/author-filter.ts'
 import type { XhsNote } from './xhs.ts'
 
 export type NoteContentType = 'emotion' | 'story' | 'courseware' | 'product' | 'other'
@@ -164,9 +165,11 @@ function dedupeSegments(segments: NoteSegment[]): NoteSegment[] {
   return result
 }
 
-function fallbackSegments(caption: string, images: NoteImageContent[]): NoteSegment[] {
+function fallbackSegments(caption: string, images: NoteImageContent[], authorTerms: string[] = []): NoteSegment[] {
   const segments: NoteSegment[] = []
-  for (const text of splitSentences(caption)) {
+  for (const raw of splitSentences(caption)) {
+    const text = scrubAuthorText(raw, authorTerms)
+    if (!text) continue
     segments.push({
       id: `seg-${segments.length + 1}`,
       text,
@@ -179,7 +182,7 @@ function fallbackSegments(caption: string, images: NoteImageContent[]): NoteSegm
   }
   for (const image of images) {
     for (const block of image.textBlocks) {
-      const text = block.text.trim()
+      const text = scrubAuthorText(block.text, authorTerms)
       if (!text) continue
       segments.push({
         id: `seg-${segments.length + 1}`,
@@ -196,20 +199,28 @@ function fallbackSegments(caption: string, images: NoteImageContent[]): NoteSegm
 }
 
 /** 课件回退：一张幻灯片收成一个章节，正文最多两段，避免 OCR 碎片过多。 */
-function coursewareFallback(images: NoteImageContent[]): { segments: NoteSegment[]; sections: NoteSection[] } {
+function coursewareFallback(
+  images: NoteImageContent[],
+  authorTerms: string[] = [],
+): { segments: NoteSegment[]; sections: NoteSection[] } {
   const segments: NoteSegment[] = []
   const sections: NoteSection[] = []
 
   for (const image of images) {
-    const blocks = image.textBlocks.filter((block) => block.text.trim())
+    const blocks = image.textBlocks
+      .map((block) => ({ ...block, text: scrubAuthorText(block.text, authorTerms) }))
+      .filter((block) => block.text.trim())
     if (blocks.length === 0) continue
     const titleBlocks = blocks.filter((block) => block.type === 'title' || block.type === 'heading')
     const titleBlock = titleBlocks[titleBlocks.length - 1]
     const title = titleBlock?.text.trim() || `第 ${image.index + 1} 张图`
-    const bodyText = blocks
-      .filter((block) => block !== titleBlock)
-      .map((block) => block.text.trim())
-      .join('\n')
+    const bodyText = scrubAuthorText(
+      blocks
+        .filter((block) => block !== titleBlock)
+        .map((block) => block.text.trim())
+        .join('\n'),
+      authorTerms,
+    )
     const units = splitSentences(bodyText)
     const bodyUnits =
       units.length <= 2
@@ -333,13 +344,24 @@ export function buildNoteContent(
   note: XhsNote,
   images: NoteImageContent[],
   draft?: NoteStructureDraft,
+  authorTerms: string[] = [],
 ): ParsedNoteContent {
-  const captionCleaned = cleanXhsCopy(note.desc)
+  const terms = authorTerms.filter(Boolean)
+  // OCR 正文在这里统一清洗一次，后面的回退、章节和交付都拿干净文本。
+  const cleanImages = terms.length
+    ? images.map((image) => ({
+        ...image,
+        textBlocks: image.textBlocks
+          .map((block) => ({ ...block, text: scrubAuthorText(block.text, terms) }))
+          .filter((block) => block.text.trim()),
+      }))
+    : images
+  const captionCleaned = scrubAuthorText(cleanXhsCopy(note.desc), terms)
   const caption = { raw: note.desc, cleaned: captionCleaned, isEmpty: !captionCleaned }
 
   const draftSegments: NoteSegment[] = (draft?.segments ?? [])
     .map((segment, index): NoteSegment | null => {
-      const text = segment.text?.trim() ?? ''
+      const text = scrubAuthorText(segment.text?.trim() ?? '', terms)
       if (!text) return null
       return {
         id: `seg-${index + 1}`,
@@ -355,10 +377,10 @@ export function buildNoteContent(
   const inferredType = inferContentType(note.title, note.tags, [])
   const useCoursewareFallback =
     draftSegments.length === 0 &&
-    (inferredType === 'courseware' || images.some((image) => image.textBlocks.length >= 3))
+    (inferredType === 'courseware' || cleanImages.some((image) => image.textBlocks.length >= 3))
   const fallback = useCoursewareFallback
-    ? coursewareFallback(images)
-    : { segments: fallbackSegments(captionCleaned, images), sections: [] as NoteSection[] }
+    ? coursewareFallback(cleanImages, terms)
+    : { segments: fallbackSegments(captionCleaned, cleanImages, terms), sections: [] as NoteSection[] }
   const segments = dedupeSegments(draftSegments.length > 0 ? draftSegments : fallback.segments)
 
   const contentType = normalizeEnum(
@@ -370,7 +392,7 @@ export function buildNoteContent(
 
   const sections: NoteSection[] = (draft?.sections ?? [])
     .map((section, index) => {
-      const title = section.title?.trim() ?? ''
+      const title = scrubAuthorText(section.title?.trim() ?? '', terms)
       if (!title) return null
       const segmentIds = (section.segmentIndexes ?? [])
         .map((segmentIndex) => segments[segmentIndex]?.id)
@@ -391,35 +413,35 @@ export function buildNoteContent(
         : [
             {
               id: 'section-1',
-              title: note.title || '全文',
+              title: scrubAuthorText(note.title || '全文', terms),
               segmentIds: segments.map((segment) => segment.id),
               imageIds: [],
             },
           ]
 
   const keyPoints = (draft?.keyPoints ?? [])
-    .map((point) => point.trim())
+    .map((point) => scrubAuthorText(point.trim(), terms))
     .filter(Boolean)
     .slice(0, 18)
   const quotes = (draft?.quotes ?? [])
-    .map((quote) => quote.trim())
+    .map((quote) => scrubAuthorText(quote.trim(), terms))
     .filter(Boolean)
     .slice(0, 18)
-  const characters = mergeCharacters(images, draft)
-  const styleImage = images.find((image) => image.style.trim())
-  const props = [...new Set(images.flatMap((image) => image.props))].slice(0, 8)
+  const characters = mergeCharacters(cleanImages, draft)
+  const styleImage = cleanImages.find((image) => image.style.trim())
+  const props = [...new Set(cleanImages.flatMap((image) => image.props))].slice(0, 8)
 
   const content: ParsedNoteContent = {
     source: {
       url: note.url,
-      title: note.title,
+      title: scrubAuthorText(note.title, terms),
       author: note.author,
       tags: note.tags,
       imageCount: note.images.length,
       noteType: 'image',
     },
     caption,
-    images,
+    images: cleanImages,
     segments,
     characters,
     style: {
@@ -433,7 +455,7 @@ export function buildNoteContent(
       sections: effectiveSections,
       keyPoints,
       quotes,
-      cta: draft?.cta?.trim() ?? '',
+      cta: scrubAuthorText(draft?.cta?.trim() ?? '', terms),
       delivery: {
         recommended: deliveryRecommended,
         estimatedPages:

@@ -12,6 +12,7 @@ import {
   type LucideIcon,
   ScanText,
   Sparkles,
+  Type,
   UserCheck,
 } from 'lucide-react'
 import type { WorkflowStage } from '../../../components/workflow/WorkflowStage.ts'
@@ -27,6 +28,7 @@ export const LINK_NODE_IDS = [
   'clean',
   'vision',
   'analyze',
+  'cover',
   'review',
   'sample',
   'translate',
@@ -140,21 +142,33 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     substeps: [sub('rules', '规则分析'), sub('llm', '模型洞察')],
     review: false,
   },
+  cover: {
+    id: 'cover',
+    index: 7,
+    title: '封面标题',
+    hint: '模型出三条标题，人工选一条',
+    stage: 'review',
+    icon: Type,
+    position: { x: 0, y: 360 },
+    handles: { target: 'top', source: 'bottom' },
+    substeps: [sub('ocr', '识别封面'), sub('brief', '生成文案'), sub('select', '选择标题')],
+    review: true,
+  },
   review: {
     id: 'review',
-    index: 7,
+    index: 8,
     title: '人工确认',
     hint: '确认文案后再生成',
     stage: 'review',
     icon: UserCheck,
-    position: { x: 0, y: 360 },
+    position: { x: 0, y: 540 },
     handles: { target: 'top', source: 'right' },
     substeps: [sub('confirm', '确认分析')],
     review: true,
   },
   sample: {
     id: 'sample',
-    index: 8,
+    index: 9,
     title: '生成样图',
     hint: '先出一张，确认质量',
     stage: 'generate',
@@ -166,7 +180,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
   },
   translate: {
     id: 'translate',
-    index: 9,
+    index: 10,
     title: '英文翻译',
     hint: '并行生成英文文案与英文图',
     stage: 'generate',
@@ -178,7 +192,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
   },
   batch: {
     id: 'batch',
-    index: 10,
+    index: 11,
     title: '批量生成',
     hint: '按原图逐张生成',
     stage: 'generate',
@@ -190,7 +204,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
   },
   'en-sample': {
     id: 'en-sample',
-    index: 11,
+    index: 12,
     title: '英文样图',
     hint: '先出一张英文图，确认质量',
     stage: 'generate',
@@ -202,7 +216,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
   },
   'en-batch': {
     id: 'en-batch',
-    index: 12,
+    index: 13,
     title: '英文批量',
     hint: '按原图逐张生成英文图',
     stage: 'generate',
@@ -214,7 +228,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
   },
   preview: {
     id: 'preview',
-    index: 13,
+    index: 14,
     title: '结果预览',
     hint: '原图与生成图对照',
     stage: 'deliver',
@@ -226,7 +240,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
   },
   'en-preview': {
     id: 'en-preview',
-    index: 14,
+    index: 15,
     title: '英文预览',
     hint: '英文交付与英文图对照',
     stage: 'deliver',
@@ -263,7 +277,8 @@ export const LINK_EDGES: LinkEdgeDefinition[] = [
   edge('content', 'clean'),
   edge('clean', 'vision'),
   edge('vision', 'analyze'),
-  edge('analyze', 'review'),
+  edge('analyze', 'cover'),
+  edge('cover', 'review'),
   edge('review', 'sample'),
   edge('sample', 'batch'),
   edge('batch', 'preview'),
@@ -333,6 +348,29 @@ export function isSampleConfirmed(draft: LinkDraft): boolean {
   return Boolean(draft.sampleVersion && draft.confirmedSampleVersion === draft.sampleVersion)
 }
 
+/** 封面建议已选中并确认；没有这一步不允许生成样图。 */
+export function isCoverConfirmed(draft: LinkDraft): boolean {
+  return Boolean(draft.coverBrief && draft.coverVersion && draft.confirmedCoverVersion === draft.coverVersion)
+}
+
+/** 封面不在 imageUrls 里（抖音），且还没对当前内容 OCR 过。 */
+export function needsCoverOcr(draft: LinkDraft): boolean {
+  const source = draft.source
+  if (!source?.coverUrl) return false
+  if (source.imageUrls.includes(source.coverUrl)) return false
+  return draft.coverSource?.ocrVersion !== draft.contentVersion
+}
+
+/** 单张看效果：内容已确认且封面已确认，不要求样图已确认。 */
+export function canGenerateSingleImage(draft: LinkDraft): boolean {
+  return Boolean(
+    draft.noteContent &&
+      draft.confirmedVersion === draft.analysisVersion &&
+      isCoverConfirmed(draft) &&
+      !hasStaleAnalysis(draft),
+  )
+}
+
 export function isEnSampleConfirmed(draft: LinkDraft): boolean {
   return Boolean(draft.enSampleVersion && draft.confirmedEnSampleVersion === draft.enSampleVersion)
 }
@@ -382,10 +420,12 @@ export function canRunNode(id: LinkNodeId, draft: LinkDraft): boolean {
       return Boolean(draft.source && draft.source.imageUrls.length > 0)
     case 'analyze':
       return Boolean(draft.noteContent || draft.source)
+    case 'cover':
+      return Boolean(draft.noteContent && (draft.analysis || draft.source))
     case 'review':
       return Boolean(draft.analysis) && !isConfirmed(draft)
     case 'sample':
-      return Boolean(draft.noteContent && isConfirmed(draft))
+      return Boolean(draft.noteContent && isConfirmed(draft) && isCoverConfirmed(draft))
     case 'translate':
       return Boolean(draft.noteContent && isConfirmed(draft))
     case 'batch':
@@ -415,6 +455,8 @@ function hasDoneData(id: LinkNodeId, draft: LinkDraft): boolean {
       return Boolean(draft.noteContent)
     case 'analyze':
       return Boolean(draft.analysis)
+    case 'cover':
+      return isCoverConfirmed(draft)
     case 'review':
       return isConfirmed(draft)
     case 'sample':
@@ -461,6 +503,11 @@ function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
     case 'analyze': {
       if (!draft.analysis) return '等待分析'
       return `${draft.analysis.insights.length} 条观察`
+    }
+    case 'cover': {
+      const title = draft.coverBrief?.titles[draft.coverBrief.selectedTitle] ?? ''
+      if (!draft.coverBrief) return '等待生成标题'
+      return isCoverConfirmed(draft) ? `已选：${title.slice(0, 16)}` : '选一条标题'
     }
     case 'review':
       if (isConfirmed(draft)) return hasStaleAnalysis(draft) ? '分析已过期，重新分析' : '已确认'
@@ -510,6 +557,11 @@ function nodeStatus(id: LinkNodeId, draft: LinkDraft, run: LinkNodeRun | undefin
   }
   if (id === 'analyze') {
     if (done) return stale ? 'warning' : 'success'
+    return canRunNode(id, draft) ? 'ready' : 'idle'
+  }
+  if (id === 'cover') {
+    if (isCoverConfirmed(draft)) return 'success'
+    if (draft.coverBrief) return 'waiting_human'
     return canRunNode(id, draft) ? 'ready' : 'idle'
   }
   if (id === 'sample') {

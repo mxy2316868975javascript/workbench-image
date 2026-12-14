@@ -255,14 +255,31 @@ export function ResultPreviewModal({
               ) : null}
             </div>
 
-            {delivery.paragraphs.length > 0 ? (
+            {delivery.coverLines.length > 0 ? (
+              <div className="rounded-lg border border-line bg-subtle/20 px-3 py-2">
+                <h4 className="text-[11px] font-semibold text-ink">封面文案</h4>
+                {delivery.coverLines.map((line) => (
+                  <p key={line} className="mt-1 text-[10px] leading-4 text-ink-2">
+                    · {line}
+                  </p>
+                ))}
+              </div>
+            ) : null}
+
+            {delivery.hook || delivery.paragraphs.length > 0 ? (
               <section className="space-y-1.5">
                 <h4 className="text-[11px] font-semibold text-ink">正文</h4>
+                {delivery.hook ? (
+                  <p className="whitespace-pre-wrap text-[11px] font-medium leading-5 text-ink">{delivery.hook}</p>
+                ) : null}
                 {delivery.paragraphs.map((paragraph) => (
                   <p key={paragraph} className="whitespace-pre-wrap text-[11px] leading-5 text-ink-2">
                     {paragraph}
                   </p>
                 ))}
+                {delivery.cta ? (
+                  <p className="whitespace-pre-wrap text-[11px] leading-5 text-ink-3">{delivery.cta}</p>
+                ) : null}
               </section>
             ) : null}
 
@@ -285,6 +302,16 @@ export function ResultPreviewModal({
               >
                 {copied === 'title' ? '已复制标题' : '复制标题'}
               </Button>
+              {delivery.tags.length > 0 ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leftIcon={copyIcon('tags')}
+                  onClick={() => void copy('tags', delivery.tags.map((tag) => `#${tag}`).join(' '), '标签')}
+                >
+                  {copied === 'tags' ? '已复制标签' : '复制标签'}
+                </Button>
+              ) : null}
               <Button
                 size="sm"
                 variant="secondary"

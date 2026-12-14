@@ -15,10 +15,12 @@ import {
 import {
   hasStaleAnalysis,
   hasStaleTranslation,
+  isCoverConfirmed,
   isEnSampleConfirmed,
   isSampleConfirmed,
   type LinkNodeRun,
   type LinkRunMap,
+  needsCoverOcr,
 } from './model.ts'
 
 export type DetailLanguage = 'zh' | 'en'
@@ -433,6 +435,60 @@ export function buildAnalyzeDetails(draft: LinkDraft): DetailSection[] {
       : null,
     draft.warnings.length > 0
       ? section('analyze-warnings', '回退与警告', [entry(undefined, [], draft.warnings)])
+      : null,
+  )
+}
+
+export function buildCoverDetails(draft: LinkDraft): DetailSection[] {
+  const brief = draft.coverBrief
+  return sections(
+    section('cover-status', '封面状态', [
+      entry(undefined, [
+        field('标题数', brief ? `${brief.titles.length} 条` : '未生成'),
+        field('状态', isCoverConfirmed(draft) ? '已确认' : brief ? '待选标题' : '等待生成'),
+        field('建议版本', draft.coverVersion),
+        field('确认版本', draft.confirmedCoverVersion),
+        field('署名', draft.generationConfig.signature || '不署名'),
+      ]),
+    ]),
+    brief
+      ? section('cover-titles', '标题候选', [
+          ...brief.titles.map((title, index) =>
+            entry(index === brief.selectedTitle ? `候选 ${index + 1}（已选）` : `候选 ${index + 1}`, [], [title]),
+          ),
+        ])
+      : null,
+    brief
+      ? section('cover-copy', '封面文案', [
+          entry(undefined, [
+            field('封面主文案', truncate(brief.coverLine, 60)),
+            field('主视觉', truncate(brief.coverVisual, 120)),
+            field('正文字数', brief.caption.join('').length),
+            field('原封面行', `${draft.coverSource?.lines.length ?? 0} 行`),
+            field(
+              '封面识别',
+              draft.coverSource?.ocrVersion === draft.contentVersion
+                ? '已单独识别'
+                : needsCoverOcr(draft)
+                  ? '待单独识别'
+                  : '随配图解析',
+            ),
+          ]),
+          entry(
+            '封面文字（从上到下）',
+            [],
+            brief.coverLines.length > 0
+              ? brief.coverLines.map(
+                  (line) => `${line.role === 'title' ? '主' : line.role === 'badge' ? '期' : '副'}｜${line.text}`,
+                )
+              : ['无'],
+          ),
+          entry('原封面文字（已备份）', [], draft.coverSource?.lines.length ? draft.coverSource.lines : ['无']),
+          entry('正文首句', [], [brief.hook || '无']),
+          entry('自动正文', [], brief.caption.length > 0 ? brief.caption : ['无']),
+          entry('结尾引导', [], [brief.cta || '无']),
+          entry('发布标签', [], brief.tags.length > 0 ? brief.tags : ['无']),
+        ])
       : null,
   )
 }

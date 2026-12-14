@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { compareLines } from './text-compare.ts'
+import { compareLines, findUnexpectedText } from './text-compare.ts'
 
 test('reports full match when every line is present', () => {
   const result = compareLines(['第一行', '第二行'], ['第一行', '第二行'])
@@ -42,4 +42,13 @@ test('matches a line split across several OCR lines', () => {
 test('matches several expected lines merged into one OCR line', () => {
   const result = compareLines(['第一行', '第二行'], ['第一行第二行'])
   assert.equal(result.matched, true)
+})
+
+test('flags labels, numbers and diagram text that are not expected', () => {
+  const hits = findUnexpectedText(['500', 'Stomach', 'Size', 'Lone', '风油精', '@嗨 momo', 'I', '·'], ['@嗨 momo'])
+  assert.deepEqual(hits, ['500', 'Stomach', 'Size', 'Lone', '风油精'])
+})
+
+test('keeps the allowed signature and expected title lines out of the hit list', () => {
+  assert.deepEqual(findUnexpectedText(['水在真空里先沸腾再结冰', '@嗨 momo'], ['@嗨 momo']), ['水在真空里先沸腾再结冰'])
 })

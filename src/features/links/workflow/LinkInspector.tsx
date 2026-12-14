@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, Eye, Languages, Play, RefreshCw, Sparkles, Square } from 'lucide-react'
+import { AlertTriangle, Check, Eye, Languages, Play, RefreshCw, Sparkles, Square, Type } from 'lucide-react'
 import { useMemo } from 'react'
 import { useImageViewer } from '@/components/image-viewer'
 import { Badge, Button, EmptyState, Field, Input, Spinner } from '@/components/ui'
@@ -19,6 +19,7 @@ import {
   buildBatchDetails,
   buildCleanDetails,
   buildContentDetails,
+  buildCoverDetails,
   buildDeliveryDetails,
   buildLinkDetails,
   buildLoginDetails,
@@ -29,6 +30,7 @@ import {
   buildVisionDetails,
 } from './inspector-details'
 import {
+  canGenerateSingleImage,
   deriveLinkNodes,
   enGenerationProgress,
   generationProgress,
@@ -37,6 +39,7 @@ import {
   hasStaleAnalysis,
   hasStaleTranslation,
   isConfirmed,
+  isCoverConfirmed,
   isEnSampleConfirmed,
   isSampleConfirmed,
   LINK_STATUS_LABEL,
@@ -69,6 +72,14 @@ export interface LinkInspectorProps {
   onRetry: (id: LinkNodeId) => void
   onRetryImage: (index: number, language: LinkImageLanguage) => void
   onConfirm: () => void
+  onRunCover: () => void
+  onSelectCoverTitle: (index: number) => void
+  onUpdateCoverLine: (index: number, text: string) => void
+  onAddCoverLine: (role: 'subtitle' | 'series' | 'badge') => void
+  onRemoveCoverLine: (index: number) => void
+  onResetCoverLines: () => void
+  onRestoreOriginalCover: () => void
+  onConfirmCover: () => void
   onGenerateSample: (language: LinkImageLanguage) => void
   onConfirmSample: (language: LinkImageLanguage) => void
   onRunBatch: (language: LinkImageLanguage) => void
@@ -101,6 +112,14 @@ export function LinkInspector({
   onRetry,
   onRetryImage,
   onConfirm,
+  onRunCover,
+  onSelectCoverTitle,
+  onUpdateCoverLine,
+  onAddCoverLine,
+  onRemoveCoverLine,
+  onResetCoverLines,
+  onRestoreOriginalCover,
+  onConfirmCover,
   onGenerateSample,
   onConfirmSample,
   onRunBatch,
@@ -372,6 +391,157 @@ export function LinkInspector({
         )
       }
 
+      case 'cover': {
+        const sections = buildCoverDetails(draft)
+        const brief = draft.coverBrief
+        const confirmed = isCoverConfirmed(draft)
+        const lineLabels: Record<string, string> = {
+          title: '主标题',
+          subtitle: '副标题',
+          series: '系列',
+          badge: '期数/条数',
+          other: '其他',
+        }
+        const coverUrl = draft.source?.coverUrl ?? ''
+        // 原封面走本地代理，避免远程图防盗链；data URL 直接用。
+        const coverSrc = coverUrl
+          ? coverUrl.startsWith('data:')
+            ? coverUrl
+            : `/api/link/image?url=${encodeURIComponent(coverUrl)}`
+          : (images[0] ?? '')
+        return (
+          <div className="space-y-4">
+            {coverSrc ? (
+              <div className="flex items-start gap-2.5 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
+                <img src={coverSrc} alt="原封面" className="h-24 w-[72px] shrink-0 rounded-md object-cover" />
+                <div className="min-w-0 space-y-1">
+                  <p className="text-[10px] font-medium text-ink">原封面</p>
+                  <p className="text-[9px] leading-4 text-ink-3">
+                    {draft.coverSource?.lines.length
+                      ? `${draft.coverSource.lines.length} 行文字已备份`
+                      : '还没有备份文字，跑一次封面节点会自动保存'}
+                  </p>
+                  {draft.coverSource?.lines.length ? (
+                    <div className="flex flex-wrap gap-1">
+                      {draft.coverSource.lines.slice(0, 6).map((line) => (
+                        <span key={line} className="rounded bg-panel px-1 py-0.5 text-[9px] text-ink-3">
+                          {line}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                  {draft.coverSource?.illustration ? (
+                    <p className="line-clamp-2 text-[9px] leading-4 text-ink-3">{draft.coverSource.illustration}</p>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+            {brief ? (
+              <div className="space-y-2">
+                {brief.titles.map((title, index) => (
+                  <button
+                    key={title}
+                    type="button"
+                    onClick={() => onSelectCoverTitle(index)}
+                    className={`w-full rounded-lg border px-2.5 py-2 text-left text-[11px] leading-4 transition ${
+                      index === brief.selectedTitle
+                        ? 'border-accent/60 bg-accent-soft/40 text-ink'
+                        : 'border-line bg-panel-soft text-ink-2 hover:border-accent/40'
+                    }`}
+                  >
+                    <span className="mr-1 text-[9px] text-ink-3">{index + 1}</span>
+                    {title}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <EmptyState
+                icon={<Type className="h-6 w-6" />}
+                title="还没有封面建议"
+                description="先生成三条标题，选一条确认后才能生成样图。"
+              />
+            )}
+            {brief ? (
+              <div className="space-y-1.5 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[9px] text-ink-3">封面文字（从上到下）</span>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      className="text-[9px] text-ink-3 hover:text-ink"
+                      onClick={() => onAddCoverLine('subtitle')}
+                    >
+                      +副标题
+                    </button>
+                    <button
+                      type="button"
+                      className="text-[9px] text-ink-3 hover:text-ink"
+                      onClick={() => onAddCoverLine('series')}
+                    >
+                      +系列
+                    </button>
+                    <button
+                      type="button"
+                      className="text-[9px] text-ink-3 hover:text-ink"
+                      onClick={() => onAddCoverLine('badge')}
+                    >
+                      +期数
+                    </button>
+                  </div>
+                </div>
+                {brief.coverLines.map((line, index) => (
+                  <div key={`${line.role}-${line.text}`} className="flex items-center gap-1.5">
+                    <span className="w-12 shrink-0 text-[9px] text-ink-3">{lineLabels[line.role] ?? '其他'}</span>
+                    <input
+                      value={line.text}
+                      onChange={(event) => onUpdateCoverLine(index, event.target.value)}
+                      placeholder="这一行要画的文字"
+                      className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
+                    />
+                    <button
+                      type="button"
+                      aria-label="删除这一行"
+                      className="shrink-0 px-1 text-[11px] text-ink-3 hover:text-warn"
+                      onClick={() => onRemoveCoverLine(index)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button type="button" className="text-[9px] text-ink-3 hover:text-ink" onClick={onResetCoverLines}>
+                    恢复原封面结构
+                  </button>
+                  <button
+                    type="button"
+                    className="text-[9px] text-ink-3 hover:text-ink"
+                    onClick={onRestoreOriginalCover}
+                  >
+                    恢复原封面
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            <DetailSections sections={sections} />
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                disabled={running || busy}
+                onClick={onRunCover}
+              >
+                {brief ? '重新生成标题' : '生成封面标题'}
+              </Button>
+              <Button size="sm" variant="primary" disabled={!brief || confirmed || running} onClick={onConfirmCover}>
+                {confirmed ? '已确认封面' : '确认封面'}
+              </Button>
+            </div>
+            <p className="text-[9px] leading-4 text-ink-3">封面会占用第 1 张图，批量生成时不会重复处理。</p>
+          </div>
+        )
+      }
+
       case 'review': {
         const sections = buildReviewDetails(draft)
         return (
@@ -423,10 +593,24 @@ export function LinkInspector({
                 />
                 参考原图（图生图）
               </label>
+              <label className="flex items-center gap-2 text-[10px] text-ink-2">
+                <input
+                  type="checkbox"
+                  checked={generationConfig.coverUseReference}
+                  onChange={(event) => onUpdateConfig({ coverUseReference: event.target.checked })}
+                />
+                封面参考原图（保留主体和构图）
+              </label>
               <input
                 value={generationConfig.styleNote}
                 onChange={(event) => onUpdateConfig({ styleNote: event.target.value })}
                 placeholder="画风补充，例如：手绘插画、牛皮纸底色"
+                className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
+              />
+              <input
+                value={generationConfig.signature}
+                onChange={(event) => onUpdateConfig({ signature: event.target.value })}
+                placeholder="图上署名，例如 @嗨 momo；留空则不署名"
                 className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
               />
             </div>
@@ -528,6 +712,8 @@ export function LinkInspector({
       case 'en-batch': {
         const progress = currentProgress
         const sections = buildBatchDetails(draft, language)
+        // 中文单张只要求封面+文案已确认；英文仍要求英文样图已确认。
+        const singleReady = english ? sampleConfirmed : canGenerateSingleImage(draft)
         return (
           <div className="space-y-4">
             <div className="grid grid-cols-3 gap-1.5">
@@ -558,32 +744,56 @@ export function LinkInspector({
                   .join('、')}
               </p>
             ) : null}
-            {currentPlans.some((plan) => plan.status === 'error' || plan.status === 'idle') ? (
+            {currentPlans.length > 0 ? (
               <div className="space-y-1">
                 {currentPlans
-                  .filter((plan) => plan.status === 'error' || plan.status === 'idle')
+                  .slice()
+                  .sort((left, right) => left.index - right.index)
                   .slice(0, 10)
-                  .map((plan) => (
-                    <div
-                      key={plan.index}
-                      className="flex items-center justify-between rounded-lg border border-line bg-subtle/25 px-2.5 py-1.5"
-                    >
-                      <span className="text-[10px] text-ink-2">
-                        第 {plan.index + 1} 张 · {plan.status === 'error' ? '生成失败' : '待生成'}
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy || !sampleConfirmed}
-                        onClick={() => onRetryImage(plan.index, language)}
+                  .map((plan) => {
+                    const label =
+                      plan.status === 'error'
+                        ? '生成失败'
+                        : plan.status === 'done'
+                          ? '已生成'
+                          : plan.status === 'generating'
+                            ? '生成中'
+                            : plan.status === 'sample'
+                              ? '样图（封面）'
+                              : '待生成'
+                    const actionLabel =
+                      plan.status === 'sample'
+                        ? '重新生成样图'
+                        : plan.status === 'error' || plan.status === 'done'
+                          ? '重新生成'
+                          : '生成这张'
+                    return (
+                      <div
+                        key={plan.index}
+                        className="flex items-center justify-between rounded-lg border border-line bg-subtle/25 px-2.5 py-1.5"
                       >
-                        重新生成
-                      </Button>
-                    </div>
-                  ))}
+                        <span className="text-[10px] text-ink-2">
+                          第 {plan.index + 1} 张 · {label}
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy || !singleReady || plan.status === 'generating'}
+                          onClick={() => onRetryImage(plan.index, language)}
+                        >
+                          {actionLabel}
+                        </Button>
+                      </div>
+                    )
+                  })}
               </div>
             ) : null}
             <DetailSections sections={sections} />
+            <p className="text-[9px] leading-4 text-ink-3">
+              {english
+                ? '可先对任意一张点「生成这张」看效果；批量仍需确认英文样图。'
+                : '可先对任意一张点「生成这张」看效果；批量仍需确认样图。'}
+            </p>
             {!sampleConfirmed ? (
               <p className="text-[9px] leading-4 text-warn">
                 {english

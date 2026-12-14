@@ -140,6 +140,7 @@ async function requestVisionBatch(
     {
       type: 'text',
       text: `逐字提取这张图片里的文字，不要总结、不改写；无法辨认写 [无法辨认]，不要编造。
+不要输出作者署名、账号、小红书号、抖音号、水印行；这些文字一律跳过。
 只输出 JSON：
 {"images":[{"index":${startIndex},"textBlocks":[{"type":"title|bullet|paragraph","text":"..."}],"description":"画面主体、场景、配色，不写文字","style":"画风","confidence":0.9}]}`,
     },
@@ -287,6 +288,7 @@ ${images.map(imageSummary).join('\n\n')}
 
 要求：
 - segments 必须逐字来自说明文案或图片文字，不能改写；课件按幻灯片/章节拆，情感按原句拆。
+- 不要输出作者署名、账号、小红书号、抖音号、来源出处、水印这类行。
 - keyPoints 可以总结；quotes 必须逐字。
 - 课件类推荐 outline 或 summary；情感类推荐 verbatim；故事类推荐 story。
 - 角色描述只写外观/服装/标志物，不写剧情动作。

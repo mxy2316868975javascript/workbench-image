@@ -3,7 +3,7 @@ import { ENDPOINTS } from '../endpoints.ts'
 import { AppError } from '../errors.ts'
 import type { ChatContentPart, ChatMessage } from '../openai'
 import { type ChatJsonProgress, chatJson } from '../openai/json.ts'
-import { stripAuthorLines } from './author-filter.ts'
+import { scrubAuthorText, stripAuthorLines } from './author-filter.ts'
 import { assertTranslationComplete, parseTranslation } from './translate-parse.ts'
 import type { LinkAnalysis, LinkSource, LinkTranslation } from './types'
 
@@ -36,6 +36,10 @@ export async function translateLinkContent(input: {
   }
   plans: Array<{ index: number; illustration: string; textLines: string[] }>
   analysis: LinkAnalysis | null
+  /** 源笔记里的作者名和账号，翻译前后都过滤掉 */
+  authorTerms?: string[]
+  /** 中文标题覆盖，默认用 source.title */
+  sourceTitle?: string
   signal?: AbortSignal
   onProgress?: (progress: ChatJsonProgress) => void
 }): Promise<LinkTranslation> {
@@ -43,21 +47,37 @@ export async function translateLinkContent(input: {
     throw new AppError({ kind: 'validation', message: '未配置文本模型，无法翻译' })
   }
 
-  const segments = input.noteContent.segments.filter((segment) => segment.selected && segment.text.trim())
+  const terms = input.authorTerms ?? []
+  const segments = input.noteContent.segments
+    .filter((segment) => segment.selected && segment.text.trim())
+    .map((segment) => ({ ...segment, text: scrubAuthorText(segment.text, terms) }))
+    .filter((segment) => segment.text)
   const imageLines = input.plans.map((plan) => ({
     index: plan.index,
-    illustration: plan.illustration.trim(),
-    lines: stripAuthorLines(plan.textLines, input.source.author).slice(0, 40),
+    illustration: scrubAuthorText(plan.illustration.trim(), terms),
+    lines: stripAuthorLines(plan.textLines, input.source.author, terms).slice(0, 40),
   }))
 
   const content: ChatContentPart[] = [
     {
       type: 'text',
       text: [
-        `标题：${input.source.title || '未提供'}`,
-        `标签：${input.source.tags.length > 0 ? input.source.tags.join('、') : '无'}`,
-        `摘要：${input.analysis?.summary || '无'}`,
-        `观察：${(input.analysis?.insights ?? []).join('；') || '无'}`,
+        `标题：${input.sourceTitle?.trim() || input.source.title || '未提供'}`,
+        `标签：${
+          input.source.tags.length > 0
+            ? input.source.tags
+                .map((tag) => scrubAuthorText(tag, terms))
+                .filter(Boolean)
+                .join('、')
+            : '无'
+        }`,
+        `摘要：${scrubAuthorText(input.analysis?.summary || '', terms) || '无'}`,
+        `观察：${
+          (input.analysis?.insights ?? [])
+            .map((item) => scrubAuthorText(item, terms))
+            .filter(Boolean)
+            .join('；') || '无'
+        }`,
         '正文段落：',
         segments.map((segment) => `- [${segment.id}] ${segment.text}`).join('\n') || '无',
         '每图画面与文字：',
@@ -94,6 +114,7 @@ export async function translateLinkContent(input: {
         const parsed = parseTranslation(
           raw,
           imageLines.map((image) => image.index),
+          terms,
         )
         assertTranslationComplete(parsed, {
           paragraphIds: segments.map((segment) => segment.id),

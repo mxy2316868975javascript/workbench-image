@@ -14,7 +14,7 @@ function formatCount(value: number | null): string {
 /** 规则摘要：没有模型结果时，用作品元数据拼一段可读摘要。 */
 export function buildRuleSummary(source: LinkSource | null): string {
   if (!source) return '还没有作品信息。'
-  const parts = [`${platformLabel(source.platform)} · ${source.author || '未知作者'}`]
+  const parts = [`${platformLabel(source.platform)} 图文`]
   if (source.title) parts.push(`《${source.title}》`)
   const stats = source.stats
   parts.push(

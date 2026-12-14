@@ -22,10 +22,10 @@ function source(overrides = {}) {
   }
 }
 
-test('rule summary uses source metadata', () => {
+test('rule summary uses source metadata without author', () => {
   const summary = buildRuleSummary(source())
   assert.ok(summary.includes('小红书'))
-  assert.ok(summary.includes('豚个自在'))
+  assert.ok(!summary.includes('豚个自在'))
   assert.ok(summary.includes('6943'))
   assert.ok(summary.includes('谐音梗'))
 })

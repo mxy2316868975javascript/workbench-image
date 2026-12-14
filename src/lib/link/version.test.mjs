@@ -106,3 +106,9 @@ test('stale detection only applies to an existing sample version', () => {
   })
   assert.equal(isSampleVersionStale(changed, 'zh'), true)
 })
+
+test('generation status and imageId do not change the sample version', () => {
+  const idle = computeSampleVersion(draft({ imagePlan: [plan({ status: 'idle', imageId: null })] }), 'zh')
+  const done = computeSampleVersion(draft({ imagePlan: [plan({ status: 'done', imageId: 'img-1' })] }), 'zh')
+  assert.equal(idle, done)
+})

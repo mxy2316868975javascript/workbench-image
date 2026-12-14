@@ -169,14 +169,14 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 
 ### 链接拆解（/links）
 
-`features/links` 是 `/links` 的固定节点工作流，只读取作品信息，不抓评论。流程固定为 14 个节点，人工确认后分成中文和英文两条独立链路，各自生成、各自预览：
+`features/links` 是 `/links` 的固定节点工作流，只读取作品信息，不抓评论。流程固定为 15 个节点，人工确认后分成中文和英文两条独立链路，各自生成、各自预览：
 
 ```
-链接解析 → 登录平台 → 读取内容 → 清洗归档 → 解析图片 → 内容拆解 → 人工确认 ─┬→ 生成样图 → 批量生成 → 结果预览
-                                                                       └→ 英文翻译 → 英文样图 → 英文批量 → 英文预览
+链接解析 → 登录平台 → 读取内容 → 清洗归档 → 解析图片 → 内容拆解 → 封面标题 → 人工确认 ─┬→ 生成样图 → 批量生成 → 结果预览
+                                                                                    └→ 英文翻译 → 英文样图 → 英文批量 → 英文预览
 ```
 
-连线由 `workflow/model.ts` 的 `LINK_EDGES` 显式定义（`review→sample`、`sample→batch`、`batch→preview`、`review→translate`、`translate→en-sample`、`en-sample→en-batch`、`en-batch→en-preview`）；`batch` 只接收中文链路，英文链路不再汇入。
+连线由 `workflow/model.ts` 的 `LINK_EDGES` 显式定义（`analyze→cover`、`cover→review`、`review→sample`、`sample→batch`、`batch→preview`、`review→translate`、`translate→en-sample`、`en-sample→en-batch`、`en-batch→en-preview`）；`batch` 只接收中文链路，英文链路不再汇入。
 
 - 后端 `scripts/link-extract.mjs` 通过 Vite 中间件提供 `/api/link/jobs`，每个任务起一个 ego-browser 子进程，按 `__LINK_EVENT__` / `__LINK_DATA__` 行协议回传状态和结果。
 - 读取内容阶段只取标题、作者、发布时间、互动数、标签和图片 URL；图片不内联进 job 结果，前端通过 `/api/link/image` 本地代理逐张下载（白名单校验 + 重定向落点校验），按需转 data URL，因此张数不设上限。
@@ -184,15 +184,18 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 - 历史以项目为单位：项目键由 `lib/link/project-key.ts` 计算，优先 `platform + contentId`，没有 contentId 时回退规范化后的 `resolvedUrl` / `url`。「开始」不再预先新建记录，抓取完成时按 contentId 命中已有项目就切到该项目的 id 覆盖，并整批清空旧图；换新链接才新建项目。项目名存 `draft.projectName`，历史列表优先显示项目名，支持手动改名；`dedupeProjects` 在页面挂载时合并同链接的重复项目和空项目。同一槽位的生成图落库前会删除旧记录，重新 OCR 或重新分析会清空生成图但保留原图。
 - 清洗归档只做配图去重和元数据整理，不做评论处理。
 - 解析图片复用 `lib/noteVision` 的 `parseNoteImages` / `parseNoteStructure`，逐图 OCR 后用 `buildNoteContent` 整理成文案包，结果写 `draft.noteContent`（剥离 dataUrl）；结构化失败时保留 OCR 文字，走内容包兜底。
-- 内容拆解先用规则摘要兜底，配置文本模型后补充 `summary` / `insights`。
+- 署名与水印分两层处理：文本层在抓取和 OCR 后收集 `draft.authorTerms`，清洗标题、说明文案、标签和所有 OCR 段落；图上由 `generationConfig.signature` 决定右下角绘制哪一行署名（空则不画）。生成后 `verifyImageText` 的 `extra` 行会再过一次 `findForeignAuthorHits`，命中第三方账号或署名就自动重生成一次（第二次不带参考图），仍命中则样图失败并清空该语言的样图版本，避免旧确认继续放行。
+- 内容拆解先用规则摘要兜底，配置文本模型后补充 `summary` / `insights`；摘要和观察不出现作者名和账号。
+- 封面标题节点（`cover`）在内容拆解之后、人工确认之前运行：一次文本调用产出 `draft.coverBrief`（3 条标题、`coverLines` 多行封面文字、多主体 `coverVisual`、正文首句、2-4 段自动正文、结尾引导、5 个发布标签）。输入包含原封面 OCR 文字和画面描述，提示词要求原封面的系列名、期数原样保留，只重写主标题，并禁止模型写「本期 N 条」；`mergeCoverLines` 再做代码兜底：标题的前导条数会被剥掉，同一角色只留一条（原封面优先），中英文副标分角色。本期条数只由 `countEpisodeFacts` 从正文的 1./2./3. 编号里数出来，数不出来就不显示；`extractFacts` 从逐图文字和段落里抽出事实行，`groundCoverTitles` 要求每条候选标题与某条事实至少重合 4 个连续字，对不上就丢掉并用反差最强的事实原句补位，`sanitizeCandidateTitles` 再删掉没有依据的「N个」「第N条」。当封面不在 `imageUrls` 里（抖音），`runCover` 会先通过图片代理下载 `coverUrl`，用 `parseLinkCoverImage` 单独 OCR，把结果写进 `coverSource` 并记 `ocrVersion = contentVersion`，同一内容版本不重复调用；小红书封面就是第一张图，不触发额外 OCR。人工选中一条后写 `confirmedCoverVersion`，`coverLines` 可在节点里逐行改、加、删。`confirmCover` 会先把原封面快照到 `draft.coverSource`，再把多行封面文字和主体清单写进 `imagePlan[0]`；「恢复原封面」可从快照还原。没有确认封面不允许生成样图。
+- 中文链路允许在样图确认前对任意一张单张生成看效果（`canGenerateSingleImage`：内容已确认且封面已确认）；第 0 张固定路由到 `generateSample`，避免 page 版式覆盖封面槽位。单张只改 `status/imageId`，不进 `sampleVersion` 哈希；批量仍要求 `confirmedSampleVersion === sampleVersion`，已 done 的页会被 `isPlanComplete` 跳过。
 - 所有 LLM 调用都有真实进度：`chatJson` 的 `onProgress` 通过流式 delta 上报首 token、已接收字符数和耗时，驱动 OCR、结构整理、内容分析和生成计划的子步骤；不伪造 `done/total`。
 - 英文翻译由 `lib/link/translate.ts` 完成：输入标题、选中段落（带 id）、标签、摘要/观察和每图文字行，输出 `LinkTranslation`（标题、逐段英文、英文标签、摘要、观察、`imageLines`）；翻译预算 12k、重试上限 24k，`assertTranslationComplete` 校验段落覆盖和每图文字行，推理模型输出被截断时会触发重试而不是静默写入空行。
 - 中文样图和英文样图是两个节点，各自只认自己的版本链：`sampleVersion` / `confirmedSampleVersion` 与 `enSampleVersion` / `confirmedEnSampleVersion`；英文样图要求 `translation` 已存在且未过期。
 - 批量生成按原图逐张一一对应，并发 2 张，`onPartial` 流式 partial 图实时显示在节点网格里；中文 `batch` 只处理 `imagePlan`，英文 `en-batch` 只处理 `enImagePlan`，两边进度、失败状态和停止互不影响。
 - 运行态按链路拆成 `runningZh` / `runningEn`：中文生图与英文翻译/生图可以同时跑；抓取、OCR、重新分析这些公共阶段属于中文锁，启动时会中止英文链路，避免分析重跑与英文写入互相覆盖。`persistDraft` 在写入前读取最新的 `get().draft`，并发时不会用旧快照覆盖对方。
-- 生成图上文字会剔除作者署名、账号、水印行（`lib/link/author-filter.ts`），提示词逐行用「」列出文字并要求逐字一致、禁止增删、禁止署名/水印/logo/二维码；英文图提示词全英文。
-- 样图生成后调用 `lib/link/verify.ts` 做一次文字校对，用视觉模型 OCR 生成图并与预期文字比对，中文写 `draft.sampleCheck`、英文写 `draft.enSampleCheck`；`text-compare.ts` 按归一化字符池判断，能容忍 OCR 拆行、并行和图中 logo 文字。
-- 最终交付物由 `lib/link/preview.ts` 的 `buildDelivery(draft, language)` 按语言派生：中文用 `noteContent.segments`（回退 `source.caption`）和 `analysis`，英文用 `translation`；`buildMarkdown` / `buildJson` 同步接收语言，预览弹窗只展示当前语言，不再混排中英文。
+- 生成图上文字会剔除第三方作者署名、账号、水印行（`lib/link/author-filter.ts`），提示词逐行用「」列出文字并要求逐字一致、禁止增删，负面约束会带上 `authorTerms` 里的具体账号，并要求右下角只绘制配置的署名；封面默认用 `generationConfig.coverUseReference` 带原封面参考图，保留主体和构图，内容页仍看 `useReference`。英文图提示词全英文。
+- 样图生成前会先做一次文字和水印校验，通过后才落库；`lib/link/verify.ts` 用视觉模型 OCR 生成图并与预期文字比对，中文写 `draft.sampleCheck`、英文写 `draft.enSampleCheck`；`text-compare.ts` 按归一化字符池判断，能容忍 OCR 拆行、并行和图中 logo 文字。
+- 最终交付物由 `lib/link/preview.ts` 的 `buildDelivery(draft, language)` 按语言派生：中文标题和标签优先取 `coverBrief`，正文优先用 `coverBrief.caption`（为空时回退 `noteContent.segments`，再回退 `caption.cleaned`），`coverLines`、`hook` / `cta` 一并输出；英文用 `translation`。`buildMarkdown` / `buildJson` 同步接收语言，Markdown 增加「封面文案」区块且不再输出「作者：」行，JSON 仍保留 `author` 字段用于溯源；manifest 会带上标题、标签和封面行。
 - 结果预览的「导出 ZIP」由 `features/links/exportPackage.ts` 组装，一个包只含一种语言：中文包是 `generated-N.*` + `result.md` + `result.json`，英文包是 `generated-en-N.*` + `result-en.md` + `result-en.json`，manifest 的 `languages` 只有对应语言；同序号缺 generated 时用 sample 兜底，缺图记入 `missing` 并在 toast 提示，不阻断导出。
 - `analysisVersion === contentVersion` 才允许人工确认，重新抓取会让已有分析和确认失效，同时清空翻译和英文图；生成配置变化只清空对应语言的样图确认。
 

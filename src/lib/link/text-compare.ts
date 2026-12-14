@@ -59,3 +59,27 @@ export function compareLines(expectedLines: string[], actualLines: string[]): Te
     mismatched,
   }
 }
+
+/**
+ * 找出不该出现的多余文字：不在期望行、也不是允许的署名。
+ * 用于拦截插画内的标签、图示标注、漂浮数字等模型自行补的字。
+ */
+export function findUnexpectedText(lines: string[], allowed: string[] = []): string[] {
+  const allowedKeys = allowed.map(normalize).filter(Boolean)
+  const hits: string[] = []
+  for (const raw of lines) {
+    const key = normalize(raw)
+    if (!key) continue
+    if (
+      allowedKeys.some(
+        (allowedKey) => key === allowedKey || (key.length <= allowedKey.length + 8 && key.includes(allowedKey)),
+      )
+    ) {
+      continue
+    }
+    // 单字、纯标点大多是 OCR 噪声；连续 2 个字母/汉字或 2 位数字以上才算多余文字。
+    if (!/[A-Za-z\u4e00-\u9fa5]{2,}/.test(key) && !/\d{2,}/.test(key)) continue
+    hits.push(raw.trim())
+  }
+  return [...new Set(hits)]
+}

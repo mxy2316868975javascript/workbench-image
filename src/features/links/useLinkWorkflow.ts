@@ -19,7 +19,21 @@ import { AppError, messageOf } from '@/lib/errors'
 import { blobToDataUrl } from '@/lib/image-data'
 import { analyzeLink, type LinkLlmInsight } from '@/lib/link/analyze'
 import { cancelLinkJob, checkLinkHealth, createLinkJob, fetchLinkImage, pollLinkJob } from '@/lib/link/api'
-import { buildImagePlans, generateLinkImage, type ImagePlanDraft, type LinkImageLanguage } from '@/lib/link/generate'
+import { collectAuthorTerms, findForeignAuthorHits, scrubAuthorText, stripAuthorLines } from '@/lib/link/author-filter'
+import {
+  countEpisodeFacts,
+  extractFacts,
+  groundCoverTitles,
+  mergeCoverLines,
+  sanitizeCandidateTitles,
+} from '@/lib/link/cover-brief'
+import {
+  buildCoverBrief,
+  buildImagePlans,
+  generateLinkImage,
+  type ImagePlanDraft,
+  type LinkImageLanguage,
+} from '@/lib/link/generate'
 import { analyzeLinkText, isLinkLlmConfigured } from '@/lib/link/llm'
 import { isPlanComplete, resetPlanOutputs, selectPlanImageRecords } from '@/lib/link/plan-state'
 import {
@@ -39,25 +53,29 @@ import {
   type LinkImagePlan,
   type LinkJobResult,
   type LinkJobSnapshot,
+  type LinkSource,
 } from '@/lib/link/types'
 import { parseLinkInput } from '@/lib/link/url'
-import { type TextVerifyResult, verifyImageText } from '@/lib/link/verify'
-import { computeSampleVersion, isSampleVersionStale, sampleVersionOf } from '@/lib/link/version'
-import { runLinkVision } from '@/lib/link/vision'
+import { findUnexpectedText, type TextVerifyResult, verifyImageText } from '@/lib/link/verify'
+import { computeSampleVersion, coverVersionOf, isSampleVersionStale, sampleVersionOf } from '@/lib/link/version'
+import { parseLinkCoverImage, runLinkVision } from '@/lib/link/vision'
 import type { ParsedNoteContent } from '@/lib/noteContent'
 import type { ChatJsonProgress } from '@/lib/openai/json'
 import {
+  canGenerateSingleImage,
   deriveLinkNodes,
   hasEnSampleImage,
   hasSampleImage,
   hasStaleAnalysis,
   hasStaleTranslation,
   isConfirmed,
+  isCoverConfirmed,
   isSampleConfirmed,
   type LinkNodeId,
   type LinkNodeRun,
   type LinkNodeRunStatus,
   type LinkRunMap,
+  needsCoverOcr,
 } from './workflow/model'
 
 function nowIso(): string {
@@ -121,6 +139,11 @@ export function createEmptyLinkDraft(): LinkDraft {
     source: null,
     analysis: null,
     noteContent: null,
+    authorTerms: [],
+    coverBrief: null,
+    coverVersion: '',
+    confirmedCoverVersion: '',
+    coverSource: null,
     noteVisionVersion: '',
     imagePlan: [],
     enImagePlan: [],
@@ -190,6 +213,7 @@ let activePoll: AbortController | null = null
 let jobAbort: AbortController | null = null
 let runEpoch = 0
 let analyzeAbort: AbortController | null = null
+let coverAbort: AbortController | null = null
 let visionAbort: AbortController | null = null
 let generateZhAbort: AbortController | null = null
 let generateEnAbort: AbortController | null = null
@@ -235,6 +259,14 @@ export interface LinkWorkflowState {
   runVision: () => Promise<void>
   runTranslate: () => Promise<void>
   runAnalyze: () => Promise<void>
+  runCover: () => Promise<void>
+  selectCoverTitle: (index: number) => void
+  updateCoverLine: (index: number, text: string) => void
+  addCoverLine: (role: 'subtitle' | 'series' | 'badge') => void
+  removeCoverLine: (index: number) => void
+  resetCoverLinesFromSource: () => void
+  restoreOriginalCover: () => void
+  confirmCover: () => void
   confirmAnalysis: () => Promise<void>
   updateGenerationConfig: (patch: Partial<GenerationConfig>) => void
   generateSample: (language?: LinkImageLanguage) => Promise<void>
@@ -289,6 +321,8 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     jobAbort = null
     analyzeAbort?.abort()
     analyzeAbort = null
+    coverAbort?.abort()
+    coverAbort = null
     visionAbort?.abort()
     visionAbort = null
     generateZhAbort?.abort()
@@ -363,6 +397,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     const drafts = await buildImagePlans({
       source: draft.source,
       images: draft.noteContent.images,
+      authorTerms: draft.authorTerms,
       signal: input.signal,
       onProgress: input.onProgress,
     })
@@ -370,6 +405,99 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     if (get().draft.id !== input.draftId) return plans
     set((state) => ({ draft: { ...state.draft, imagePlan: plans, updatedAt: nowIso() } }))
     return plans
+  }
+
+  const checkGeneratedImage = async (input: {
+    dataUrl: string
+    source: LinkSource
+    plan: LinkImagePlan
+    authorTerms: string[]
+    signature: string
+    signal?: AbortSignal
+  }): Promise<{ check: TextVerifyResult | null; hits: string[]; unexpected: string[]; warning: string | null }> => {
+    try {
+      const expected = stripAuthorLines(input.plan.textLines, input.source.author, input.authorTerms)
+      const check = await verifyImageText({ dataUrl: input.dataUrl, expectedLines: expected, signal: input.signal })
+      const hits = findForeignAuthorHits(check.extra, input.signature ? [input.signature] : [], input.authorTerms)
+      const unexpected = findUnexpectedText(check.extra, input.signature ? [input.signature] : [])
+      return { check, hits, unexpected, warning: null }
+    } catch (error) {
+      if (isAbort(error)) throw error
+      // 校对不可用时保持放行，只记一条警告。
+      return { check: null, hits: [], unexpected: [], warning: `生成图文字校对失败：${messageOf(error)}` }
+    }
+  }
+
+  /** 生成一张图并校验署名；命中第三方署名时自动重试一次，第二次不带参考图。 */
+  const generateCheckedImage = async (input: {
+    source: LinkSource
+    plan: LinkImagePlan
+    config: GenerationConfig
+    language?: LinkImageLanguage
+    title?: string
+    authorTerms?: string[]
+    variant?: 'page' | 'cover'
+    useReference?: boolean
+    referenceDataUrl?: string
+    signal?: AbortSignal
+    onPartial?: (dataUrl: string) => void
+  }): Promise<{
+    result: Awaited<ReturnType<typeof generateLinkImage>>
+    check: TextVerifyResult | null
+    warning: string | null
+  }> => {
+    const terms = input.authorTerms ?? []
+    let warning: string | null = null
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const result = await generateLinkImage({
+        source: input.source,
+        plan: input.plan,
+        config: input.config,
+        language: input.language,
+        title: input.title,
+        authorTerms: terms,
+        variant: input.variant,
+        useReference: input.useReference,
+        // 重试时去掉参考图，避免继续复刻原图上的署名和水印。
+        referenceDataUrl: attempt === 0 ? input.referenceDataUrl : undefined,
+        signal: input.signal,
+        onPartial: input.onPartial,
+      })
+      const checked = await checkGeneratedImage({
+        dataUrl: result.dataUrl,
+        source: input.source,
+        plan: input.plan,
+        authorTerms: terms,
+        signature: input.config.signature,
+        signal: input.signal,
+      })
+      if (checked.warning) warning = checked.warning
+      if (checked.hits.length > 0) {
+        if (attempt === 1) {
+          throw new AppError({
+            kind: 'validation',
+            message: `生成图出现第三方署名（${checked.hits.join('、')}），已自动重试 1 次仍失败`,
+          })
+        }
+        continue
+      }
+      // 封面不允许插画内出现标签/标注/漂浮数字；重试一次（第二次不带参考图）仍存在就失败。
+      const cover = (input.variant ?? 'page') === 'cover'
+      if (cover && checked.unexpected.length > 0) {
+        if (attempt === 1) {
+          throw new AppError({
+            kind: 'validation',
+            message: `封面插画里出现多余文字（${checked.unexpected.slice(0, 4).join('、')}），已自动重试 1 次仍存在`,
+          })
+        }
+        continue
+      }
+      if (!cover && checked.unexpected.length > 0) {
+        warning = `第 ${input.plan.index + 1} 张出现多余文字：${checked.unexpected.slice(0, 3).join('、')}`
+      }
+      return { result, check: checked.check, warning }
+    }
+    throw new AppError({ kind: 'validation', message: '生成图文字校验失败' })
   }
 
   const applySnapshot = (snapshot: LinkJobSnapshot): void => {
@@ -460,6 +588,18 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       const projectId = hit?.id ?? current.id
       const createdAt = hit?.draft.createdAt ?? current.createdAt
       const projectName = hit?.draft.projectName || current.projectName
+      // 源笔记的标题/正文/标签里常带「作者：@xxx」，抓取时就清掉。
+      const initialTerms = collectAuthorTerms({
+        author: source.author,
+        authorId: source.authorId,
+        texts: [source.title, source.caption, ...source.tags],
+      })
+      const cleanSource: LinkSource = {
+        ...source,
+        title: scrubAuthorText(source.title, initialTerms),
+        caption: scrubAuthorText(source.caption, initialTerms),
+        tags: source.tags.map((tag) => scrubAuthorText(tag, initialTerms)).filter(Boolean),
+      }
       set((state) => ({
         draft: {
           ...state.draft,
@@ -467,11 +607,16 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           projectName,
           platform: source.platform,
           createdAt,
-          source,
+          source: cleanSource,
+          authorTerms: initialTerms,
           warnings: result.warnings.slice(),
           contentVersion,
           analysis: null,
           noteContent: null,
+          coverBrief: null,
+          coverVersion: '',
+          confirmedCoverVersion: '',
+          coverSource: null,
           noteVisionVersion: '',
           imagePlan: [],
           enImagePlan: [],
@@ -672,7 +817,15 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set({ selected: 'review', statusMessage: '文案已就绪，请确认后再生成', error: null })
         return
       }
-      // 已确认但还没有样图：生成样图。
+      // 已确认但还没有样图：先生成封面建议，人工选一条后才能生成样图。
+      if (!current.coverBrief) {
+        await get().runCover()
+        return
+      }
+      if (!isCoverConfirmed(current)) {
+        set({ selected: 'cover', statusMessage: '封面标题已生成，选一条并确认', error: null })
+        return
+      }
       if (!hasSampleImage(current)) {
         await get().generateSample()
         return
@@ -700,6 +853,8 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         jobAbort = null
         analyzeAbort?.abort()
         analyzeAbort = null
+        coverAbort?.abort()
+        coverAbort = null
         visionAbort?.abort()
         visionAbort = null
         generateZhAbort?.abort()
@@ -744,7 +899,13 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       const englishNode = id === 'translate' || id === 'en-sample' || id === 'en-batch' || id === 'en-preview'
       if (get().pipelineRunning || get().restoring) return
       const sharedNode =
-        id === 'link' || id === 'login' || id === 'content' || id === 'clean' || id === 'vision' || id === 'analyze'
+        id === 'link' ||
+        id === 'login' ||
+        id === 'content' ||
+        id === 'clean' ||
+        id === 'vision' ||
+        id === 'analyze' ||
+        id === 'cover'
       const busy = sharedNode ? get().runningZh || get().runningEn : englishNode ? get().runningEn : get().runningZh
       if (busy) return
       if (id === 'clean') {
@@ -757,6 +918,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       }
       if (id === 'analyze') {
         void get().runAnalyze()
+        return
+      }
+      if (id === 'cover') {
+        void get().runCover()
         return
       }
       if (id === 'translate') {
@@ -1063,6 +1228,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           planDrafts = await buildImagePlans({
             source: current.source,
             images: result.images,
+            authorTerms: result.authorTerms,
             signal,
             onProgress: (progress) => {
               set((state) => ({
@@ -1095,6 +1261,11 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           draft: {
             ...state.draft,
             noteContent: content,
+            authorTerms: result.authorTerms,
+            coverBrief: null,
+            coverVersion: '',
+            confirmedCoverVersion: '',
+            coverSource: null,
             noteVisionVersion: state.draft.contentVersion,
             imagePlan: plans,
             enImagePlan: [],
@@ -1223,6 +1394,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           analysis,
           contentVersion,
           analysisVersion: contentVersion,
+          coverBrief: null,
+          coverVersion: '',
+          confirmedCoverVersion: '',
+          coverSource: null,
           sampleCheck: null,
           imagePlan: resetPlanOutputs(state.draft.imagePlan),
           translation: null,
@@ -1254,7 +1429,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           preview: undefined,
           'en-preview': undefined,
         },
-        selected: 'review',
+        selected: 'cover',
         runningZh: false,
         previewOpen: false,
         statusMessage: '分析完成',
@@ -1262,6 +1437,366 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       }))
       await deleteLinkImagesByKinds(draftId, ['sample', 'generated', 'sample-en', 'generated-en'])
       await persistDraft()
+    },
+
+    runCover: async () => {
+      const current = get().draft
+      if (!current.source) {
+        set({ error: '还没有作品信息' })
+        return
+      }
+      if (get().runningZh) {
+        set({ error: '当前任务还在运行，先点「停止」再开始' })
+        return
+      }
+      coverAbort?.abort()
+      coverAbort = new AbortController()
+      const signal = coverAbort.signal
+      const draftId = current.id
+      const epoch = runEpoch
+      // 原封面文字优先取计划里的多行；没有再回退 OCR 文本块。
+      let sourceLines = current.coverSource?.lines.length
+        ? current.coverSource.lines
+        : current.imagePlan[0]?.textLines.length
+          ? current.imagePlan[0].textLines
+          : (current.noteContent?.images[0]?.textBlocks.map((block) => block.text) ?? [])
+      let sourceDescription =
+        current.coverSource?.illustration ||
+        current.imagePlan[0]?.illustration ||
+        current.noteContent?.images[0]?.description ||
+        ''
+      const ocrWarnings: string[] = []
+      set((state) => ({
+        runningZh: true,
+        statusMessage: '生成封面建议',
+        error: null,
+        selected: 'cover',
+        run: { ...state.run, cover: runEntry('running', 'brief') },
+      }))
+      try {
+        // 抖音这类封面不在 imageUrls 里：单独下载封面做一次 OCR，并按 contentVersion 缓存。
+        if (needsCoverOcr(current) && current.source.coverUrl) {
+          set((state) => ({
+            run: { ...state.run, cover: runEntry('running', 'ocr') },
+            statusMessage: '识别原封面',
+          }))
+          try {
+            const blob = await fetchLinkImage(current.source.coverUrl, signal)
+            const dataUrl = await blobToDataUrl(blob)
+            const ocr = await parseLinkCoverImage({ source: current.source, image: dataUrl, signal })
+            ocrWarnings.push(...ocr.warnings)
+            if (ocr.lines.length > 0 || ocr.description) {
+              sourceLines = ocr.lines.length > 0 ? ocr.lines : sourceLines
+              sourceDescription = ocr.description || sourceDescription
+              const coverSource = {
+                lines: sourceLines,
+                illustration: sourceDescription,
+                ocrVersion: current.contentVersion,
+                ocrSourceUrl: current.source.coverUrl,
+              }
+              set((state) => ({
+                draft: { ...state.draft, coverSource, updatedAt: nowIso() },
+                run: { ...state.run, cover: runEntry('running', 'brief') },
+                statusMessage: '生成封面建议',
+              }))
+              // OCR 成功立刻落库，brief 失败或刷新后不会重复识别。
+              await persistDraft()
+            } else {
+              ocrWarnings.push('原封面没有识别出文字，沿用现有封面文案')
+            }
+          } catch (error) {
+            if (isAbort(error)) throw error
+            ocrWarnings.push(`原封面识别失败，沿用现有封面文案：${messageOf(error)}`)
+          }
+          if (!isCurrentRun(epoch, draftId)) return
+        } else if (!current.coverSource && (sourceLines.length > 0 || sourceDescription)) {
+          // 小红书等封面已在逐图 OCR 里：留一份快照，方便后续恢复。
+          set((state) => ({
+            draft: {
+              ...state.draft,
+              coverSource: { lines: sourceLines, illustration: sourceDescription },
+              updatedAt: nowIso(),
+            },
+          }))
+        }
+        const paragraphs = (current.noteContent?.segments ?? [])
+          .filter((segment) => segment.selected)
+          .map((segment) => segment.text)
+        // 条数和标题都只认正文里的真实文字：数不出来就不给数字，标题必须引用事实现。
+        const sourceTexts = [
+          ...(current.noteContent?.segments.map((segment) => segment.text) ?? []),
+          ...(current.noteContent?.images.flatMap((image) => image.textBlocks.map((block) => block.text)) ?? []),
+          ...current.imagePlan.flatMap((plan) => plan.textLines),
+        ]
+        const episodeCount = countEpisodeFacts(sourceTexts)
+        const facts = extractFacts(sourceTexts)
+        const brief = await buildCoverBrief({
+          source: current.source,
+          summary: current.analysis?.summary,
+          paragraphs,
+          coverText: sourceLines,
+          coverDescription: sourceDescription,
+          episodeCount,
+          facts,
+          signal,
+          onProgress: (progress) => {
+            set((state) => ({
+              run: {
+                ...state.run,
+                cover: runEntry('running', 'brief', {
+                  detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
+                  startedAt: state.run.cover?.startedAt ?? Date.now(),
+                }),
+              },
+              statusMessage: `封面建议 · 已接收 ${progress.contentChars} 字`,
+            }))
+          },
+        })
+        if (!isCurrentRun(epoch, draftId)) return
+        // 候选标题里的「6个」「第5条」也要过一遍校验，模型编的会被删掉；剩下的必须能对上真实素材。
+        const titles = groundCoverTitles(sanitizeCandidateTitles(brief.titles, episodeCount), facts)
+        const effectiveTitles = titles.length > 0 ? titles : brief.titles
+        const selectedTitle = effectiveTitles[brief.selectedTitle] ?? effectiveTitles[0] ?? ''
+        const merged = {
+          ...brief,
+          titles: effectiveTitles,
+          selectedTitle: Math.min(brief.selectedTitle, effectiveTitles.length - 1),
+          coverLines: mergeCoverLines(brief.coverLines, sourceLines, selectedTitle, episodeCount),
+        }
+        const coverVersion = coverVersionOf(merged)
+        set((state) => ({
+          draft: {
+            ...state.draft,
+            coverBrief: merged,
+            coverVersion,
+            confirmedCoverVersion: '',
+            warnings: [...new Set([...state.draft.warnings, ...ocrWarnings])].slice(0, 20),
+            updatedAt: nowIso(),
+          },
+          run: { ...state.run, cover: runEntry('waiting', 'select') },
+          statusMessage: '封面标题已生成，选一条再确认',
+          runningZh: false,
+          error: null,
+        }))
+        await persistDraft()
+      } catch (error) {
+        if (!isCurrentRun(epoch, draftId)) return
+        if (isAbort(error)) {
+          set((state) => ({
+            runningZh: false,
+            statusMessage: '已停止',
+            run: { ...state.run, cover: runEntry('aborted', 'brief') },
+          }))
+          return
+        }
+        const message = messageOf(error)
+        set((state) => ({
+          runningZh: false,
+          statusMessage: message,
+          error: message,
+          run: { ...state.run, cover: runEntry('error', 'brief', { error: message }) },
+        }))
+      }
+    },
+
+    selectCoverTitle: (index) => {
+      const current = get().draft
+      const brief = current.coverBrief
+      if (!brief) return
+      const selectedTitle = Math.min(Math.max(0, Math.trunc(index)), brief.titles.length - 1)
+      const title = brief.titles[selectedTitle] ?? brief.titles[0] ?? ''
+      const lines = brief.coverLines.slice()
+      const titleIndex = lines.findIndex((line) => line.role === 'title')
+      const currentTitleLine = titleIndex >= 0 ? lines[titleIndex] : undefined
+      if (currentTitleLine) lines[titleIndex] = { ...currentTitleLine, text: title }
+      else lines.unshift({ role: 'title', text: title, fromSource: false })
+      const next = { ...brief, selectedTitle, coverLines: lines.slice(0, 4), coverLine: title }
+      set((state) => ({
+        draft: {
+          ...state.draft,
+          coverBrief: next,
+          coverVersion: coverVersionOf(next),
+          // 换标题等于换版本，确认需要重做。
+          confirmedCoverVersion: '',
+          updatedAt: nowIso(),
+        },
+        error: null,
+      }))
+    },
+
+    updateCoverLine: (index, text) => {
+      const current = get().draft
+      const brief = current.coverBrief
+      if (!brief) return
+      const lines = brief.coverLines.map((line, itemIndex) =>
+        itemIndex === index ? { ...line, text: text.slice(0, 40), fromSource: false } : line,
+      )
+      const next = { ...brief, coverLines: lines, coverLine: lines[0]?.text ?? brief.coverLine }
+      set((state) => ({
+        draft: {
+          ...state.draft,
+          coverBrief: next,
+          coverVersion: coverVersionOf(next),
+          confirmedCoverVersion: '',
+          updatedAt: nowIso(),
+        },
+        error: null,
+      }))
+    },
+
+    addCoverLine: (role) => {
+      const current = get().draft
+      const brief = current.coverBrief
+      if (!brief || brief.coverLines.length >= 4) return
+      const next = {
+        ...brief,
+        coverLines: [...brief.coverLines, { role, text: '', fromSource: false }],
+      }
+      set((state) => ({
+        draft: {
+          ...state.draft,
+          coverBrief: next,
+          coverVersion: coverVersionOf(next),
+          confirmedCoverVersion: '',
+          updatedAt: nowIso(),
+        },
+        error: null,
+      }))
+    },
+
+    removeCoverLine: (index) => {
+      const current = get().draft
+      const brief = current.coverBrief
+      if (!brief || brief.coverLines.length <= 1) return
+      const lines = brief.coverLines.filter((_, itemIndex) => itemIndex !== index)
+      const next = { ...brief, coverLines: lines, coverLine: lines[0]?.text ?? brief.coverLine }
+      set((state) => ({
+        draft: {
+          ...state.draft,
+          coverBrief: next,
+          coverVersion: coverVersionOf(next),
+          confirmedCoverVersion: '',
+          updatedAt: nowIso(),
+        },
+        error: null,
+      }))
+    },
+
+    resetCoverLinesFromSource: () => {
+      const current = get().draft
+      const brief = current.coverBrief
+      const source = current.coverSource
+      if (!brief || !source) return
+      const title = brief.titles[brief.selectedTitle] ?? brief.titles[0] ?? ''
+      const lines = mergeCoverLines([], source.lines, title)
+      const next = { ...brief, coverLines: lines, coverLine: lines[0]?.text ?? brief.coverLine }
+      set((state) => ({
+        draft: {
+          ...state.draft,
+          coverBrief: next,
+          coverVersion: coverVersionOf(next),
+          confirmedCoverVersion: '',
+          updatedAt: nowIso(),
+        },
+        error: null,
+      }))
+    },
+
+    restoreOriginalCover: () => {
+      const current = get().draft
+      const source = current.coverSource
+      if (!source) {
+        set({ error: '还没有原封面快照' })
+        return
+      }
+      const plans = current.imagePlan.map((plan) =>
+        plan.index === 0
+          ? {
+              ...plan,
+              textLines: source.lines.slice(),
+              illustration: source.illustration,
+              imageId: null,
+              status: 'idle' as const,
+            }
+          : plan,
+      )
+      set((state) => ({
+        draft: {
+          ...state.draft,
+          imagePlan: plans,
+          confirmedCoverVersion: '',
+          sampleVersion: '',
+          confirmedSampleVersion: '',
+          sampleCheck: null,
+          updatedAt: nowIso(),
+        },
+        run: { ...state.run, cover: undefined, sample: undefined, batch: undefined },
+        error: null,
+        statusMessage: '已恢复原封面文案',
+      }))
+      void persistDraft()
+    },
+
+    confirmCover: () => {
+      const current = get().draft
+      const brief = current.coverBrief
+      if (!brief) {
+        set({ error: '还没有封面标题，先生成一次' })
+        return
+      }
+      const coverVersion = coverVersionOf(brief)
+      if (!coverVersion) {
+        set({ error: '封面标题为空，请重新生成' })
+        return
+      }
+      const title = brief.titles[brief.selectedTitle] ?? brief.titles[0] ?? ''
+      const textLines = brief.coverLines
+        .map((line) => line.text.trim())
+        .filter(Boolean)
+        .slice(0, 4)
+      if (textLines.length === 0) textLines.push(brief.coverLine || title)
+      // 覆盖前留一份原封面快照，之后可以随时恢复。
+      const coverSource =
+        current.coverSource ??
+        (current.imagePlan[0]
+          ? { lines: current.imagePlan[0].textLines.slice(), illustration: current.imagePlan[0].illustration }
+          : null)
+      // 封面占用第 1 张：样图直接生成它，批量会跳过已确认的槽位。
+      const plans = current.imagePlan.map((plan) =>
+        plan.index === 0
+          ? {
+              ...plan,
+              illustration: brief.coverVisual || plan.illustration,
+              textLines: textLines.filter(Boolean),
+              imageId: null,
+              status: 'idle' as const,
+            }
+          : plan,
+      )
+      set((state) => ({
+        draft: {
+          ...state.draft,
+          coverBrief: brief,
+          coverVersion,
+          confirmedCoverVersion: coverVersion,
+          coverSource,
+          imagePlan: plans,
+          sampleVersion: '',
+          confirmedSampleVersion: '',
+          sampleCheck: null,
+          updatedAt: nowIso(),
+        },
+        run: {
+          ...state.run,
+          cover: doneRun('select'),
+          review: undefined,
+          sample: undefined,
+          batch: undefined,
+        },
+        error: null,
+        statusMessage: '封面已确认，可以生成样图',
+      }))
+      void persistDraft()
     },
 
     confirmAnalysis: async () => {
@@ -1337,6 +1872,8 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           noteContent: { segments: current.noteContent.segments },
           plans,
           analysis: current.analysis,
+          authorTerms: current.authorTerms,
+          sourceTitle: current.coverBrief?.titles[current.coverBrief.selectedTitle] || undefined,
           signal,
           onProgress: (progress) => {
             set((state) => ({
@@ -1405,6 +1942,8 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       if (
         next.styleNote === current.generationConfig.styleNote &&
         next.useReference === current.generationConfig.useReference &&
+        next.coverUseReference === current.generationConfig.coverUseReference &&
+        next.signature === current.generationConfig.signature &&
         next.size === current.generationConfig.size
       ) {
         return
@@ -1462,8 +2001,13 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set({ error: '先完成图片解析' })
         return
       }
+      const source = current.source
       if (!current.confirmedVersion) {
         set({ error: '先在人工确认节点确认文案' })
+        return
+      }
+      if (!english && !isCoverConfirmed(current)) {
+        set({ error: '先在封面节点选一条标题并确认', selected: 'cover' })
         return
       }
       if (english && (!current.translation || hasStaleTranslation(current))) {
@@ -1548,22 +2092,63 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             ? { ...state.run, 'en-sample': runEntry('running', 'generate', { done: 0, total: 1 }) }
             : { ...state.run, sample: runEntry('running', 'generate', { done: 0, total: 1 }) },
         }))
-        const result = await generateLinkImage({
-          source: current.source,
-          plan: samplePlan,
-          config: get().draft.generationConfig,
-          language,
-          title: english ? get().draft.translation?.title : undefined,
-          referenceDataUrl: get().images[samplePlan.index],
-          signal,
-          onPartial: (dataUrl) => {
-            set((state) =>
-              english
-                ? { generatedPartialEn: { ...state.generatedPartialEn, [samplePlan.index]: dataUrl } }
-                : { generatedPartial: { ...state.generatedPartial, [samplePlan.index]: dataUrl } },
-            )
-          },
-        })
+        let sampleCheck: TextVerifyResult | null = null
+        const warnings = [...current.warnings]
+        // 抖音等平台的封面不在 imageUrls 里，参考图单独从 coverUrl 补一次。
+        let sampleReference = get().images[samplePlan.index]
+        if (!english && !sampleReference) {
+          const coverUrl = get().draft.source?.coverUrl
+          if (coverUrl) {
+            try {
+              sampleReference = await blobToDataUrl(await fetchLinkImage(coverUrl, signal))
+            } catch {
+              warnings.push('原封面参考图下载失败，已改用纯文生图')
+            }
+          }
+        }
+        const checked = await (async () => {
+          try {
+            return await generateCheckedImage({
+              source,
+              plan: samplePlan,
+              config: get().draft.generationConfig,
+              language,
+              // 中文样图就是封面：用选中的标题和封面版式，并默认带原封面参考图。
+              title: english
+                ? get().draft.translation?.title
+                : (current.coverBrief?.titles[current.coverBrief.selectedTitle] ?? undefined),
+              authorTerms: current.authorTerms,
+              variant: english ? 'page' : 'cover',
+              useReference: english ? undefined : get().draft.generationConfig.coverUseReference,
+              referenceDataUrl: sampleReference,
+              signal,
+              onPartial: (dataUrl) => {
+                set((state) =>
+                  english
+                    ? { generatedPartialEn: { ...state.generatedPartialEn, [samplePlan.index]: dataUrl } }
+                    : { generatedPartial: { ...state.generatedPartial, [samplePlan.index]: dataUrl } },
+                )
+              },
+            })
+          } catch (error) {
+            if (isAbort(error)) {
+              set((state) => ({
+                ...(english
+                  ? { runningEn: false, enStatusMessage: '已停止', generatedPartialEn: {} }
+                  : { runningZh: false, statusMessage: '已停止', generatedPartial: {} }),
+                run: english
+                  ? { ...state.run, 'en-sample': runEntry('aborted', 'generate') }
+                  : { ...state.run, sample: runEntry('aborted', 'generate') },
+              }))
+              return null
+            }
+            throw error
+          }
+        })()
+        if (!checked) return
+        if (checked.warning) warnings.push(checked.warning)
+        sampleCheck = checked.check
+        const result = checked.result
         if (!isCurrentRun(epoch, draftId)) return
         const saved = await putLinkImageDataUrl({
           draftId,
@@ -1576,46 +2161,6 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         const nextPlans = plans.map((plan) =>
           plan.index === samplePlan.index ? { ...plan, imageId: saved.id, status: 'sample' as const } : plan,
         )
-        set((state) => ({
-          ...(english ? { enStatusMessage: '校对英文样图文字' } : { statusMessage: '校对样图文字' }),
-          run: english
-            ? {
-                ...state.run,
-                'en-sample': runEntry('running', 'generate', {
-                  detail: '逐字校对中',
-                  startedAt: state.run['en-sample']?.startedAt ?? Date.now(),
-                }),
-              }
-            : {
-                ...state.run,
-                sample: runEntry('running', 'generate', {
-                  detail: '逐字校对中',
-                  startedAt: state.run.sample?.startedAt ?? Date.now(),
-                }),
-              },
-        }))
-        let sampleCheck: TextVerifyResult | null = null
-        const warnings = [...current.warnings]
-        try {
-          sampleCheck = await verifyImageText({
-            dataUrl: result.dataUrl,
-            expectedLines: samplePlan.textLines,
-            signal,
-          })
-        } catch (error) {
-          if (isAbort(error)) {
-            set((state) => ({
-              ...(english
-                ? { runningEn: false, enStatusMessage: '已停止', generatedPartialEn: {} }
-                : { runningZh: false, statusMessage: '已停止', generatedPartial: {} }),
-              run: english
-                ? { ...state.run, 'en-sample': runEntry('aborted', 'generate') }
-                : { ...state.run, sample: runEntry('aborted', 'generate') },
-            }))
-            return
-          }
-          warnings.push(`样图文字校对失败：${messageOf(error)}`)
-        }
         const sampleVersion = sampleVersionOf({
           analysisVersion: current.analysisVersion,
           config: get().draft.generationConfig,
@@ -1698,12 +2243,21 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
                 enImagePlan: state.draft.enImagePlan.map((item) =>
                   item.status === 'generating' ? { ...item, status: 'error' as const } : item,
                 ),
+                // 失败时显式清版本，避免旧样图的确认继续放行批量生成。
+                enSampleVersion: '',
+                confirmedEnSampleVersion: '',
+                enSampleCheck: null,
+                warnings: [...new Set([...state.draft.warnings, message])].slice(0, 20),
               }
             : {
                 ...state.draft,
                 imagePlan: state.draft.imagePlan.map((item) =>
                   item.status === 'generating' ? { ...item, status: 'error' as const } : item,
                 ),
+                sampleVersion: '',
+                confirmedSampleVersion: '',
+                sampleCheck: null,
+                warnings: [...new Set([...state.draft.warnings, message])].slice(0, 20),
               },
           run: english
             ? { ...state.run, 'en-sample': runEntry('error', 'generate', { error: message }) }
@@ -1827,12 +2381,13 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
                 },
           }))
           try {
-            const result = await generateLinkImage({
+            const checked = await generateCheckedImage({
               source,
               plan,
               config,
               language,
               title: english ? get().draft.translation?.title : undefined,
+              authorTerms: get().draft.authorTerms,
               referenceDataUrl: get().images[plan.index],
               signal,
               onPartial: (dataUrl) => {
@@ -1843,6 +2398,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
                 )
               },
             })
+            const result = checked.result
             if (!isCurrentRun(epoch, draftId)) return
             const saved = await putLinkImageDataUrl({
               draftId,
@@ -1994,7 +2550,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       const draftId = current.id
       const epoch = runEpoch
       const english = language === 'en'
-      if (!current.source) return
+      if (!current.source) {
+        set({ error: '还没有作品信息，先抓取链接' })
+        return
+      }
       if (english ? get().runningEn : get().runningZh) {
         set(
           english
@@ -2007,27 +2566,42 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set(english ? { enError: '抓取或恢复还在进行，稍后再重试' } : { error: '抓取或恢复还在进行，稍后再重试' })
         return
       }
+      const plan = plansFor(current, language).find((item) => item.index === index)
+      if (!plan) {
+        set(english ? { enError: '找不到这张图，刷新后再试' } : { error: '找不到这张图，刷新后再试' })
+        return
+      }
+      if (!english) {
+        if (!canGenerateSingleImage(current)) {
+          set({ error: '先在封面节点确认标题，并在人工确认节点确认文案，再单张生成' })
+          return
+        }
+        // 第 0 张是封面槽位，必须走样图链路，避免 page 版式覆盖封面且确认仍有效。
+        if (plan.index === 0) {
+          await get().generateSample('zh')
+          return
+        }
+      }
       const sampleVersion = english ? current.enSampleVersion : current.sampleVersion
       const confirmedSample = english ? current.confirmedEnSampleVersion : current.confirmedSampleVersion
-      if (!confirmedSample || confirmedSample !== sampleVersion) {
-        set(
-          english
-            ? { enError: '英文样图配置已变化，请回到「英文样图」重新确认后再重试' }
-            : { error: '样图配置已变化，请回到「生成样图」重新确认后再重试' },
-        )
-        return
+      if (english) {
+        if (!confirmedSample || confirmedSample !== sampleVersion) {
+          set({ enError: '英文样图配置已变化，请回到「英文样图」重新确认后再重试' })
+          return
+        }
       }
-      const expectedVersion = computeSampleVersion(current, language)
-      if (!expectedVersion || expectedVersion !== sampleVersion) {
-        set(
-          english
-            ? { enError: '英文样图与当前配置不一致，请重新生成并确认样图' }
-            : { error: '样图与当前配置不一致，请重新生成并确认样图' },
-        )
-        return
+      // 已有样图基线时仍校验一致性；没有基线说明用户是在批量前单张看效果。
+      if (sampleVersion) {
+        const expectedVersion = computeSampleVersion(current, language)
+        if (!expectedVersion || expectedVersion !== sampleVersion) {
+          set(
+            english
+              ? { enError: '英文样图与当前配置不一致，请重新生成并确认样图' }
+              : { error: '样图与当前配置不一致，请重新生成并确认样图' },
+          )
+          return
+        }
       }
-      const plan = plansFor(current, language).find((item) => item.index === index)
-      if (!plan) return
       const controller = new AbortController()
       if (english) {
         generateEnAbort?.abort()
@@ -2048,12 +2622,13 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           : { ...state.run, batch: runEntry('running', 'generate', { done: 0, total: 1 }) },
       }))
       try {
-        const result = await generateLinkImage({
+        const checked = await generateCheckedImage({
           source: current.source,
           plan,
           config,
           language,
           title: english ? get().draft.translation?.title : undefined,
+          authorTerms: current.authorTerms,
           referenceDataUrl: get().images[index],
           signal,
           onPartial: (dataUrl) => {
@@ -2064,6 +2639,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             )
           },
         })
+        const result = checked.result
         if (!isCurrentRun(epoch, draftId)) return
         const saved = await putLinkImageDataUrl({
           draftId,

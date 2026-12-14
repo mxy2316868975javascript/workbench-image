@@ -1,6 +1,6 @@
 /** 样图版本：把生成配置和图片计划压成一个可比较的字符串。 */
 import type { LinkImageLanguage } from './generate.ts'
-import type { GenerationConfig, LinkDraft, LinkImagePlan } from './types'
+import type { GenerationConfig, LinkCoverBrief, LinkDraft, LinkImagePlan } from './types'
 
 /** 轻量 FNV-1a，用来给生成配置和计划做版本号。 */
 function configHash(input: unknown): string {
@@ -49,4 +49,20 @@ export function isSampleVersionStale(draft: LinkDraft, language: LinkImageLangua
   if (!version) return false
   const expected = computeSampleVersion(draft, language)
   return !expected || expected !== version
+}
+
+/** 封面建议版本：切换标题也算新版本，确认后才能生成样图。 */
+export function coverVersionOf(brief: LinkCoverBrief | null): string {
+  if (!brief || brief.titles.length === 0) return ''
+  return `c1-${configHash({
+    titles: brief.titles,
+    coverLine: brief.coverLine,
+    coverLines: brief.coverLines,
+    coverVisual: brief.coverVisual,
+    hook: brief.hook,
+    caption: brief.caption,
+    cta: brief.cta,
+    tags: brief.tags,
+    selectedTitle: brief.selectedTitle,
+  })}`
 }

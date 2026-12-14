@@ -172,7 +172,7 @@ test('english delivery and markdown use the translation', () => {
 
   const markdown = buildMarkdown(translated, 'en')
   assert.ok(markdown.includes('# A generation, a punchline'))
-  assert.ok(markdown.includes('- Author: 豚个自在'))
+  assert.ok(!markdown.includes('- Author: 豚个自在'))
   assert.ok(markdown.includes('- URL: https://xhslink.com/o/1'))
   assert.ok(markdown.includes('- Published: 2026-10-14T13:19:18.000Z'))
   assert.ok(markdown.includes('Tags: pun'))
@@ -181,4 +181,34 @@ test('english delivery and markdown use the translation', () => {
   assert.ok(markdown.includes('## Insights'))
   assert.ok(markdown.includes('The images are the riddle'))
   assert.ok(markdown.includes('generated-en-1.png'))
+})
+
+test('delivery keeps cover lines and renders them in markdown', () => {
+  const base = draft()
+  const withCover = {
+    ...base,
+    coverBrief: {
+      titles: ['50个反常识冷知识', '备选二', '备选三'],
+      coverLine: '50个反常识冷知识',
+      coverLines: [
+        { role: 'title', text: '50个反常识冷知识', fromSource: false },
+        { role: 'series', text: '500个生活冷知识', fromSource: true },
+        { role: 'badge', text: '第一集', fromSource: true },
+      ],
+      coverVisual: '章鱼、键盘、熊猫、橘子',
+      hook: '',
+      caption: [],
+      cta: '',
+      tags: ['冷知识'],
+      selectedTitle: 0,
+    },
+  }
+  const delivery = buildDelivery(withCover, 'zh')
+  assert.equal(delivery.title, '50个反常识冷知识')
+  assert.deepEqual(delivery.coverLines, ['50个反常识冷知识', '500个生活冷知识', '第一集'])
+
+  const markdown = buildMarkdown(withCover, 'zh')
+  assert.ok(markdown.includes('## 封面文案'))
+  assert.ok(markdown.includes('500个生活冷知识'))
+  assert.ok(markdown.includes('第一集'))
 })

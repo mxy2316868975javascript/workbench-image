@@ -56,6 +56,8 @@ export interface ManifestInput {
   author: string
   platform: string
   url: string
+  tags?: string[]
+  coverLines?: string[]
   images: string[]
   missing: number[]
   imagesEn?: string[]
@@ -73,6 +75,8 @@ export function buildManifest(input: ManifestInput): Record<string, unknown> {
     author: input.author,
     platform: input.platform,
     url: input.url,
+    tags: input.tags ?? [],
+    coverLines: input.coverLines ?? [],
     images: input.images,
     missing: input.missing,
     ...(input.imagesEn ? { imagesEn: input.imagesEn } : {}),

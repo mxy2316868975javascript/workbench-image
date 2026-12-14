@@ -9,7 +9,7 @@
 - Vite 7 + React 19 + TypeScript 6 + Tailwind CSS 4
 - Zustand：主题、弹窗、toast、模型调用活动
 - Hash 路由：`/` 首页、`/characters` 角色卡、`/links` 链接拆解、`*` 404；旧 `/image`、`/lab` 重定向到首页
-- React Flow：`/links` 用固定节点图展示链接解析、中英生成与导出的 14 个节点
+- React Flow：`/links` 用固定节点图展示链接解析、封面标题、中英生成与导出的 15 个节点
 - env 端点：图片、文本的 baseUrl / model 来自 `.env`，页面只读
 - OpenAI 兼容客户端：`/chat/completions`、`/images/generations` 与 `/images/edits` 流式、非 SSE 兜底、取消与超时；支持参考图、seed、负向词
 - IndexedDB v12：角色卡、角色图片 Blob、生成历史、每日用量、链接拆解记录与图片 Blob；v6 起会幂等补齐历史库缺失的表和索引，v10 / v12 删除已下线模块的遗留表

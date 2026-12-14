@@ -20,7 +20,13 @@ export interface LinkDelivery {
   platformCode: string
   url: string
   publishedAt: string
+  /** 正文首句钩子 */
+  hook: string
+  /** 封面上实际绘制的文字行 */
+  coverLines: string[]
   paragraphs: string[]
+  /** 结尾引导 */
+  cta: string
   tags: string[]
   summary: string
   insights: string[]
@@ -80,7 +86,10 @@ export function buildDelivery(
       platformCode,
       url: source?.url ?? '',
       publishedAt: source?.publishedAt ?? '',
+      hook: '',
+      coverLines: [],
       paragraphs,
+      cta: '',
       tags: translation?.tags ?? [],
       summary: translation?.summary ?? '',
       insights: translation?.insights ?? [],
@@ -94,21 +103,31 @@ export function buildDelivery(
       .filter((segment) => segment.selected)
       .map((segment) => segment.text.trim())
       .filter(Boolean) ?? []
-  const captionParagraphs = source?.caption
-    ? source.caption
-        .split(/\n+/)
-        .map((line) => line.trim())
-        .filter(Boolean)
-    : []
+  // 说明文案优先用清洗后的版本；没有再退回原来的 caption。
+  const captionParagraphs = (draft.noteContent?.caption.cleaned || source?.caption || '')
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const coverBrief = draft.coverBrief
+  const coverTitle = coverBrief?.titles[coverBrief.selectedTitle] ?? coverBrief?.titles[0] ?? ''
+  // 有自动正文就用自动正文，否则回退到 OCR 段落和清洗后的说明文案。
+  const paragraphs = coverBrief?.caption.length
+    ? coverBrief.caption
+    : segments.length > 0
+      ? segments
+      : captionParagraphs
   return {
-    title: source?.title ?? '',
+    title: coverTitle || source?.title || '',
     author: source?.author ?? '',
     platform,
     platformCode,
     url: source?.url ?? '',
     publishedAt: source?.publishedAt ?? '',
-    paragraphs: segments.length > 0 ? segments : captionParagraphs,
-    tags: source?.tags ?? [],
+    hook: coverBrief?.hook ?? '',
+    coverLines: coverBrief?.coverLines.map((line) => line.text).filter(Boolean) ?? [],
+    paragraphs,
+    cta: coverBrief?.cta ?? '',
+    tags: coverBrief?.tags.length ? coverBrief.tags : (source?.tags ?? []),
     summary: draft.analysis?.summary ?? '',
     insights: draft.analysis?.insights ?? [],
     images: deliveryImages(images, plan, 'zh', options.generatedIndexes),
@@ -119,16 +138,22 @@ export function buildDelivery(
 function buildChineseMarkdown(delivery: LinkDelivery): string {
   const lines: string[] = [`# ${delivery.title || '链接拆解结果'}`, '']
 
-  if (delivery.author) lines.push(`- 作者：${delivery.author}`)
   if (delivery.url) lines.push(`- 链接：${delivery.url}`)
   if (delivery.publishedAt) lines.push(`- 发布：${delivery.publishedAt}`)
   if (delivery.tags.length > 0) lines.push(`- 标签：${delivery.tags.join('、')}`)
   if (delivery.warnings.length > 0) lines.push('', `> ${delivery.warnings.join('；')}`)
 
-  if (delivery.paragraphs.length > 0) {
-    lines.push('', '## 正文', '')
-    for (const paragraph of delivery.paragraphs) lines.push(paragraph, '')
+  if (delivery.coverLines.length > 0) {
+    lines.push('', '## 封面文案', '')
+    for (const line of delivery.coverLines) lines.push(`- ${line}`)
   }
+
+  const body = delivery.hook ? [delivery.hook, ...delivery.paragraphs] : delivery.paragraphs
+  if (body.length > 0) {
+    lines.push('', '## 正文', '')
+    for (const paragraph of body) lines.push(paragraph, '')
+  }
+  if (delivery.cta) lines.push(delivery.cta, '')
   if (delivery.summary) lines.push('## 摘要', '', delivery.summary, '')
   if (delivery.insights.length > 0) {
     lines.push('## 观察', '')
@@ -146,10 +171,9 @@ function buildChineseMarkdown(delivery: LinkDelivery): string {
 
 function buildEnglishMarkdownFrom(delivery: LinkDelivery): string {
   const lines: string[] = [`# ${delivery.title || 'Untitled'}`, '']
-  if (delivery.author) lines.push(`- Author: ${delivery.author}`)
   if (delivery.url) lines.push(`- URL: ${delivery.url}`)
   if (delivery.publishedAt) lines.push(`- Published: ${delivery.publishedAt}`)
-  if (delivery.author || delivery.url || delivery.publishedAt) lines.push('')
+  if (delivery.url || delivery.publishedAt) lines.push('')
   if (delivery.warnings.length > 0) lines.push(`> ${delivery.warnings.join('; ')}`, '')
   if (delivery.tags.length > 0) lines.push(`Tags: ${delivery.tags.join(', ')}`, '')
   if (delivery.paragraphs.length > 0) {
