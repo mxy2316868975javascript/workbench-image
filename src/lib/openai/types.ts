@@ -14,7 +14,7 @@ export interface StreamOptions {
   signal?: AbortSignal
   /** 等待响应头的超时，默认 30 秒 */
   connectTimeoutMs?: number
-  /** 流中两个数据块之间的最长空闲，默认 60 秒 */
+  /** 流中两个数据块之间的最长空闲，默认 180 秒 */
   idleTimeoutMs?: number
   /** 调用日志里显示的业务名，例如「情绪曲线」。不参与请求。 */
   logLabel?: string

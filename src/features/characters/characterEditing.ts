@@ -11,20 +11,17 @@ export function characterChanges(
     palette: palette.map(({ name, role, hex }) => [name, role, hex]),
   })
   const shots = (draft: CharacterDraft) =>
-    draft.shots.map(
-      ({ purpose, prompt, promptMode, negativePrompt, size, seed, role, referenceIds, candidateCount, view }) => [
-        purpose,
-        prompt,
-        promptMode,
-        negativePrompt,
-        size,
-        seed,
-        role,
-        referenceIds,
-        candidateCount,
-        view,
-      ],
-    )
+    draft.shots.map(({ purpose, prompt, promptMode, negativePrompt, size, seed, role, referenceIds, view }) => [
+      purpose,
+      prompt,
+      promptMode,
+      negativePrompt,
+      size,
+      seed,
+      role,
+      referenceIds,
+      view,
+    ])
   const changes: string[] = []
   if (JSON.stringify(profile(baseline)) !== JSON.stringify(profile(current))) changes.push('角色设定已修改')
   if (JSON.stringify(shots(baseline)) !== JSON.stringify(shots(current))) changes.push('镜头已修改')

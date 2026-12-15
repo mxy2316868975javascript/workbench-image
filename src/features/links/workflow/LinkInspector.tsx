@@ -31,7 +31,6 @@ import {
 } from './inspector-details'
 import {
   canGenerateSingleImage,
-  deriveLinkNodes,
   enGenerationProgress,
   generationProgress,
   hasEnSampleImage,
@@ -44,12 +43,14 @@ import {
   isSampleConfirmed,
   LINK_STATUS_LABEL,
   type LinkNodeId,
+  type LinkNodeView,
   type LinkRunMap,
 } from './model'
 
 export interface LinkInspectorProps {
   draft: LinkDraft
   run: LinkRunMap
+  nodes: LinkNodeView[]
   nodeId: LinkNodeId
   runningZh: boolean
   runningEn: boolean
@@ -91,6 +92,7 @@ export interface LinkInspectorProps {
 export function LinkInspector({
   draft,
   run,
+  nodes,
   nodeId,
   runningZh,
   runningEn,
@@ -127,7 +129,6 @@ export function LinkInspector({
   onPreview,
   onNew,
 }: LinkInspectorProps) {
-  const nodes = useMemo(() => deriveLinkNodes({ draft, run }), [draft, run])
   const node = nodes.find((item) => item.id === nodeId) ?? nodes[0]
   const language: LinkImageLanguage =
     nodeId === 'en-sample' || nodeId === 'en-batch' || nodeId === 'en-preview' || nodeId === 'translate' ? 'en' : 'zh'

@@ -38,8 +38,6 @@ subscribeActivity((entry) => {
 
   if (entry.phase === 'done') {
     void recordUsage({
-      model: entry.model || 'unknown',
-      kind: entry.kind,
       imageCount: entry.count,
       promptTokens: entry.usage?.promptTokens,
       completionTokens: entry.usage?.completionTokens,

@@ -195,15 +195,22 @@ function buildEnglishMarkdownFrom(delivery: LinkDelivery): string {
   return lines.join('\n').trim()
 }
 
+export function buildMarkdownFromDelivery(delivery: LinkDelivery, language: LinkImageLanguage = 'zh'): string {
+  return language === 'en' ? buildEnglishMarkdownFrom(delivery) : buildChineseMarkdown(delivery)
+}
+
+export function buildJsonFromDelivery(delivery: LinkDelivery): string {
+  return JSON.stringify(delivery, null, 2)
+}
+
 export function buildMarkdown(
   draft: LinkDraft,
   language: LinkImageLanguage = 'zh',
   options: DeliveryOptions = {},
 ): string {
-  const delivery = buildDelivery(draft, language, options)
-  return language === 'en' ? buildEnglishMarkdownFrom(delivery) : buildChineseMarkdown(delivery)
+  return buildMarkdownFromDelivery(buildDelivery(draft, language, options), language)
 }
 
 export function buildJson(draft: LinkDraft, language: LinkImageLanguage = 'zh', options: DeliveryOptions = {}): string {
-  return JSON.stringify(buildDelivery(draft, language, options), null, 2)
+  return buildJsonFromDelivery(buildDelivery(draft, language, options))
 }

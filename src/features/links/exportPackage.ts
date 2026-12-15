@@ -4,7 +4,7 @@ import type { LinkImageRecord } from '@/lib/db/types'
 import { AppError } from '@/lib/errors'
 import { buildManifest, extensionFor, packageFilename, pickGenerated } from '@/lib/link/export-package'
 import type { LinkImageLanguage } from '@/lib/link/generate'
-import { buildDelivery, buildJson, buildMarkdown } from '@/lib/link/preview'
+import { buildDelivery, buildJsonFromDelivery, buildMarkdownFromDelivery } from '@/lib/link/preview'
 import type { LinkDraft } from '@/lib/link/types'
 import { buildZip, downloadBlob, type ZipEntry } from '@/lib/zip'
 
@@ -18,10 +18,10 @@ export interface ExportLinkResult {
   exportedAt: number
 }
 
-export async function exportLinkPackage(
+async function createPackage(
   draft: LinkDraft,
-  language: LinkImageLanguage = 'zh',
-): Promise<ExportLinkResult> {
+  language: LinkImageLanguage,
+): Promise<{ result: ExportLinkResult; title: string }> {
   const records: LinkImageRecord[] = await listLinkImages(draft.id)
   const english = language === 'en'
   const plans = english ? draft.enImagePlan : draft.imagePlan
@@ -47,11 +47,11 @@ export async function exportLinkPackage(
   const delivery = buildDelivery(draft, language, { generatedIndexes })
   entries.push({
     path: english ? 'result-en.md' : 'result.md',
-    data: buildMarkdown(draft, language, { generatedIndexes }),
+    data: buildMarkdownFromDelivery(delivery, language),
   })
   entries.push({
     path: english ? 'result-en.json' : 'result.json',
-    data: buildJson(draft, language, { generatedIndexes }),
+    data: buildJsonFromDelivery(delivery),
   })
   entries.push({
     path: 'manifest.json',
@@ -76,22 +76,31 @@ export async function exportLinkPackage(
   })
 
   return {
-    blob: buildZip(entries),
-    exported: picked.picked.length,
-    exportedZh: english ? 0 : picked.picked.length,
-    exportedEn: english ? picked.picked.length : 0,
-    missing: english ? [] : picked.missing,
-    missingEn: english ? picked.missing : [],
-    exportedAt,
+    title: delivery.title || draft.source?.title || '',
+    result: {
+      blob: buildZip(entries),
+      exported: picked.picked.length,
+      exportedZh: english ? 0 : picked.picked.length,
+      exportedEn: english ? picked.picked.length : 0,
+      missing: english ? [] : picked.missing,
+      missingEn: english ? picked.missing : [],
+      exportedAt,
+    },
   }
+}
+
+export async function exportLinkPackage(
+  draft: LinkDraft,
+  language: LinkImageLanguage = 'zh',
+): Promise<ExportLinkResult> {
+  return (await createPackage(draft, language)).result
 }
 
 export async function downloadLinkPackage(
   draft: LinkDraft,
   language: LinkImageLanguage = 'zh',
 ): Promise<ExportLinkResult> {
-  const result = await exportLinkPackage(draft, language)
-  const title = buildDelivery(draft, language).title || draft.source?.title || ''
+  const { result, title } = await createPackage(draft, language)
   downloadBlob(result.blob, packageFilename(title, new Date(), language))
   return result
 }

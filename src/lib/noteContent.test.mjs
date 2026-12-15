@@ -42,10 +42,10 @@ const draft = {
 
 test('builds a courseware content package from OCR segments', () => {
   const content = buildNoteContent(note, [image], draft)
-  assert.equal(content.caption.isEmpty, true)
+  assert.equal(content.caption.cleaned, '')
   assert.equal(content.structure.contentType, 'courseware')
   assert.equal(content.segments.length, 2)
-  assert.equal(content.segments[0].originalText, '冬季常见传染病')
+  assert.equal(content.segments[0]?.text, '冬季常见传染病')
   assert.equal(content.structure.sections[0]?.title, '常见传染病')
   assert.equal(content.quality.usable, true)
   assert.equal(content.quality.ocrCoverage, 1)

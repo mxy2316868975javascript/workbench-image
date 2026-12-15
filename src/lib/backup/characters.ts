@@ -130,7 +130,6 @@ export async function importCharacterLibrary(file: Blob): Promise<number> {
       ...card,
       id: nextId,
       name,
-      nameLower: name.toLowerCase(),
       coverImageId: card.coverImageId ? (imageIdMap.get(card.coverImageId) ?? null) : null,
       referenceImageIds: card.referenceImageIds
         .map((id) => imageIdMap.get(id))
@@ -143,7 +142,6 @@ export async function importCharacterLibrary(file: Blob): Promise<number> {
       })),
       favorite: false,
       archived: 0,
-      revision: 1,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     }

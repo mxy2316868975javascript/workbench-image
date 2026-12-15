@@ -76,7 +76,7 @@ function xhsPlugin(): Plugin {
   }
 }
 
-/** 仅 dev/preview 存在：/api/link/* 起 ego-browser 任务抓小红书 / 抖音评论。 */
+/** 仅 dev/preview 存在：/api/link/* 起 ego-browser 任务抓小红书 / 抖音作品信息。 */
 function linkPlugin(): Plugin {
   return {
     name: 'workbench-link-extract',

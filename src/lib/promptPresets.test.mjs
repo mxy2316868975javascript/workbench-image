@@ -5,7 +5,7 @@ import { PROMPT_PRESETS } from './promptPresets.ts'
 test('内置女性头像预设都是完整提示词、1:1 尺寸和独立负向词', () => {
   assert.equal(PROMPT_PRESETS.length, 24)
   assert.equal(new Set(PROMPT_PRESETS.map((preset) => preset.id)).size, PROMPT_PRESETS.length)
-  assert.equal(PROMPT_PRESETS.filter((preset) => preset.tags.includes('专业')).length, 20)
+  assert.equal(PROMPT_PRESETS.filter((preset) => preset.id.startsWith('avatar-professional-')).length, 20)
   assert.ok(PROMPT_PRESETS.some((preset) => preset.id === 'avatar-female-2d-twintails'))
   assert.ok(PROMPT_PRESETS.some((preset) => preset.id === 'avatar-professional-advisor'))
   assert.ok(PROMPT_PRESETS.some((preset) => preset.id === 'avatar-professional-lead'))
@@ -20,6 +20,5 @@ test('内置女性头像预设都是完整提示词、1:1 尺寸和独立负向�
     assert.ok(!preset.prompt.includes('[画风]'))
     assert.ok(!preset.prompt.includes('[角色卡]'))
     assert.ok(!preset.prompt.includes('[要求]'))
-    assert.ok(preset.tags.includes('女性'))
   }
 })

@@ -26,7 +26,6 @@ interface LinkWorkflowCanvasProps {
   nodes: LinkNodeView[]
   selectedId: LinkNodeId
   onSelect: (id: LinkNodeId) => void
-  active: boolean
 }
 
 const REACHED: ReadonlySet<WorkflowStatusKey> = new Set<WorkflowStatusKey>(['success', 'ready', 'skipped'])
@@ -40,7 +39,7 @@ function edgeTone(source: WorkflowStatusKey, target: WorkflowStatusKey): Workflo
   return 'idle'
 }
 
-function CanvasInner({ nodes, selectedId, onSelect, active }: LinkWorkflowCanvasProps) {
+function CanvasInner({ nodes, selectedId, onSelect }: LinkWorkflowCanvasProps) {
   const { fitView } = useReactFlow()
   const nodesInitialized = useNodesInitialized()
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -110,12 +109,11 @@ function CanvasInner({ nodes, selectedId, onSelect, active }: LinkWorkflowCanvas
   }, [fitView])
 
   useEffect(() => {
-    if (!active) return
     const timer = window.setTimeout(() => {
       void fitView({ padding: 28, duration: 0, maxZoom: 1 })
     }, 80)
     return () => window.clearTimeout(timer)
-  }, [active, fitView])
+  }, [fitView])
 
   useEffect(() => {
     if (!nodesInitialized) return

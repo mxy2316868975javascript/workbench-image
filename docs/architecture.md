@@ -84,21 +84,20 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 
 ## 数据层
 
-`lib/db/core.ts` 打开 IndexedDB，当前版本 12：
+`lib/db/core.ts` 打开 IndexedDB，当前版本 13：
 
-- `settings`：通用 KV store（无 keyPath，显式 key），保留主题等零散设置。
-- `characters`：角色卡主记录，keyPath `id`，按 `updatedAt` / `nameLower` / `archived` 建索引。
+- `settings`：通用 KV store（无 keyPath，显式 key），保留内置角色 seed 标记等零散设置。
+- `characters`：角色卡主记录，keyPath `id`，按 `updatedAt` 建索引。
 - `characterImages`：封面、参考图和生成历史图，存 Blob，按 `characterId` 建索引。
-- `generationHistory`：每次生成的 prompt、seed、负向词、参数、得分、imageIds 和状态；角色卡仍在写。
-- `usageDaily`：按天聚合调用次数、图片张数、token 和耗时。
+- `usageDaily`：按天聚合图片张数、token 和耗时。
 - `linkProjects`：链接拆解记录，按 `updatedAt` 建索引。
-- `linkImages`：链接拆解的原图与生成图 Blob，按 `draftId` / `createdAt` 建索引。
+- `linkImages`：链接拆解的原图与生成图 Blob，按 `draftId` 建索引。
 
-v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号已到、但表或索引不完整”的历史库。v10 删除已下线的图文、拼豆和独立生图模块遗留的 12 张表，v12 删除漫画与创作模块遗留的 6 张表（`projects`、`projectDrafts`、`comicImages`、`jobs`、`labSessions`、`labSessionImages`）：`upgradeDatabase` 先 `deleteObjectStore` 再 `ensureSchema`，`openWithRepair` 也会在检测到遗留表时升一版清理，旧表数据不再保留。
+v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号已到、但表或索引不完整”的历史库。v10 删除已下线的图文、拼豆和独立生图模块遗留的 12 张表，v12 删除漫画与创作模块遗留的 6 张表（`projects`、`projectDrafts`、`comicImages`、`jobs`、`labSessions`、`labSessionImages`），v13 删除只写不读的 `generationHistory` 表并清理旧索引（`characters.by-name`、`characters.by-archived`、`linkImages.by-created`）：`upgradeDatabase` 先 `deleteObjectStore`、清理 `REMOVED_INDEXES` 再 `ensureSchema`，`openWithRepair` 也会在检测到遗留表或旧索引时升一版清理，旧表数据不再保留。
 
 端点配置不落库：端点和模型只从 env 读，API Key 由代理注入。角色卡仓储在 `lib/characters/repo.ts`，读取时用 `sanitizeCard` 修复旧记录，写入时卡片与图片在同一个事务提交，删除角色卡会一并清掉图片 Blob。
 
-角色卡记录当前 `schemaVersion 8`，镜头新增 `promptMode`（`full` / `legacy`）、`negativePrompt`、`seed`、`candidateCount`、`view` 和卡片级 `threeViewsInitialized`；`full` 模式把 `prompt` 原样发送，`legacy` 旧卡继续用画风 + 角色卡 + 固定要求拼接，旧记录读取时补默认值。v8 另增 `CharacterPersona`（性格/语气/身份与世界观/内容边界）、`CharacterColor.role`（主色/辅色/点缀）和 `expressions` / `poses` 槽位（稳定 id、一句描述、可选 `imageId`）；表情/动作上传图以 `kind: expression | pose` 和 `assetId` 存在 `characterImages`，复制和备份导入时重映射槽位与镜头参考图 id。每张卡打开编辑器时由 `ensureThreeViewShots` 补正面/侧面/背面三个 `view` 槽位（`1024x1536`、`reference`、full），默认用封面当参考，按需生成；生成的图作为 reference 保存并带上 `shotId/label`，重开后可回显到对应槽位。参考图上限 8，镜头上限 12（导入 JSON 最多 9 + 3 个三视图）。小红书链接由本地 Vite 中间件 `scripts/xhs-extract.mjs` 读取分享页和配图，配图转 data URL 后交给 `VITE_TEXT_*` 多模态模型分析；分析结果里的原图会作为角色编辑器的初始参考图。角色资产库的「提示词生图」弹窗复用 `useShotGeneration` 单张生成，`buildPromptStudioDraft` 把结果整理成 full 镜头（含三视图槽位），生成图作为封面、上传图作为参考图，通过 `characters.save` 一次写入。内置示例「双马尾」「知性顾问」「干练主理人」「温柔专家」由 `features/characters/seed.ts` 在首次打开时写入，每个角色有独立 `settings` 标记，只注入一次；封面在 `public/seed/`，提示词在 `PROMPT_PRESETS` 的对应预设里。
+角色卡镜头使用 `promptMode`（`full` / `legacy`）、`negativePrompt`、`seed`、`view` 和卡片级 `threeViewsInitialized`；`full` 模式把 `prompt` 原样发送，`legacy` 旧卡继续用画风 + 角色卡 + 固定要求拼接，旧记录读取时补默认值。卡片另含 `CharacterPersona`（性格/语气/身份与世界观/内容边界）、`CharacterColor.role`（主色/辅色/点缀）和 `expressions` / `poses` 槽位（稳定 id、一句描述、可选 `imageId`）；表情/动作上传图以 `kind: expression | pose` 和 `assetId` 存在 `characterImages`，复制和备份导入时重映射槽位与镜头参考图 id。每张卡打开编辑器时由 `ensureThreeViewShots` 补正面/侧面/背面三个 `view` 槽位（`1024x1536`、`reference`、full），默认用封面当参考，按需生成；生成的图作为 reference 保存并带上 `shotId/label`，重开后可回显到对应槽位。参考图上限 8，镜头上限 12（导入 JSON 最多 9 + 3 个三视图）。小红书链接由本地 Vite 中间件 `scripts/xhs-extract.mjs` 读取分享页和配图，配图转 data URL 后交给 `VITE_TEXT_*` 多模态模型分析；分析结果里的原图会作为角色编辑器的初始参考图。角色资产库的「提示词生图」弹窗复用 `useShotGeneration` 单张生成，`buildPromptStudioDraft` 把结果整理成 full 镜头（含三视图槽位），生成图作为封面、上传图作为参考图，通过 `characters.save` 一次写入。内置示例「双马尾」「知性顾问」「干练主理人」「温柔专家」「阿团」由 `features/characters/seed.ts` 在首次打开时写入，每个角色有独立 `settings` 标记，只注入一次；封面在 `public/seed/`，提示词在 `PROMPT_PRESETS` 的对应预设里。
 
 角色卡试拍校准在 `lib/characters/calibrate.ts`：`calibrateCharacter` 按「出图 → `scoreImage` 评分 → `repairCard` 改卡 → 重拍」循环，出图、评分、修卡三个外部能力通过 `CalibrateDeps` 注入，测试用假实现覆盖首轮达标、多轮修复、评分不可用和 abort。校准强制用 `buildImagePrompt` 拼 legacy 提示词，因为 `full` 模式直接发 `shot.prompt`，卡片字段不参与出图，改卡就失去意义。`repair.ts` 只改 `face` / `outfit` / `markers` / `species` / `proportion` / `lineStyle` / `palette`，`locks` 只允许追加、不允许改写已有项；`validateDraft` 不检查这几个描述字段的长度，`applyRepair` 统一截到 300 字防止污染提示词。结果整卡应用回编辑器 draft，由用户手动保存，对话框内提供撤销恢复校准前的卡。
 
@@ -125,7 +124,6 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 | `*` | `pages/NotFoundPage.tsx` |
 
 旧地址 `/image`、`/lab` 保留为到 `/` 的重定向，避免旧书签落到 404。
-| `*` | `pages/NotFoundPage.tsx` |
 
 关于弹窗挂在根布局内。
 
@@ -157,7 +155,7 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 约定：
 
 - 端点显式传入 `{ baseUrl, apiKey, headers? }`，不读全局配置，也不依赖 store；应用里 `apiKey` 传空，由代理注入。
-- 长连接走 `postEventStream` 或 `postFormStream`，默认 30 秒连接超时、60 秒空闲超时。
+- 长连接走 `postEventStream` 或 `postFormStream`，默认 30 秒连接超时、180 秒空闲超时；图片请求默认连接 180 秒、空闲 300 秒（可由 `.env` 覆盖）。
 - 用户取消与超时分开：取消抛 `aborted`，连接/空闲超时抛 `timeout`，非 2xx 抛 `http`。
 - 端点返回非 SSE（整段 JSON）时按单次结果处理；返回 HTML 网关错误页时只提取标题。
 - 值为 `undefined` 的字段不下发；`extra` 最后合并，可覆盖默认请求体。

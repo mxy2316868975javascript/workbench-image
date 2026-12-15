@@ -1,5 +1,5 @@
 import { AppError, messageOf } from '../errors.ts'
-import type { LinkHealth, LinkJobOptions, LinkJobResult, LinkJobSnapshot, LinkJobStatus, LinkPlatform } from './types'
+import type { LinkHealth, LinkJobResult, LinkJobSnapshot, LinkJobStatus, LinkPlatform } from './types'
 
 const REQUEST_TIMEOUT_MS = 30_000
 const POLL_INTERVAL_MS = 1_000
@@ -80,16 +80,7 @@ function parseSnapshot(payload: unknown): LinkJobSnapshot {
     url: readString(payload.url, 800),
     status: readStatus(payload.status),
     phase: readString(payload.phase, 40),
-    progress: isRecord(payload.progress)
-      ? {
-          done: Math.max(0, Number(payload.progress.done) || 0),
-          total: Math.max(0, Number(payload.progress.total) || 0),
-        }
-      : null,
     message: readString(payload.message, 400),
-    warnings: Array.isArray(payload.warnings)
-      ? payload.warnings.filter((item): item is string => typeof item === 'string').slice(0, 20)
-      : [],
     error: typeof payload.error === 'string' ? payload.error.slice(0, 600) : null,
     result,
     createdAt: Number(payload.createdAt) || 0,
@@ -99,35 +90,25 @@ function parseSnapshot(payload: unknown): LinkJobSnapshot {
 
 export interface CreateLinkJobResult {
   jobId: string
-  status: LinkJobStatus
-  reused: boolean
 }
 
-export async function createLinkJob(
-  url: string,
-  options?: LinkJobOptions,
-  signal?: AbortSignal,
-): Promise<CreateLinkJobResult> {
+export async function createLinkJob(url: string, signal?: AbortSignal): Promise<CreateLinkJobResult> {
   const payload = await requestJson<unknown>(
     '/api/link/jobs',
     {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ url, options }),
+      body: JSON.stringify({ url }),
     },
     signal,
   )
   if (!isRecord(payload) || typeof payload.jobId !== 'string' || !payload.jobId) {
     throw new AppError({ kind: 'validation', message: '抓取服务没有返回任务 id' })
   }
-  return {
-    jobId: payload.jobId,
-    status: readStatus(payload.status),
-    reused: payload.reused === true,
-  }
+  return { jobId: payload.jobId }
 }
 
-export async function getLinkJob(jobId: string, signal?: AbortSignal): Promise<LinkJobSnapshot> {
+async function getLinkJob(jobId: string, signal?: AbortSignal): Promise<LinkJobSnapshot> {
   const payload = await requestJson<unknown>(`/api/link/jobs/${encodeURIComponent(jobId)}`, { method: 'GET' }, signal)
   return parseSnapshot(payload)
 }

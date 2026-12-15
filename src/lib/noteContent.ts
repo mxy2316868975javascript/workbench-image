@@ -38,10 +38,7 @@ export interface NoteImageContent {
 export interface NoteSegment {
   id: string
   text: string
-  /** 解析时的原句，用于“恢复原句”。 */
-  originalText: string
   source: 'caption' | 'ocr' | 'manual'
-  imageIds: string[]
   kind: NoteTextKind
   selected: boolean
 }
@@ -71,28 +68,12 @@ export interface NoteQuality {
 }
 
 export interface ParsedNoteContent {
-  source: {
-    url: string
-    title: string
-    author: string
-    tags: string[]
-    imageCount: number
-    noteType: 'image' | 'video' | 'unknown'
-  }
   caption: {
-    raw: string
     cleaned: string
-    isEmpty: boolean
   }
   images: NoteImageContent[]
   segments: NoteSegment[]
   characters: NoteCharacterCandidate[]
-  style: {
-    style: string
-    palette: string
-    props: string[]
-    atmosphere: string
-  }
   structure: {
     contentType: NoteContentType
     sections: NoteSection[]
@@ -173,9 +154,7 @@ function fallbackSegments(caption: string, images: NoteImageContent[], authorTer
     segments.push({
       id: `seg-${segments.length + 1}`,
       text,
-      originalText: text,
       source: 'caption',
-      imageIds: [],
       kind: 'paragraph',
       selected: true,
     })
@@ -187,9 +166,7 @@ function fallbackSegments(caption: string, images: NoteImageContent[], authorTer
       segments.push({
         id: `seg-${segments.length + 1}`,
         text,
-        originalText: text,
         source: 'ocr',
-        imageIds: [image.id],
         kind: block.type,
         selected: true,
       })
@@ -231,9 +208,7 @@ function coursewareFallback(
     const titleSegment: NoteSegment = {
       id: `seg-${segments.length + 1}`,
       text: title,
-      originalText: title,
       source: 'ocr',
-      imageIds: [image.id],
       kind: 'title',
       selected: true,
     }
@@ -244,9 +219,7 @@ function coursewareFallback(
       const segment: NoteSegment = {
         id: `seg-${segments.length + 1}`,
         text,
-        originalText: text,
         source: 'ocr',
-        imageIds: [image.id],
         kind: 'paragraph',
         selected: true,
       }
@@ -357,7 +330,7 @@ export function buildNoteContent(
       }))
     : images
   const captionCleaned = scrubAuthorText(cleanXhsCopy(note.desc), terms)
-  const caption = { raw: note.desc, cleaned: captionCleaned, isEmpty: !captionCleaned }
+  const caption = { cleaned: captionCleaned }
 
   const draftSegments: NoteSegment[] = (draft?.segments ?? [])
     .map((segment, index): NoteSegment | null => {
@@ -366,9 +339,7 @@ export function buildNoteContent(
       return {
         id: `seg-${index + 1}`,
         text,
-        originalText: text,
         source: segment.source === 'ocr' ? 'ocr' : segment.source === 'manual' ? 'manual' : 'caption',
-        imageIds: mapImageIds(segment.imageIndexes, images),
         kind: normalizeEnum(segment.kind, TEXT_KINDS, 'paragraph'),
         selected: true,
       }
@@ -428,28 +399,12 @@ export function buildNoteContent(
     .filter(Boolean)
     .slice(0, 18)
   const characters = mergeCharacters(cleanImages, draft)
-  const styleImage = cleanImages.find((image) => image.style.trim())
-  const props = [...new Set(cleanImages.flatMap((image) => image.props))].slice(0, 8)
 
   const content: ParsedNoteContent = {
-    source: {
-      url: note.url,
-      title: scrubAuthorText(note.title, terms),
-      author: note.author,
-      tags: note.tags,
-      imageCount: note.images.length,
-      noteType: 'image',
-    },
     caption,
     images: cleanImages,
     segments,
     characters,
-    style: {
-      style: styleImage?.style ?? '',
-      palette: '',
-      props,
-      atmosphere: '',
-    },
     structure: {
       contentType,
       sections: effectiveSections,

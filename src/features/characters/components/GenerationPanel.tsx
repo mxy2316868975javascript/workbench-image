@@ -20,6 +20,7 @@ import {
   type CharacterShot,
   createCharacterShot,
   createThreeViewShots,
+  isValidShotSize,
   MAX_SHOTS,
   SHOT_NEGATIVE_MAX_LENGTH,
   SHOT_PROMPT_MAX_LENGTH,
@@ -37,8 +38,6 @@ const STATUS_LABELS: Record<ShotStatus, { label: string; tone: BadgeTone }> = {
   done: { label: '已写入', tone: 'success' },
   error: { label: '失败', tone: 'danger' },
 }
-
-const SIZE_PATTERN = /^\d{3,4}x\d{3,4}$/
 
 export interface AvailableReference {
   id: string
@@ -253,7 +252,7 @@ export function GenerationPanel({
       if (shot.negativePrompt !== null && shot.negativePrompt.length > SHOT_NEGATIVE_MAX_LENGTH) {
         return `第 ${index + 1} 个镜头负向词最多 ${SHOT_NEGATIVE_MAX_LENGTH} 字`
       }
-      if (!SIZE_PATTERN.test(shot.size.trim())) return `第 ${index + 1} 个镜头的尺寸不是 宽x高 格式`
+      if (!isValidShotSize(shot.size)) return `第 ${index + 1} 个镜头的尺寸不是 宽x高 格式`
     }
 
     if (shots.filter((shot) => shot.role === 'cover').length > 1) return '只能有一个封面镜头'
@@ -303,7 +302,7 @@ export function GenerationPanel({
       setPanelError('这个镜头还没有画面提示词')
       return
     }
-    if (!SIZE_PATTERN.test(shot.size.trim())) {
+    if (!isValidShotSize(shot.size)) {
       setPanelError('尺寸不是 宽x高 格式')
       return
     }

@@ -13,16 +13,14 @@ export function LinkImageGrid({
   items,
   onOpen,
   columns = 3,
-  className,
 }: {
   items: LinkImageItem[]
   onOpen: (index: number) => void
-  columns?: 2 | 3 | 4
-  className?: string
+  columns?: 2 | 3
 }) {
-  const cols = columns === 2 ? 'grid-cols-2' : columns === 4 ? 'grid-cols-4' : 'grid-cols-3'
+  const cols = columns === 2 ? 'grid-cols-2' : 'grid-cols-3'
   return (
-    <div className={cn('grid gap-1.5', cols, className)}>
+    <div className={cn('grid gap-1.5', cols)}>
       {items.map((item, index) => (
         <button
           key={item.id}

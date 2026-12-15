@@ -268,12 +268,6 @@ function dataUrlToBuffer(dataUrl) {
   return Buffer.from(base64, 'base64')
 }
 
-async function fileToDataUrl(file) {
-  const buffer = await readFile(file)
-  const ext = file.toLowerCase().endsWith('.png') ? 'png' : 'jpeg'
-  return `data:image/${ext};base64,${buffer.toString('base64')}`
-}
-
 async function* sseEvents(body) {
   const decoder = new TextDecoder()
   let buffer = ''
@@ -481,7 +475,6 @@ function buildCard() {
     seed: null,
     role: shot.role,
     referenceIds: [],
-    candidateCount: 1,
     view: shot.view,
   }))
   return {

@@ -28,7 +28,6 @@ export interface ViewerZoomOptions {
   /** 相对原图像素的最大倍数，默认 8 */
   max: number
   wheel: boolean
-  doubleClick: 'fit' | 'actual' | number
   step: number
 }
 
@@ -59,7 +58,6 @@ export interface ViewerI18n {
   fullscreen: string
   exitFullscreen: string
   reset: string
-  loading: string
   error: string
   copySuccess: string
   copyFailed: string
@@ -76,7 +74,6 @@ export interface ViewerI18n {
   createdAt: string
   metadata: string
   closeInfo: string
-  shortcutHelp: string
 }
 
 export interface ViewerOptions {
@@ -92,7 +89,6 @@ export interface ViewerOptions {
   allowShare: boolean
   allowDelete: boolean
   zoom: ViewerZoomOptions
-  panBounds: 'contain' | 'free'
   background: ViewerBackground
   slideshowInterval: number
   preload: number
@@ -133,7 +129,6 @@ export interface ViewerOptionOverrides {
   allowShare?: boolean
   allowDelete?: boolean
   zoom?: Partial<ViewerZoomOptions>
-  panBounds?: 'contain' | 'free'
   background?: ViewerBackground
   slideshowInterval?: number
   preload?: number

@@ -22,26 +22,12 @@ export async function putLinkImageDataUrl(input: {
   index: number
   kind: LinkImageKind
   dataUrl: string
-  prompt?: string
-  seed?: number | null
 }): Promise<LinkImageRecord> {
   if (!input.dataUrl.startsWith('data:image/')) {
     throw new AppError({ kind: 'validation', message: '生成结果不是图片数据' })
   }
   try {
     const blob = dataUrlToBlob(input.dataUrl)
-    let width = 0
-    let height = 0
-    if (typeof createImageBitmap === 'function') {
-      try {
-        const bitmap = await createImageBitmap(blob)
-        width = bitmap.width
-        height = bitmap.height
-        bitmap.close()
-      } catch {
-        /* 宽高只用于展示，取不到不影响落库 */
-      }
-    }
     const record: LinkImageRecord = {
       id: crypto.randomUUID(),
       draftId: input.draftId,
@@ -49,11 +35,6 @@ export async function putLinkImageDataUrl(input: {
       kind: input.kind,
       blob,
       mime: blob.type || 'image/png',
-      width,
-      height,
-      prompt: input.prompt,
-      seed: input.seed ?? null,
-      createdAt: Date.now(),
     }
     await replaceLinkImage(record)
     return record

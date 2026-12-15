@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { listRemovedStores, listSchemaGaps } from './core.ts'
+import { listRemovedIndexes, listRemovedStores, listSchemaGaps } from './core.ts'
 
 /** 用最小对象模拟 IDBPDatabase 的两个方法，验证缺表/缺索引的判定。 */
 function fakeDb(stores) {
@@ -26,21 +26,22 @@ function fakeDb(stores) {
 }
 
 test('缺表时按表名报告，不误报已有表的索引', () => {
-  const { db } = fakeDb({ characters: ['by-updated', 'by-name', 'by-archived'] })
+  const { db } = fakeDb({ characters: ['by-updated'] })
   const gaps = listSchemaGaps(db)
   assert.equal(gaps.includes('characters'), false)
-  assert.equal(gaps.includes('characters.by-name'), false)
+  assert.equal(gaps.includes('characters.by-updated'), false)
   assert.equal(gaps.includes('settings'), true)
   assert.equal(gaps.includes('projects'), false)
   assert.equal(gaps.includes('linkProjects'), true)
 })
 
 test('表存在但索引缺失时报告 表.索引', () => {
-  const { db } = fakeDb({ characters: ['by-updated'] })
+  const { db } = fakeDb({ characters: [] })
   const gaps = listSchemaGaps(db)
   assert.equal(gaps.includes('characters'), false)
-  assert.equal(gaps.includes('characters.by-name'), true)
-  assert.equal(gaps.includes('characters.by-archived'), true)
+  assert.equal(gaps.includes('characters.by-updated'), true)
+  assert.equal(gaps.includes('characters.by-name'), false)
+  assert.equal(gaps.includes('characters.by-archived'), false)
 })
 
 test('空库直接返回全部表，且不创建空事务', () => {
@@ -50,7 +51,7 @@ test('空库直接返回全部表，且不创建空事务', () => {
   assert.equal(gaps.includes('settings'), true)
   assert.equal(gaps.includes('linkProjects'), true)
   assert.equal(gaps.includes('drawGenerations'), false)
-  assert.equal(gaps.length, 7)
+  assert.equal(gaps.length, 6)
 })
 
 test('识别下线模块遗留的对象表', () => {
@@ -76,4 +77,25 @@ test('识别 v12 下线的漫画与创作表', () => {
     'labSessions',
     'labSessionImages',
   ])
+})
+
+test('识别 v13 下线的生成历史表', () => {
+  const { db } = fakeDb({ generationHistory: ['by-project'], characters: [] })
+  assert.deepEqual(listRemovedStores(db), ['generationHistory'])
+})
+
+test('识别已下线的旧索引', () => {
+  const { db, calls } = fakeDb({
+    characters: ['by-updated', 'by-name', 'by-archived'],
+    linkImages: ['by-draft', 'by-created'],
+    linkProjects: ['by-updated'],
+  })
+  assert.deepEqual(listRemovedIndexes(db), ['characters.by-name', 'characters.by-archived', 'linkImages.by-created'])
+  assert.equal(calls.transactions, 1)
+})
+
+test('空库或只剩旧表时不报告旧索引且不创建空事务', () => {
+  const { db, calls } = fakeDb({ contentPosts: ['by-created'] })
+  assert.deepEqual(listRemovedIndexes(db), [])
+  assert.equal(calls.transactions, 0)
 })

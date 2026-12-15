@@ -6,7 +6,7 @@ import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/cn'
 import { messageOf } from '@/lib/errors'
 import type { LinkImageLanguage } from '@/lib/link/generate'
-import { buildDelivery, buildJson, buildMarkdown } from '@/lib/link/preview'
+import { buildDelivery, buildJsonFromDelivery, buildMarkdownFromDelivery } from '@/lib/link/preview'
 import type { LinkDraft } from '@/lib/link/types'
 import { useAppStore } from '@/store/appStore'
 import { downloadLinkPackage } from '../exportPackage'
@@ -55,11 +55,8 @@ export function ResultPreviewModal({
     () => buildDelivery(draft, language, { generatedIndexes }),
     [draft, language, generatedIndexes],
   )
-  const markdown = useMemo(
-    () => buildMarkdown(draft, language, { generatedIndexes }),
-    [draft, language, generatedIndexes],
-  )
-  const json = useMemo(() => buildJson(draft, language, { generatedIndexes }), [draft, language, generatedIndexes])
+  const markdown = useMemo(() => buildMarkdownFromDelivery(delivery, language), [delivery, language])
+  const json = useMemo(() => buildJsonFromDelivery(delivery), [delivery])
   const viewer = useImageViewer()
 
   const sourceItems = useMemo(

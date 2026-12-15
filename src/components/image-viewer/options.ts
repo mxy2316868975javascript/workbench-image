@@ -27,7 +27,6 @@ export const DEFAULT_I18N: ViewerI18n = {
   fullscreen: '全屏',
   exitFullscreen: '退出全屏',
   reset: '重置视图',
-  loading: '图片加载中',
   error: '图片加载失败',
   copySuccess: '图片已复制到剪贴板',
   copyFailed: '当前浏览器无法复制图片，请改用下载',
@@ -44,7 +43,6 @@ export const DEFAULT_I18N: ViewerI18n = {
   createdAt: '添加时间',
   metadata: '附加信息',
   closeInfo: '关闭信息面板',
-  shortcutHelp: '快捷键',
 }
 
 export const DEFAULT_OPTIONS: ViewerOptions = {
@@ -63,10 +61,8 @@ export const DEFAULT_OPTIONS: ViewerOptions = {
     min: 0.25,
     max: 8,
     wheel: true,
-    doubleClick: 'fit',
     step: 1.25,
   },
-  panBounds: 'contain',
   background: 'dark',
   slideshowInterval: 3000,
   preload: 1,

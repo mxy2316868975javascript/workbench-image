@@ -12,7 +12,7 @@ import {
   type LinkImagePlan,
   type LinkSource,
   type LinkTranslation,
-} from '../link/types'
+} from '../link/types.ts'
 import type { ParsedNoteContent } from '../noteContent.ts'
 import { getDB } from './core.ts'
 import type { LinkProjectRecord } from './types'
@@ -71,7 +71,19 @@ function sanitizeNoteContent(value: unknown): ParsedNoteContent | null {
   if (!isRecord(value)) return null
   const content = value as unknown as ParsedNoteContent
   const images = Array.isArray(content.images) ? content.images.map((image) => ({ ...image, dataUrl: '' })) : []
-  return { ...content, images }
+  const caption = isRecord(content.caption) ? { cleaned: readString(content.caption.cleaned) } : { cleaned: '' }
+  const segments = Array.isArray(content.segments)
+    ? content.segments.map((segment) => {
+        const item: Record<string, unknown> = { ...segment }
+        delete item.originalText
+        delete item.imageIds
+        return item
+      })
+    : []
+  const rest: Record<string, unknown> = { ...value }
+  delete rest.source
+  delete rest.style
+  return { ...rest, caption, images, segments } as unknown as ParsedNoteContent
 }
 
 function sanitizeImagePlan(value: unknown): LinkImagePlan[] {
@@ -179,12 +191,10 @@ function sanitizeCoverLines(value: unknown): LinkCoverLine[] {
 function sanitizeCoverSource(value: unknown): LinkDraft['coverSource'] {
   if (!isRecord(value)) return null
   const ocrVersion = readString(value.ocrVersion)
-  const ocrSourceUrl = readString(value.ocrSourceUrl)
   return {
     lines: readStringArray(value.lines).slice(0, 40),
     illustration: readString(value.illustration).slice(0, 600),
     ...(ocrVersion ? { ocrVersion } : {}),
-    ...(ocrSourceUrl ? { ocrSourceUrl } : {}),
   }
 }
 

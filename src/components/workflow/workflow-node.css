@@ -155,11 +155,6 @@
   transition: width 320ms ease;
 }
 
-.wf-node__progress-fill.is-indeterminate {
-  width: 34%;
-  animation: wf-progress-slide 1.6s ease-in-out infinite;
-}
-
 /* 端口做成可见的插口：小而清楚，选中或悬停时亮起，不再像残留的灰点。 */
 .wf-port {
   width: 9px;
@@ -180,20 +175,7 @@
   box-shadow: 0 0 8px rgb(255 255 255 / 0.14);
 }
 
-@keyframes wf-progress-slide {
-  0% {
-    transform: translateX(-110%);
-  }
-  100% {
-    transform: translateX(320%);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .wf-node__progress-fill.is-indeterminate {
-    animation: none;
-  }
-
   .wf-node__progress-fill {
     transition: none;
   }

@@ -5,7 +5,7 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { assertImageUrl, parseXhsHtml, parseXhsStats } from './xhs-extract.mjs'
+import { assertImageUrl } from './xhs-extract.mjs'
 
 const MAX_BODY_BYTES = 8_192
 const MAX_RESULT_BYTES = 16 * 1024 * 1024
@@ -13,7 +13,6 @@ const JOB_TTL = 30 * 60 * 1000
 const JOB_TIMEOUT = 10 * 60 * 1000
 const LOGIN_WAIT = 5 * 60 * 1000
 const MAX_CONCURRENT = 2
-const REUSE_DONE_MS = 10 * 60 * 1000
 
 const XHS_HOSTS = new Set(['xhslink.cn', 'xhslink.com', 'xiaohongshu.com'])
 const DOUYIN_HOSTS = new Set(['douyin.com', 'iesdouyin.com'])
@@ -133,27 +132,19 @@ export function normalizeXhsSource(job, raw) {
     }
   }
 
-  const html = typeof raw?.html === 'string' ? raw.html : ''
-  const parsed = html ? parseXhsHtml(html) : { title: '', desc: '', author: '', tags: [], imageUrls: [] }
-  const stats = html ? parseXhsStats(html) : { likes: null, collects: null, comments: null, shares: null, publishedAt: '' }
-  const imageUrls = parsed.imageUrls.length > 0 ? parsed.imageUrls : Array.isArray(raw?.imageUrls) ? raw.imageUrls : []
+  const imageUrls = Array.isArray(raw?.imageUrls) ? raw.imageUrls.filter(Boolean) : []
   return {
     platform: 'xhs',
     url: job.url,
     resolvedUrl: url,
     contentId: idMatch ? idMatch[1] : '',
-    title: parsed.title || cleanText(raw?.title, 200),
-    author: parsed.author || cleanText(raw?.author, 80),
+    title: cleanText(raw?.title, 200),
+    author: cleanText(raw?.author, 80),
     authorId: '',
-    publishedAt: stats.publishedAt || '',
-    stats: {
-      likes: readStat(stats.likes),
-      collects: readStat(stats.collects),
-      comments: readStat(stats.comments),
-      shares: readStat(stats.shares),
-    },
-    tags: parsed.tags.length > 0 ? parsed.tags : Array.isArray(raw?.tags) ? raw.tags.slice(0, 12) : [],
-    caption: parsed.desc || cleanText(raw?.desc, 3_000),
+    publishedAt: '',
+    stats: { likes: null, collects: null, comments: null, shares: null },
+    tags: Array.isArray(raw?.tags) ? raw.tags.slice(0, 12) : [],
+    caption: cleanText(raw?.desc, 3_000),
     imageUrls,
     coverUrl: imageUrls[0] ?? '',
     videoUrl: '',
@@ -171,10 +162,6 @@ async function normalizeXhsResult(job, raw) {
   const warnings = []
 
   return {
-    platform: 'xhs',
-    url: job.url,
-    resolvedUrl: source.resolvedUrl,
-    contentId: source.contentId,
     source,
     warnings,
     fetchedAt: new Date().toISOString(),
@@ -247,10 +234,6 @@ async function normalizeDouyinResult(job, raw) {
   const warnings = []
 
   return {
-    platform: 'douyin',
-    url: job.url,
-    resolvedUrl: source.resolvedUrl,
-    contentId: source.contentId,
     source,
     warnings,
     fetchedAt: new Date().toISOString(),
@@ -723,12 +706,6 @@ function applyEvent(job, event) {
     job.message = String(event.message ?? job.message)
     return
   }
-  if (event.type === 'progress') {
-    const done = Number(event.done) || 0
-    const total = Number(event.total) || 0
-    job.progress = { done, total: Math.max(done, total) }
-    return
-  }
   if (event.type === 'need_login') {
     job.status = 'need_login'
     job.phase = 'login'
@@ -739,10 +716,6 @@ function applyEvent(job, event) {
     job.status = 'running'
     job.phase = 'content'
     job.message = '登录成功，继续抓取'
-    return
-  }
-  if (event.type === 'warning') {
-    job.warnings.push(String(event.message ?? '警告'))
     return
   }
   if (event.type === 'error') {
@@ -757,9 +730,7 @@ function createJob({ url, platform }) {
     platform,
     status: 'queued',
     phase: 'link',
-    progress: null,
     message: '排队中',
-    warnings: [],
     error: null,
     result: null,
     createdAt: Date.now(),
@@ -773,15 +744,6 @@ function createJob({ url, platform }) {
   }, JOB_TTL)
   timer.unref?.()
   return job
-}
-
-function findReusableJob(url) {
-  for (const job of jobs.values()) {
-    if (job.url !== url) continue
-    if (job.status === 'queued' || job.status === 'running' || job.status === 'need_login') return job
-    if (job.status === 'done' && Date.now() - job.updatedAt < REUSE_DONE_MS) return job
-  }
-  return null
 }
 
 async function executeJob(job) {
@@ -810,7 +772,7 @@ async function executeJob(job) {
   }
   if (job.controller.signal.aborted) throw new Error('已取消')
   job.phase = 'clean'
-  job.message = '清洗评论'
+  job.message = '清洗归档'
   job.updatedAt = Date.now()
   const result = await normalizeLinkResult(job, raw)
   job.result = result
@@ -873,9 +835,7 @@ function snapshot(job) {
     url: job.url,
     status: job.status,
     phase: job.phase,
-    progress: job.progress,
     message: job.message,
-    warnings: job.warnings.slice(0, 20),
     error: job.error,
     result: job.result,
     createdAt: job.createdAt,
@@ -987,15 +947,9 @@ export async function linkMiddleware(req, res, next) {
       const link = extractUrlFromText(typeof payload.url === 'string' ? payload.url : '')
       if (!link) throw new Error('没有找到链接')
       const info = assertLinkUrl(link)
-      const force = payload.options?.force === true
-      const reusable = force ? null : findReusableJob(info.url)
-      if (reusable) {
-        sendJson(res, 200, { jobId: reusable.id, status: reusable.status, reused: true })
-        return
-      }
       const job = createJob({ url: info.url, platform: info.platform })
       pumpQueue()
-      sendJson(res, 202, { jobId: job.id, status: job.status })
+      sendJson(res, 202, { jobId: job.id })
     } catch (error) {
       sendJson(res, 422, { error: error instanceof Error ? error.message : String(error) })
     }
@@ -1013,7 +967,7 @@ export async function linkMiddleware(req, res, next) {
       const payload = snapshot(job)
       const body = JSON.stringify(payload)
       if (body.length > MAX_RESULT_BYTES) {
-        sendJson(res, 413, { error: '抓取结果过大，请降低最大评论数' })
+        sendJson(res, 413, { error: '抓取结果过大，请稍后重试' })
         return
       }
       sendJson(res, 200, payload)

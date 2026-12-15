@@ -1,31 +1,8 @@
-/** IndexedDB 记录类型：生成历史、用量与链接拆解。 */
+/** IndexedDB 记录类型：用量与链接拆解。 */
 
 import type { LinkDraft } from '../link/types'
 
-export type GenerationSurface = 'comic' | 'character'
-export type GenerationStatus = 'running' | 'done' | 'error' | 'aborted'
-
-export interface GenerationRecord {
-  id: string
-  projectId: string | null
-  characterId: string | null
-  surface: GenerationSurface
-  /** 角色为 shotId；旧版漫画记录使用 `${pageId}:${slot}` */
-  targetId: string
-  prompt: string
-  negativePrompt: string
-  seed: number | null
-  params: Record<string, unknown>
-  status: GenerationStatus
-  imageIds: string[]
-  score: number | null
-  error: string | null
-  createdAt: number
-  elapsedMs: number | null
-}
-
 export interface UsageBucket {
-  calls: number
   imageCount: number
   chatPromptTokens: number
   chatCompletionTokens: number
@@ -39,7 +16,6 @@ export interface UsageBucket {
 export interface UsageDailyRecord extends UsageBucket {
   /** YYYY-MM-DD */
   date: string
-  byModel: Record<string, UsageBucket>
 }
 
 /** 链接拆解：一条笔记/视频一条记录，草稿里带作品信息和分析；原图只存 URL。 */
@@ -66,9 +42,4 @@ export interface LinkImageRecord {
   kind: LinkImageKind
   blob: Blob
   mime: string
-  width: number
-  height: number
-  prompt?: string
-  seed?: number | null
-  createdAt: number
 }

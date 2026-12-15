@@ -9,13 +9,16 @@ import {
   withDefaultShots,
 } from './draft.ts'
 import { SHEET_REQUIREMENTS } from './prompt.ts'
-import { CARD_SCHEMA_VERSION, SHOT_PROMPT_MAX_LENGTH } from './types.ts'
+import { SHOT_PROMPT_MAX_LENGTH } from './types.ts'
 import { sanitizeCard, validateDraft } from './validate.ts'
 
 function oldCard() {
   return {
     id: 'old-card',
     name: '旧卡',
+    nameLower: '旧卡',
+    revision: 3,
+    schemaVersion: 7,
     shots: [
       {
         id: 'old-shot',
@@ -24,6 +27,7 @@ function oldCard() {
         size: '1024x1536',
         role: 'cover',
         referenceIds: [],
+        candidateCount: 2,
       },
     ],
     generation: {
@@ -38,11 +42,13 @@ function oldCard() {
 test('旧卡缺字段时按 legacy 读取，新字段给默认值', () => {
   const card = sanitizeCard(oldCard())
   assert.ok(card)
-  assert.equal(card.schemaVersion, CARD_SCHEMA_VERSION)
+  assert.equal('nameLower' in card, false)
+  assert.equal('revision' in card, false)
+  assert.equal('schemaVersion' in card, false)
   assert.equal(card.shots[0].promptMode, 'legacy')
   assert.equal(card.shots[0].negativePrompt, null)
   assert.equal(card.shots[0].seed, null)
-  assert.equal(card.shots[0].candidateCount, 1)
+  assert.equal('candidateCount' in card.shots[0], false)
   assert.equal(card.shots[0].view, null)
   assert.equal(card.threeViewsInitialized, false)
 })
@@ -61,7 +67,6 @@ test('full 镜头的新字段能读回、规范化并保留', () => {
         seed: 42,
         role: 'cover',
         referenceIds: [],
-        candidateCount: 2,
       },
     ],
   })
@@ -70,13 +75,11 @@ test('full 镜头的新字段能读回、规范化并保留', () => {
   assert.equal(shot.promptMode, 'full')
   assert.equal(shot.negativePrompt, '')
   assert.equal(shot.seed, 42)
-  assert.equal(shot.candidateCount, 2)
 
   const normalized = normalizeDraft(draftFromCard(card))
   assert.equal(normalized.shots[0].promptMode, 'full')
   assert.equal(normalized.shots[0].negativePrompt, '')
   assert.equal(normalized.shots[0].seed, 42)
-  assert.equal(normalized.shots[0].candidateCount, 2)
 })
 
 test('新镜头和默认镜头都是 full，默认提示词包含可见的设定图要求', () => {
@@ -84,7 +87,6 @@ test('新镜头和默认镜头都是 full，默认提示词包含可见的设定
   assert.equal(shot.promptMode, 'full')
   assert.equal(shot.negativePrompt, null)
   assert.equal(shot.seed, null)
-  assert.equal(shot.candidateCount, 1)
   assert.equal(shot.role, 'reference')
 
   for (const item of createDefaultShots()) {
@@ -123,7 +125,7 @@ test('旧卡打开时补三视图槽位，重复调用不重复，删除后不�
   assert.equal(ensureThreeViewShots(deleted).shots.length, 3)
 })
 
-test('校验会拦住超长提示词、超长负向词、非法 seed 和候选数', () => {
+test('校验会拦住超长提示词、超长负向词和非法 seed', () => {
   const card = sanitizeCard(oldCard())
   assert.ok(card)
   const errors = validateDraft(
@@ -135,7 +137,6 @@ test('校验会拦住超长提示词、超长负向词、非法 seed 和候选�
           prompt: 'x'.repeat(SHOT_PROMPT_MAX_LENGTH + 1),
           negativePrompt: 'y'.repeat(601),
           seed: -1,
-          candidateCount: 3,
         },
       ],
     },
@@ -144,7 +145,6 @@ test('校验会拦住超长提示词、超长负向词、非法 seed 和候选�
   assert.ok(errors.some((item) => item.includes('提示词最多')))
   assert.ok(errors.some((item) => item.includes('负向词最多')))
   assert.ok(errors.some((item) => item.includes('seed 需要非负整数')))
-  assert.ok(errors.some((item) => item.includes('候选数需要是 1、2 或 4')))
 })
 
 test('旧卡补齐 persona、配色角色和表情动作默认值', () => {

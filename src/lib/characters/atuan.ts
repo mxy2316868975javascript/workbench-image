@@ -160,7 +160,6 @@ function shot(input: ShotInput): CharacterShot {
     negativePrompt: null,
     seed: null,
     referenceIds: [],
-    candidateCount: 1,
   }
 }
 

@@ -70,8 +70,6 @@ export interface CharacterShot {
   role: CharacterShotRole
   /** 本镜头使用的参考图 id；空表示纯文本生成 */
   referenceIds: string[]
-  /** 单次候选数量；Phase 3 使用，当前默认 1 */
-  candidateCount: 1 | 2 | 4
   /** 三视图槽位；普通镜头为 null */
   view: CharacterShotView | null
 }
@@ -111,17 +109,11 @@ export interface CharacterDraft {
 
 export interface CharacterCard extends CharacterDraft {
   id: string
-  /** 小写名称，列表搜索用 */
-  nameLower: string
   coverImageId: string | null
   referenceImageIds: string[]
   favorite: boolean
   /** IndexedDB 索引不处理 null，用 0/1 */
   archived: 0 | 1
-  /** 内容版本，每次写入 +1 */
-  revision: number
-  /** 结构版本，字段变更时提升 */
-  schemaVersion: number
   createdAt: number
   updatedAt: number
 }
@@ -179,7 +171,6 @@ export interface SaveCharacterInput {
   removeAssetImageIds?: string[]
 }
 
-export const CARD_SCHEMA_VERSION = 8
 export const NAME_MAX_LENGTH = 40
 export const STYLE_MAX_LENGTH = 400
 export const ACTING_MAX_LENGTH = 600

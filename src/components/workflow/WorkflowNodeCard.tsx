@@ -39,11 +39,8 @@ export interface WorkflowNodeCardProps {
   footerLeft?: string | null
   footerRight?: ReactNode
   progress?: { done: number; total: number } | null
-  indeterminate?: boolean
   targetHandles?: NodePortSpec[]
   sourceHandles?: NodePortSpec[]
-  /** 运行脉冲、完成回弹等一次性光效，绝对定位覆盖在卡片上。 */
-  overlay?: ReactNode
   className?: string
   style?: CSSProperties
 }
@@ -92,16 +89,13 @@ export function WorkflowNodeCard({
   footerLeft,
   footerRight,
   progress,
-  indeterminate = false,
   targetHandles,
   sourceHandles,
-  overlay,
   className,
   style,
 }: WorkflowNodeCardProps) {
   const percent =
     progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : null
-  const hasProgress = percent !== null || indeterminate
 
   return (
     <div
@@ -115,7 +109,6 @@ export function WorkflowNodeCard({
     >
       <Ports specs={targetHandles} kind="target" />
       <Ports specs={sourceHandles} kind="source" />
-      {overlay}
 
       <div className="flex items-start gap-2.5">
         <span className="wf-node__icon">
@@ -141,12 +134,9 @@ export function WorkflowNodeCard({
         <span className="shrink-0 font-mono tabular-nums">{footerRight}</span>
       </div>
 
-      {hasProgress ? (
+      {percent !== null ? (
         <span className="wf-node__progress" aria-hidden="true">
-          <span
-            className={cn('wf-node__progress-fill', indeterminate && 'is-indeterminate')}
-            style={indeterminate ? undefined : { width: `${percent ?? 0}%` }}
-          />
+          <span className="wf-node__progress-fill" style={{ width: `${percent}%` }} />
         </span>
       ) : null}
     </div>

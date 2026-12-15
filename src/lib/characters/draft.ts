@@ -88,7 +88,6 @@ export function createCharacterShot(input: CharacterShotInput = {}): CharacterSh
     seed: null,
     role: input.role ?? 'reference',
     referenceIds: [],
-    candidateCount: 1,
     view: input.view ?? null,
   }
 }
@@ -204,7 +203,6 @@ export function normalizeDraft(draft: CharacterDraft): CharacterDraft {
           : null,
       role: shot.view ? 'reference' : shot.role === 'cover' ? 'cover' : 'reference',
       referenceIds: uniqueStrings(shot.referenceIds ?? []),
-      candidateCount: shot.candidateCount === 2 || shot.candidateCount === 4 ? shot.candidateCount : 1,
       view: shot.view === 'front' || shot.view === 'side' || shot.view === 'back' ? shot.view : null,
     })),
     generation: cloneGeneration(draft.generation),

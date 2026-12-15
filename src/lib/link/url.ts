@@ -14,14 +14,14 @@ function isDouyinHost(hostname: string): boolean {
 }
 
 /** 从分享文案里取第一个链接，去掉中文标点尾巴。 */
-export function extractUrlFromText(value: string): string {
+function extractUrlFromText(value: string): string {
   const text = String(value ?? '')
   const match = text.match(/https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/)
   if (!match) return ''
   return match[0].replace(/[),.;，。；）]+$/u, '')
 }
 
-export function detectPlatform(value: string): LinkPlatform | null {
+function detectPlatform(value: string): LinkPlatform | null {
   try {
     const parsed = new URL(value)
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null

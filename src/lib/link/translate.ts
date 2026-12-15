@@ -7,8 +7,6 @@ import { scrubAuthorText, stripAuthorLines } from './author-filter.ts'
 import { assertTranslationComplete, parseTranslation } from './translate-parse.ts'
 import type { LinkAnalysis, LinkSource, LinkTranslation } from './types'
 
-export { parseTranslation } from './translate-parse.ts'
-
 const TRANSLATE_SYSTEM_PROMPT = `你在把中文图文内容翻译成英文。
 用户会给你标题、正文段落（带 id）、标签、摘要、观察，以及每张图的画面描述和文字行（带 index）。
 只输出 JSON：

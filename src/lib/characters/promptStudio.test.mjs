@@ -28,7 +28,6 @@ test('提示词生图草稿使用 full 镜头并保留完整提示词和参数',
   assert.equal(shot.seed, 42)
   assert.equal(shot.role, 'cover')
   assert.deepEqual(shot.referenceIds, ['ref-1', 'ref-2'])
-  assert.equal(shot.candidateCount, 1)
   assert.ok(!shot.prompt.includes(SHEET_REQUIREMENTS))
 
   const views = draft.shots.slice(1)

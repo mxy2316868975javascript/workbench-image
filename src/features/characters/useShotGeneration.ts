@@ -16,13 +16,12 @@ export type ShotStatus = 'idle' | 'queued' | 'streaming' | 'done' | 'error'
 
 export interface ShotResult {
   prompt: string
-  /** 本次实际生效的负向词，写历史用 */
+  /** 本次实际生效的负向词 */
   negativePrompt: string
   prepared: PreparedImage
   /** object URL，供预览；卸载时统一回收 */
   preview: string
   score: number | null
-  issues: string[]
   seed: number | null
   attempts: number
 }
@@ -250,7 +249,6 @@ export function useShotGeneration({
             prepared: generated.prepared,
             preview,
             score: generated.score?.score ?? null,
-            issues: generated.score?.issues ?? [],
             seed: generated.seed,
             attempts: generated.attempts,
           }

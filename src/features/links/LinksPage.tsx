@@ -268,13 +268,14 @@ export function LinksPage() {
 
       <div data-app-scroll className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
         <div className="relative h-[440px] min-h-0 min-w-0 shrink-0 border-b border-line lg:h-auto lg:flex-1 lg:border-b-0">
-          <LinkWorkflowCanvas nodes={nodes} selectedId={selected} onSelect={select} active />
+          <LinkWorkflowCanvas nodes={nodes} selectedId={selected} onSelect={select} />
         </div>
 
         <aside className="min-h-0 bg-panel/60 lg:w-[390px] lg:shrink-0 lg:overflow-y-auto lg:border-l lg:border-line">
           <LinkInspector
             draft={draft}
             run={run}
+            nodes={nodes}
             nodeId={selected}
             runningZh={runningZh}
             runningEn={runningEn}

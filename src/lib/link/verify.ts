@@ -7,7 +7,7 @@ import { extractJson } from '../openai/extract-json.ts'
 import { chatJson } from '../openai/json.ts'
 import { compareLines, type TextVerifyResult } from './text-compare.ts'
 
-export { compareLines, findUnexpectedText, type TextVerifyResult } from './text-compare.ts'
+export { findUnexpectedText, type TextVerifyResult } from './text-compare.ts'
 
 const VERIFY_PROMPT = `你在校对一张图片里的文字。逐字提取图片中出现的所有文字行，不要修改，不要补全，不要解释。
 只输出 JSON：

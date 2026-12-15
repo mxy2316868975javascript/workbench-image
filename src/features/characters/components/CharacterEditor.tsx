@@ -45,7 +45,6 @@ import {
   withDefaultShots,
 } from '@/lib/characters'
 import { cn } from '@/lib/cn'
-import { addGeneration } from '@/lib/db/history'
 import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
 import { messageOf } from '@/lib/errors'
 import { blobToDataUrl, dataUrlToBlob } from '@/lib/image-data'
@@ -603,29 +602,6 @@ export function CharacterEditor(props: CharacterEditorProps) {
     void saveGeneratedImage(ownerId, result.prepared, shot.id, shot.purpose, sessionId).catch((cause) =>
       console.warn('[角色卡] 生成图落库失败', cause),
     )
-    void addGeneration({
-      id: crypto.randomUUID(),
-      projectId: null,
-      characterId: ownerId,
-      surface: 'character',
-      targetId: shot.id,
-      prompt: result.prompt,
-      negativePrompt: result.negativePrompt,
-      seed: result.seed,
-      params: {
-        size: shot.size,
-        role: shot.role,
-        attempts: result.attempts,
-        promptMode: shot.promptMode,
-        shotSeed: shot.seed,
-      },
-      status: 'done',
-      imageIds: [result.prepared.id],
-      score: result.score,
-      error: null,
-      createdAt: Date.now(),
-      elapsedMs: null,
-    }).catch((cause) => console.warn('[角色卡] 生成历史写入失败', cause))
 
     if (shot.role === 'cover') {
       setReferences((previous) => previous.filter((item) => item.shotId !== shot.id))

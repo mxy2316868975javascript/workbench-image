@@ -193,7 +193,6 @@ export function PromptStudioDialog({ onClose, onSave, onSaved }: PromptStudioDia
       seed,
       role: 'cover',
       referenceIds: references.map((item) => item.prepared.id),
-      candidateCount: 1,
       view: null,
     }
 

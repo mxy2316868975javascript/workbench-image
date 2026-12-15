@@ -65,7 +65,7 @@ function lineKey(text: string): string {
 }
 
 /** 同一角色只留一条：优先原封面行，避免中英文各写一遍。 */
-export function dedupeCoverLines(lines: LinkCoverLine[]): LinkCoverLine[] {
+function dedupeCoverLines(lines: LinkCoverLine[]): LinkCoverLine[] {
   const out: LinkCoverLine[] = []
   for (const line of lines) {
     const text = line.text.trim()
@@ -92,7 +92,7 @@ export function dedupeCoverLines(lines: LinkCoverLine[]): LinkCoverLine[] {
  * 标题不带总数：只删掉「6条…」这类前导条数，不猜本期有几条。
  * 条数只能由 countEpisodeFacts 从正文编号里数出来。
  */
-export function scopeTitleCount(lines: LinkCoverLine[]): LinkCoverLine[] {
+function scopeTitleCount(lines: LinkCoverLine[]): LinkCoverLine[] {
   const titleIndex = lines.findIndex((line) => line.role === 'title')
   if (titleIndex < 0) return lines
   const title = lines[titleIndex]
@@ -250,7 +250,7 @@ function applyVerifiedCount(lines: LinkCoverLine[], count: number | null): LinkC
   const badgeIndex = cleaned.findIndex((line) => line.role === 'badge')
   if (badgeIndex >= 0) {
     const badge = cleaned[badgeIndex]
-    if (badge) cleaned[badgeIndex] = { ...badge, text: badge.text ? `${badge.text}·${label}` : label }
+    if (badge) cleaned[badgeIndex] = { ...badge, text: `${badge.text}·${label}` }
     return cleaned
   }
   cleaned.push({ role: 'badge', text: label, fromSource: false })

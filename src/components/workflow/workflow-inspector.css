@@ -7,11 +7,6 @@
   background: radial-gradient(120% 140% at 0% 0%, rgb(255 255 255 / 0.035), transparent 55%), var(--bg-panel);
 }
 
-.wf-inspector-section--bordered {
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-}
-
 /* ── 子步骤时间线 ─────────────────────────────────────────────
    轴线固定在 20px 标记列的正中；线从标记底边落到下一行标记顶边。 */
 .wf-substeps {

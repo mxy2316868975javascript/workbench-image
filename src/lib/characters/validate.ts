@@ -17,7 +17,6 @@ import {
   ASSET_DESC_MAX,
   ASSET_NAME_MAX,
   BOUNDARY_MAX,
-  CARD_SCHEMA_VERSION,
   DEFAULT_SHOT_SIZE,
   MAX_BOUNDARIES,
   MAX_EXPRESSIONS,
@@ -57,10 +56,6 @@ function readNullableString(value: unknown, maxLength: number): string | null {
 function readSeed(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null
   return Math.max(0, Math.min(2 ** 32 - 1, Math.trunc(value)))
-}
-
-function readCandidateCount(value: unknown): 1 | 2 | 4 {
-  return value === 2 || value === 4 ? value : 1
 }
 
 function readPromptMode(value: unknown): CharacterShotPromptMode {
@@ -242,9 +237,6 @@ export function validateDraft(draft: CharacterDraft, referenceCount: number): st
     if (shot.seed !== null && (!Number.isInteger(shot.seed) || shot.seed < 0)) {
       errors.push(`第 ${index + 1} 个镜头 seed 需要非负整数`)
     }
-    if (shot.candidateCount !== 1 && shot.candidateCount !== 2 && shot.candidateCount !== 4) {
-      errors.push(`第 ${index + 1} 个镜头候选数需要是 1、2 或 4`)
-    }
     if (!SHOT_SIZE_PATTERN.test(shot.size)) errors.push(`第 ${index + 1} 个镜头尺寸需要 宽x高`)
   }
 
@@ -279,7 +271,6 @@ function readShots(value: unknown): CharacterShot[] {
       seed: readSeed(item.seed),
       role: view ? 'reference' : item.role === 'cover' ? 'cover' : 'reference',
       referenceIds: readStringArray(item.referenceIds, 3, 64),
-      candidateCount: readCandidateCount(item.candidateCount),
       view,
     })
     if (shots.length >= MAX_SHOTS) break
@@ -317,7 +308,6 @@ export function sanitizeCard(value: unknown): CharacterCard | null {
   return {
     id,
     name,
-    nameLower: name.toLowerCase(),
     species: readString(value.species, 80),
     proportion: readString(value.proportion, 120),
     face: readString(value.face, 200),
@@ -341,8 +331,6 @@ export function sanitizeCard(value: unknown): CharacterCard | null {
     referenceImageIds: readStringArray(value.referenceImageIds, MAX_REFERENCES, 64),
     favorite: value.favorite === true,
     archived: value.archived === 1 || value.archived === true ? 1 : 0,
-    revision: Math.max(1, Math.floor(readNumber(value.revision, 1))),
-    schemaVersion: CARD_SCHEMA_VERSION,
     createdAt,
     updatedAt,
   }

@@ -15,7 +15,7 @@ import {
   SHOT_PROMPT_MAX_LENGTH,
   STYLE_MAX_LENGTH,
 } from './types.ts'
-import { sanitizeCard, validateDraft } from './validate.ts'
+import { isValidShotSize, sanitizeCard, validateDraft } from './validate.ts'
 
 export type CharacterShotRole = CharacterShot['role']
 export type CharacterImportShot = CharacterShot
@@ -36,8 +36,6 @@ export interface CharacterImport {
 
 export { DEFAULT_SHOT_SIZE }
 export const MAX_IMPORT_SHOTS = MAX_SHOTS - 3
-
-const SIZE_PATTERN = /^\d{3,4}x\d{3,4}$/
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -124,11 +122,10 @@ function readShot(value: unknown, index: number, used: Set<string>): CharacterSh
       typeof record.negativePrompt === 'string'
         ? record.negativePrompt.trim().slice(0, SHOT_NEGATIVE_MAX_LENGTH)
         : null,
-    size: SIZE_PATTERN.test(rawSize) ? rawSize : DEFAULT_SHOT_SIZE,
+    size: isValidShotSize(rawSize) ? rawSize : DEFAULT_SHOT_SIZE,
     seed: readSeed(record.seed),
     role,
     referenceIds: [],
-    candidateCount: record.candidateCount === 2 || record.candidateCount === 4 ? record.candidateCount : 1,
     view,
   }
 }

@@ -4,8 +4,6 @@ import type { UsageBucket, UsageDailyRecord } from './types'
 
 export interface UsageEvent {
   date?: string
-  model: string
-  kind: 'chat' | 'image'
   imageCount?: number
   promptTokens?: number
   completionTokens?: number
@@ -22,7 +20,6 @@ export function todayKey(date = new Date()): string {
 
 function emptyBucket(): UsageBucket {
   return {
-    calls: 0,
     imageCount: 0,
     chatPromptTokens: 0,
     chatCompletionTokens: 0,
@@ -35,7 +32,6 @@ function emptyBucket(): UsageBucket {
 
 function addToBucket(bucket: UsageBucket, event: UsageEvent): UsageBucket {
   return {
-    calls: bucket.calls + 1,
     imageCount: bucket.imageCount + (event.imageCount ?? 0),
     chatPromptTokens: bucket.chatPromptTokens + (event.promptTokens ?? 0),
     chatCompletionTokens: bucket.chatCompletionTokens + (event.completionTokens ?? 0),
@@ -51,10 +47,8 @@ export async function recordUsage(event: UsageEvent): Promise<void> {
   const db = await getDB()
   const tx = db.transaction('usageDaily', 'readwrite')
   const store = tx.objectStore('usageDaily')
-  const existing = (await store.get(date)) ?? { ...emptyBucket(), date, byModel: {} }
-  const byModel = { ...existing.byModel }
-  byModel[event.model] = addToBucket(byModel[event.model] ?? emptyBucket(), event)
-  await store.put({ ...addToBucket(existing, event), date, byModel })
+  const existing = (await store.get(date)) ?? { ...emptyBucket(), date }
+  await store.put({ ...addToBucket(existing, event), date })
   await tx.done
 }
 

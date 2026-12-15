@@ -2,13 +2,7 @@ import { getDB } from '../db/core'
 import { AppError } from '../errors'
 import { remapCharacterAssetImages } from './assets'
 import { normalizeDraft } from './draft'
-import {
-  CARD_SCHEMA_VERSION,
-  type CharacterCard,
-  type CharacterImageRecord,
-  type PreparedImage,
-  type SaveCharacterInput,
-} from './types'
+import type { CharacterCard, CharacterImageRecord, PreparedImage, SaveCharacterInput } from './types'
 import { sanitizeCard, validateDraft } from './validate'
 
 function notFound(): AppError {
@@ -119,13 +113,10 @@ export async function saveCharacter(input: SaveCharacterInput): Promise<Characte
   const card: CharacterCard = {
     ...draft,
     id: cardId,
-    nameLower: draft.name.toLowerCase(),
     coverImageId,
     referenceImageIds,
     favorite: existing?.favorite ?? false,
     archived: existing?.archived ?? 0,
-    revision: (existing?.revision ?? 0) + 1,
-    schemaVersion: CARD_SCHEMA_VERSION,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   }
@@ -189,7 +180,6 @@ export async function duplicateCharacter(id: string): Promise<CharacterCard> {
     ...existing,
     id: nextId,
     name,
-    nameLower: name.toLowerCase(),
     coverImageId,
     referenceImageIds,
     expressions: remapCharacterAssetImages(existing.expressions ?? [], imageIdMap),
@@ -200,7 +190,6 @@ export async function duplicateCharacter(id: string): Promise<CharacterCard> {
     })),
     favorite: false,
     archived: 0,
-    revision: 1,
     createdAt: now,
     updatedAt: now,
   }
@@ -225,7 +214,6 @@ export async function setCharacterFlags(
   const next: CharacterCard = {
     ...existing,
     ...patch,
-    revision: existing.revision + 1,
     updatedAt: Date.now(),
   }
 

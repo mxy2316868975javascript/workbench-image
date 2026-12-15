@@ -63,7 +63,7 @@ function handlesIn(text: string): string[] {
 }
 
 /** 一行是否只属于某个允许的署名（账号本身或「作者：账号」）。 */
-export function isAllowedHandle(line: string, allowed: string[]): boolean {
+function isAllowedHandle(line: string, allowed: string[]): boolean {
   const keys = allowed.map(compact).filter(Boolean)
   if (keys.length === 0) return false
   const value = compact(line)

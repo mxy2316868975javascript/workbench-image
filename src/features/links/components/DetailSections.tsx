@@ -1,12 +1,11 @@
 import { WorkflowInspectorSection } from '@/components/workflow/WorkflowInspectorSection'
-import { cn } from '@/lib/cn'
 import type { DetailEntry, DetailField, DetailSection } from '../workflow/inspector-details'
 
 /** 检查器详情分区：字段行 + 条目卡，长列表由 section 自己折叠。 */
-export function DetailSections({ sections, className }: { sections: DetailSection[]; className?: string }) {
+export function DetailSections({ sections }: { sections: DetailSection[] }) {
   if (sections.length === 0) return null
   return (
-    <div className={cn('space-y-4', className)}>
+    <div className="space-y-4">
       {sections.map((section) => (
         <WorkflowInspectorSection
           key={section.id}

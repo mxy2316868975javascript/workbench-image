@@ -63,8 +63,6 @@ export interface LinkNodeDefinition {
   position: XYPosition
   handles: LinkNodeHandle
   substeps: LinkNodeSubstepDefinition[]
-  /** 需要人工确认后才算完成 */
-  review: boolean
 }
 
 const sub = (id: string, label: string) => ({ id, label })
@@ -80,7 +78,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 0, y: 0 },
     handles: { target: null, source: 'right' },
     substeps: [sub('parse', '提取链接'), sub('platform', '识别平台')],
-    review: false,
   },
   login: {
     id: 'login',
@@ -92,7 +89,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 384, y: 0 },
     handles: { target: 'left', source: 'right' },
     substeps: [sub('check', '检查登录态'), sub('scan', '等待扫码')],
-    review: false,
   },
   content: {
     id: 'content',
@@ -104,7 +100,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 768, y: 0 },
     handles: { target: 'left', source: 'bottom' },
     substeps: [sub('metadata', '读取元数据'), sub('media', '准备配图')],
-    review: false,
   },
   clean: {
     id: 'clean',
@@ -116,7 +111,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 768, y: 180 },
     handles: { target: 'top', source: 'left' },
     substeps: [sub('dedupe', '去重'), sub('stats', '归档')],
-    review: false,
   },
   vision: {
     id: 'vision',
@@ -128,7 +122,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 384, y: 180 },
     handles: { target: 'right', source: 'left' },
     substeps: [sub('ocr', '逐图识别'), sub('structure', '整理文案'), sub('plan', '整理画面')],
-    review: false,
   },
   analyze: {
     id: 'analyze',
@@ -140,7 +133,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 0, y: 180 },
     handles: { target: 'right', source: 'bottom' },
     substeps: [sub('rules', '规则分析'), sub('llm', '模型洞察')],
-    review: false,
   },
   cover: {
     id: 'cover',
@@ -152,7 +144,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 0, y: 360 },
     handles: { target: 'top', source: 'bottom' },
     substeps: [sub('ocr', '识别封面'), sub('brief', '生成文案'), sub('select', '选择标题')],
-    review: true,
   },
   review: {
     id: 'review',
@@ -164,7 +155,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 0, y: 540 },
     handles: { target: 'top', source: 'right' },
     substeps: [sub('confirm', '确认分析')],
-    review: true,
   },
   sample: {
     id: 'sample',
@@ -176,7 +166,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 384, y: 360 },
     handles: { target: 'left', source: 'right' },
     substeps: [sub('plan', '整理画面'), sub('generate', '生成样图'), sub('confirm', '确认样图')],
-    review: true,
   },
   translate: {
     id: 'translate',
@@ -188,7 +177,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 384, y: 540 },
     handles: { target: 'left', source: 'right' },
     substeps: [sub('text', '翻译文案'), sub('images', '翻译图上文字')],
-    review: false,
   },
   batch: {
     id: 'batch',
@@ -200,7 +188,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 768, y: 360 },
     handles: { target: 'left', source: 'right' },
     substeps: [sub('generate', '逐张生成')],
-    review: false,
   },
   'en-sample': {
     id: 'en-sample',
@@ -212,7 +199,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 768, y: 540 },
     handles: { target: 'left', source: 'bottom' },
     substeps: [sub('plan', '整理画面'), sub('generate', '生成英文样图'), sub('confirm', '确认英文样图')],
-    review: true,
   },
   'en-batch': {
     id: 'en-batch',
@@ -224,7 +210,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 768, y: 720 },
     handles: { target: 'top', source: 'right' },
     substeps: [sub('generate', '逐张生成')],
-    review: false,
   },
   preview: {
     id: 'preview',
@@ -236,7 +221,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 1152, y: 360 },
     handles: { target: 'left', source: null },
     substeps: [sub('open', '打开预览'), sub('copy', '复制结果')],
-    review: false,
   },
   'en-preview': {
     id: 'en-preview',
@@ -248,7 +232,6 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     position: { x: 1152, y: 720 },
     handles: { target: 'left', source: null },
     substeps: [sub('open', '打开英文预览'), sub('copy', '复制英文结果')],
-    review: false,
   },
 }
 
@@ -539,7 +522,6 @@ function hasDoneData(id: LinkNodeId, draft: LinkDraft): boolean {
 
 function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
   const source = draft.source
-  const generation = generationProgress(draft)
   switch (id) {
     case 'link':
       if (!draft.url) return '粘贴链接开始'
@@ -574,8 +556,10 @@ function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
     case 'translate':
       if (!draft.translation) return '等待翻译'
       return `${draft.translation.title.slice(0, 20)} · ${draft.translation.tags.length} 个英文标签`
-    case 'batch':
+    case 'batch': {
+      const generation = generationProgress(draft)
       return `${generation.done}/${generation.total} 张 · ${draft.imagePlan.filter((plan) => plan.status === 'error').length} 失败`
+    }
     case 'en-sample':
       if (!hasEnSampleImage(draft)) return '等待生成'
       return isEnSampleConfirmed(draft) ? '已确认英文样图' : '等待确认'

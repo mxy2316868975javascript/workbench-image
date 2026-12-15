@@ -63,8 +63,6 @@ export interface CalibrateTrial {
   round: number
   /** 本轮使用的卡；第 1 轮是原卡 */
   draft: CharacterDraft
-  /** 本轮实际发送的提示词 */
-  prompt: string
   /** 试拍图 data URL */
   imageUrl: string
   /** 0-100 */
@@ -166,7 +164,6 @@ export async function calibrateCharacter(input: CalibrateInput, deps: CalibrateD
     const trial: CalibrateTrial = {
       round,
       draft: current,
-      prompt,
       imageUrl,
       score: scored.score,
       issues: scored.issues,

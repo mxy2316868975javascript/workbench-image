@@ -470,7 +470,8 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
   }> => {
     const terms = input.authorTerms ?? []
     let warning: string | null = null
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    let attempt = 0
+    for (;;) {
       const result = await generateLinkImage({
         source: input.source,
         plan: input.plan,
@@ -495,23 +496,25 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       })
       if (checked.warning) warning = checked.warning
       if (checked.hits.length > 0) {
-        if (attempt === 1) {
+        if (attempt >= 1) {
           throw new AppError({
             kind: 'validation',
             message: `生成图出现第三方署名（${checked.hits.join('、')}），已自动重试 1 次仍失败`,
           })
         }
+        attempt += 1
         continue
       }
       // 封面不允许插画内出现标签/标注/漂浮数字；重试一次（第二次不带参考图）仍存在就失败。
       const cover = (input.variant ?? 'page') === 'cover'
       if (cover && checked.unexpected.length > 0) {
-        if (attempt === 1) {
+        if (attempt >= 1) {
           throw new AppError({
             kind: 'validation',
             message: `封面插画里出现多余文字（${checked.unexpected.slice(0, 4).join('、')}），已自动重试 1 次仍存在`,
           })
         }
+        attempt += 1
         continue
       }
       if (!cover && checked.unexpected.length > 0) {
@@ -519,7 +522,6 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       }
       return { result, check: checked.check, warning }
     }
-    throw new AppError({ kind: 'validation', message: '生成图文字校验失败' })
   }
 
   const applySnapshot = (snapshot: LinkJobSnapshot): void => {
@@ -691,7 +693,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     }
   }
 
-  const beginJob = async (target: LinkDraft, force = false): Promise<void> => {
+  const beginJob = async (target: LinkDraft): Promise<void> => {
     if (get().runningZh || get().runningEn || get().pipelineRunning) {
       set({ error: '当前任务还在运行，先点「停止」再开始' })
       return
@@ -708,7 +710,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       jobAbort?.abort()
       jobAbort = new AbortController()
       activePoll = jobAbort
-      const { jobId } = await createLinkJob(target.url, { force }, jobAbort.signal)
+      const { jobId } = await createLinkJob(target.url, jobAbort.signal)
       set({ jobId })
       await pollLinkJob(jobId, { onSnapshot: applySnapshot, signal: jobAbort.signal })
     } catch (error) {
@@ -879,7 +881,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       const draft = await prepareFetch(target, parsed)
       if (!draft) return
       set({ error: null })
-      await beginJob(draft, true)
+      await beginJob(draft)
       // 抓取完成后 finishJob 在后台继续下载、OCR 和分析，等流水线结束再自动推进。
       if (await waitUntilPipelineIdle()) await advanceZh()
     },
@@ -909,7 +911,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       if (!current.source || target.id !== current.id) {
         const draft = await prepareFetch(target, parsed)
         if (!draft) return
-        await beginJob(draft, true)
+        await beginJob(draft)
         if (await waitUntilPipelineIdle()) await advanceZh()
         return
       }
@@ -1041,13 +1043,13 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       }
       const target = resolveLinkProjectTarget({ draft: current, url: parsed.url, history: get().history })
       if (current.source && target.id === current.id) {
-        void beginJob(current, true)
+        void beginJob(current)
         return
       }
       void (async () => {
         const draft = await prepareFetch(target, parsed)
         if (!draft) return
-        await beginJob(draft, true)
+        await beginJob(draft)
       })()
     },
 
@@ -1116,16 +1118,6 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           try {
             const blob = await fetchLinkImage(item.url, signal)
             images[item.index] = await blobToDataUrl(blob)
-            let width = 0
-            let height = 0
-            try {
-              const bitmap = await createImageBitmap(blob)
-              width = bitmap.width
-              height = bitmap.height
-              bitmap.close()
-            } catch {
-              /* 宽高只用于展示，取不到不影响流程 */
-            }
             try {
               await replaceLinkImage({
                 id: crypto.randomUUID(),
@@ -1134,9 +1126,6 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
                 kind: 'source',
                 blob,
                 mime: blob.type || 'image/webp',
-                width,
-                height,
-                createdAt: Date.now(),
               })
             } catch (error) {
               if (signal.aborted) return
@@ -1582,7 +1571,6 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
                 lines: sourceLines,
                 illustration: sourceDescription,
                 ocrVersion: current.contentVersion,
-                ocrSourceUrl: current.source.coverUrl,
               }
               set((state) => ({
                 draft: { ...state.draft, coverSource, updatedAt: nowIso() },
@@ -2286,8 +2274,6 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           index: samplePlan.index,
           kind: english ? 'sample-en' : 'sample',
           dataUrl: result.dataUrl,
-          prompt: result.prompt,
-          seed: result.seed,
         })
         const nextPlans = plans.map((plan) =>
           plan.index === samplePlan.index ? { ...plan, imageId: saved.id, status: 'sample' as const } : plan,
@@ -2536,8 +2522,6 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
               index: plan.index,
               kind: english ? 'generated-en' : 'generated',
               dataUrl: result.dataUrl,
-              prompt: result.prompt,
-              seed: result.seed,
             })
             done += 1
             set((state) => {
@@ -2777,8 +2761,6 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           index,
           kind: english ? 'generated-en' : 'generated',
           dataUrl: result.dataUrl,
-          prompt: result.prompt,
-          seed: result.seed,
         })
         set((state) => ({
           draft: english

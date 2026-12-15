@@ -8,7 +8,6 @@ export interface PromptPreset {
   prompt: string
   negativePrompt: string
   size: string
-  tags: string[]
 }
 
 const PROFESSIONAL_NEGATIVE = `round face, chubby cheeks, full cheeks, baby face, childlike, teen, childish, stern, serious, angry, scary, frowning, frown, glare, cold, intimidating, grim, horror, villain, evil, harsh shadows, heavy makeup, dark circles, male, man, beard, letter A, extra letters, text on the hoodie, duplicate logo, deformed glasses, extra fingers, deformed hand, watermark, low quality, blurry`
@@ -244,7 +243,6 @@ const PROFESSIONAL_ROLE_PRESETS: PromptPreset[] = PROFESSIONAL_ROLE_SEEDS.map((r
   prompt: buildProfessionalRolePrompt(role),
   negativePrompt: PROFESSIONAL_NEGATIVE,
   size: '1024x1024',
-  tags: ['头像', '女性', '专业', role.name],
 }))
 
 export const PROMPT_PRESETS: PromptPreset[] = [
@@ -254,7 +252,6 @@ export const PROMPT_PRESETS: PromptPreset[] = [
     prompt: `3D cartoon avatar of a young adult Chinese woman in her early 20s, original character design, Pixar/Disney animation style, feminine facial features, long eyelashes, high ponytail, half-body bust portrait, looking at camera with a confident slight smile, wearing a black baseball cap with a single glowing gold capital letter "M" centered on the front, no other text or logos, thick black rectangular glasses, a deep crimson red hoodie, right hand resting on her chin, dark background with green Matrix digital code rain, soft bokeh, neon-green rim light from the left, cinematic lighting, highly detailed, centered composition, square 1:1`,
     negativePrompt: `male, man, masculine, beard, stubble, letter A, extra letters, text on the hoodie, duplicate logo, deformed glasses, extra fingers, deformed hand, watermark, low quality, blurry, photorealistic, black hoodie`,
     size: '1024x1024',
-    tags: ['头像', '女性', '3D'],
   },
   {
     id: 'avatar-female-25d',
@@ -262,7 +259,6 @@ export const PROMPT_PRESETS: PromptPreset[] = [
     prompt: `2.5D semi-realistic cyberpunk avatar of a young adult Chinese woman in her mid-20s, original character design, sharp feminine features, long dark hair, subtle eyeliner, confident smirk, looking at camera, wearing a deep red baseball cap with a single glowing gold capital letter "M" centered on the front, no other text or logos, thin black rectangular glasses, a deep red techwear hoodie, arms crossed, dark red and black background with red Matrix digital code rain, neon red and gold rim light, cinematic lighting, highly detailed, centered composition, square 1:1`,
     negativePrompt: `male, man, masculine, beard, stubble, letter A, extra letters, text on the hoodie, duplicate logo, deformed glasses, extra fingers, watermark, low quality, blurry, 3D cartoon`,
     size: '1024x1024',
-    tags: ['头像', '女性', '2.5D'],
   },
   {
     id: 'avatar-female-2d',
@@ -270,7 +266,6 @@ export const PROMPT_PRESETS: PromptPreset[] = [
     prompt: `2D anime-style illustration avatar of a young adult Chinese woman, original character design, cel-shaded, bold clean line art, feminine facial features, high ponytail, playful confident smile, half-body bust portrait, wearing a black baseball cap with a single glowing gold capital letter "M" centered on the front, no other text or logos, round black glasses, a deep crimson red hoodie, one hand adjusting the cap brim, dark background with green Matrix digital code rain, neon green and gold rim light, vibrant colors, highly detailed, centered composition, square 1:1`,
     negativePrompt: `male, man, masculine, beard, stubble, letter A, extra letters, text on the hoodie, duplicate logo, deformed glasses, extra fingers, watermark, low quality, blurry, 3D render, photorealistic`,
     size: '1024x1024',
-    tags: ['头像', '女性', '2D'],
   },
   {
     id: 'avatar-female-2d-twintails',
@@ -278,7 +273,6 @@ export const PROMPT_PRESETS: PromptPreset[] = [
     prompt: `2D anime-style illustration avatar of a playful Chinese woman in her early 20s, twin tails, round black glasses, big expressive eyes, cheerful smile, cel-shaded, bold clean line art, half-body bust portrait, wearing a black baseball cap with a single glowing gold capital letter "M" centered on the front, no other text or logos, a deep crimson red hoodie, one hand raised near her cheek making a small peace sign with glossy bright red manicured nails clearly visible, elegant fingers, dark background with green Matrix digital code rain, neon green and gold rim light, vibrant colors, highly detailed, centered composition, square 1:1`,
     negativePrompt: `male, man, masculine, beard, stubble, bare nails, no nail polish, chipped nail polish, gloves, letter A, extra letters, text on the hoodie, duplicate logo, deformed glasses, extra fingers, deformed hand, watermark, low quality, blurry, 3D render, photorealistic`,
     size: '1024x1024',
-    tags: ['头像', '女性', '2D', '双马尾'],
   },
   {
     id: 'avatar-professional-advisor',
@@ -286,7 +280,6 @@ export const PROMPT_PRESETS: PromptPreset[] = [
     prompt: `Professional 3D cartoon portrait of a young adult Chinese woman in her late 20s to early 30s, long oval face, defined jawline, slender mature proportions, high cheekbones, low black ponytail, thin black rectangular glasses, original character design, Pixar/Disney animation style, head-and-shoulders portrait, polished, competent, intelligent, warm friendly approachable expression, relaxed eyebrows, kind confident eyes, gentle smile, looking at camera, wearing a black baseball cap with a single glowing gold capital letter "M" centered on the front, no other text or logos, a deep crimson red hoodie, dark background with green Matrix digital code rain, soft bokeh, warm rim light from the left, soft cinematic professional headshot lighting, highly detailed, centered composition, square 1:1, calm confident closed-mouth smile`,
     negativePrompt: PROFESSIONAL_NEGATIVE,
     size: '1024x1024',
-    tags: ['头像', '女性', '专业'],
   },
   {
     id: 'avatar-professional-lead',
@@ -294,7 +287,6 @@ export const PROMPT_PRESETS: PromptPreset[] = [
     prompt: `Professional 3D cartoon portrait of a young adult Chinese woman in her late 20s to early 30s, slender face, sharp defined jawline, high cheekbones, mature adult proportions, sleek short black bob, thin black glasses, original character design, Pixar/Disney animation style, head-and-shoulders portrait, polished, competent, intelligent, warm friendly approachable expression, relaxed eyebrows, kind confident eyes, gentle smile, looking at camera, wearing a deep red baseball cap with a single glowing gold capital letter "M" centered on the front, no other text or logos, a deep crimson red hoodie, dark background with red Matrix digital code rain, soft bokeh, warm rim light from the left, soft cinematic professional headshot lighting, highly detailed, centered composition, square 1:1, confident warm smile, leadership presence`,
     negativePrompt: PROFESSIONAL_NEGATIVE,
     size: '1024x1024',
-    tags: ['头像', '女性', '专业'],
   },
   {
     id: 'avatar-professional-specialist',
@@ -302,7 +294,6 @@ export const PROMPT_PRESETS: PromptPreset[] = [
     prompt: `Professional 3D cartoon portrait of a young adult Chinese woman in her late 20s to early 30s, elongated oval face, soft but defined jawline, refined adult features, shoulder-length black hair tucked behind one ear, thin black glasses, original character design, Pixar/Disney animation style, head-and-shoulders portrait, polished, competent, intelligent, warm friendly approachable expression, relaxed eyebrows, kind confident eyes, gentle smile, looking at camera, wearing a black baseball cap with a single glowing gold capital letter "M" centered on the front, no other text or logos, a deep crimson red hoodie, dark background with green Matrix digital code rain, soft bokeh, warm rim light from the left, soft cinematic professional headshot lighting, highly detailed, centered composition, square 1:1, gentle professional smile, calm expert presence`,
     negativePrompt: PROFESSIONAL_NEGATIVE,
     size: '1024x1024',
-    tags: ['头像', '女性', '专业'],
   },
   ...PROFESSIONAL_ROLE_PRESETS,
 ]

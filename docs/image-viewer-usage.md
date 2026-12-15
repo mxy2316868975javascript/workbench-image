@@ -35,19 +35,7 @@ viewer.open(
 )
 ```
 
-受控用法：
-
-```tsx
-import { ImageViewer } from '@/components/image-viewer'
-
-<ImageViewer
-  images={images}
-  open={open}
-  index={index}
-  onOpenChange={setOpen}
-  onIndexChange={setIndex}
-/>
-```
+查看器只提供 `ImageViewerProvider` + `useImageViewer()` 这一套入口，没有独立的受控 `<ImageViewer>` 组件；Provider 已在 `App.tsx` 挂载，页面只需要通过 hook 打开图片。
 
 ## ViewerImage
 

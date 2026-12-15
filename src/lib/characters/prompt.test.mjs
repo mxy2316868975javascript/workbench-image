@@ -1,12 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  buildCharacterPrompt,
-  buildCharacterTextProfile,
-  buildImagePrompt,
-  buildShotPrompt,
-  SHEET_REQUIREMENTS,
-} from './prompt.ts'
+import { buildCharacterPrompt, buildImagePrompt, buildShotPrompt, SHEET_REQUIREMENTS } from './prompt.ts'
 
 const card = {
   name: 'M 女孩',
@@ -42,7 +36,6 @@ function shot(overrides) {
     seed: null,
     role: 'cover',
     referenceIds: [],
-    candidateCount: 1,
     ...overrides,
   }
 }
@@ -94,7 +87,7 @@ test('配色按主色/辅色/点缀输出部位', () => {
   assert.match(prompt, /点缀·花簪 #a8543f/)
 })
 
-test('persona 只进入文本档案，不进入图片提示词', () => {
+test('persona 不进入图片提示词', () => {
   const withPersona = {
     ...card,
     persona: {
@@ -104,13 +97,6 @@ test('persona 只进入文本档案，不进入图片提示词', () => {
       boundaries: ['不卖萌', '不灌鸡汤'],
     },
   }
-
-  const text = buildCharacterTextProfile(withPersona)
-  assert.match(text, /性格：嘴硬心软/)
-  assert.match(text, /语气：短句/)
-  assert.match(text, /身份与世界观：旧城小店店主/)
-  assert.match(text, /内容边界：不卖萌；不灌鸡汤/)
-  assert.match(text, /头脸：圆脸/)
 
   const image = buildImagePrompt(withPersona, '正面')
   assert.ok(!image.includes('嘴硬心软'))

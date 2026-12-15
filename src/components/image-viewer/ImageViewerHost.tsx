@@ -110,7 +110,6 @@ interface ImageViewerHostProps {
   onIndexChange: (index: number) => void
   onExited: () => void
   registerHandle: (handle: ViewerHostHandle | null) => void
-  className?: string
 }
 
 function nextBackground(current: ViewerBackground): ViewerBackground {
@@ -130,7 +129,6 @@ export function ImageViewerHost({
   onIndexChange,
   onExited,
   registerHandle,
-  className,
 }: ImageViewerHostProps) {
   const pushToast = useAppStore((state) => state.pushToast)
   const notify = useCallback<ViewerNotify>((tone, message) => pushToast(tone, message), [pushToast])
@@ -677,7 +675,6 @@ export function ImageViewerHost({
             flipY && 'wb-flip-y',
             total <= 1 && 'wb-single',
             open ? 'pointer-events-auto' : 'pointer-events-none',
-            className,
           )}
         >
           {rootEl ? (

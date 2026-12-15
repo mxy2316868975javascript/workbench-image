@@ -145,8 +145,6 @@ export interface LinkDraft {
     illustration: string
     /** 封面单独 OCR 成功时对应的 contentVersion，用于跳过重复调用 */
     ocrVersion?: string
-    /** 单独 OCR 用的封面 URL */
-    ocrSourceUrl?: string
   } | null
   /** OCR 完成时对应的 contentVersion */
   noteVisionVersion: string
@@ -180,18 +178,9 @@ export interface LinkDraft {
   updatedAt: string
 }
 
-export interface LinkJobProgress {
-  done: number
-  total: number
-}
-
 export type LinkJobStatus = 'queued' | 'running' | 'need_login' | 'done' | 'error' | 'canceled'
 
 export interface LinkJobResult {
-  platform: LinkPlatform
-  url: string
-  resolvedUrl: string
-  contentId: string
   source: LinkSource
   warnings: string[]
   fetchedAt: string
@@ -203,9 +192,7 @@ export interface LinkJobSnapshot {
   url: string
   status: LinkJobStatus
   phase: string
-  progress: LinkJobProgress | null
   message: string
-  warnings: string[]
   error: string | null
   result: LinkJobResult | null
   createdAt: number
@@ -215,11 +202,6 @@ export interface LinkJobSnapshot {
 export interface LinkHealth {
   ego: boolean
   platforms: LinkPlatform[]
-}
-
-export interface LinkJobOptions {
-  /** true 时跳过后端 10 分钟结果缓存，强制重新抓取 */
-  force?: boolean
 }
 
 export function platformLabel(platform: LinkPlatform | null): string {

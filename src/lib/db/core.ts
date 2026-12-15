@@ -1,7 +1,7 @@
 import { type DBSchema, type IDBPDatabase, type IDBPTransaction, openDB } from 'idb'
 import type { CharacterCard, CharacterImageRecord } from '../characters/types'
 import { AppError, messageOf } from '../errors.ts'
-import type { GenerationRecord, LinkImageRecord, LinkProjectRecord, UsageDailyRecord } from './types'
+import type { LinkImageRecord, LinkProjectRecord, UsageDailyRecord } from './types'
 
 /**
  * v1 只有 settings 键值表。
@@ -16,6 +16,7 @@ import type { GenerationRecord, LinkImageRecord, LinkProjectRecord, UsageDailyRe
  * v10 移除图文、拼豆和独立生图模块，删除它们遗留的对象表。
  * v11 加入链接拆解重新生成图。
  * v12 移除漫画与创作模块，删除项目、草稿、项目图片、任务和创作会话表。
+ * v13 移除只写不读的生成历史表，并删除无人查询的旧索引。
  */
 export interface WorkbenchDB extends DBSchema {
   settings: {
@@ -27,8 +28,6 @@ export interface WorkbenchDB extends DBSchema {
     value: CharacterCard
     indexes: {
       'by-updated': number
-      'by-name': string
-      'by-archived': number
     }
   }
   characterImages: {
@@ -36,15 +35,6 @@ export interface WorkbenchDB extends DBSchema {
     value: CharacterImageRecord
     indexes: {
       'by-character': string
-    }
-  }
-  generationHistory: {
-    key: string
-    value: GenerationRecord
-    indexes: {
-      'by-project': string
-      'by-target': string
-      'by-created': number
     }
   }
   usageDaily: {
@@ -63,13 +53,12 @@ export interface WorkbenchDB extends DBSchema {
     value: LinkImageRecord
     indexes: {
       'by-draft': string
-      'by-created': number
     }
   }
 }
 
 export const DB_NAME = 'workbench'
-export const DB_VERSION = 12
+export const DB_VERSION = 13
 
 /** 已下线模块遗留的对象表；升级时物理删除，顺带释放其中图片占用的空间。 */
 const REMOVED_STORES = [
@@ -91,16 +80,16 @@ const REMOVED_STORES = [
   'jobs',
   'labSessions',
   'labSessionImages',
+  'generationHistory',
 ] as const
 
-type WorkbenchStoreName =
-  | 'settings'
-  | 'characters'
-  | 'characterImages'
-  | 'generationHistory'
-  | 'usageDaily'
-  | 'linkProjects'
-  | 'linkImages'
+/** 已下线的旧索引；升级时从仍存在的对象表上删除。 */
+const REMOVED_INDEXES: Partial<Record<WorkbenchStoreName, readonly string[]>> = {
+  characters: ['by-name', 'by-archived'],
+  linkImages: ['by-created'],
+}
+
+type WorkbenchStoreName = 'settings' | 'characters' | 'characterImages' | 'usageDaily' | 'linkProjects' | 'linkImages'
 
 interface StoreSpec {
   name: WorkbenchStoreName
@@ -114,25 +103,12 @@ const STORE_SPECS: StoreSpec[] = [
   {
     name: 'characters',
     options: { keyPath: 'id' },
-    indexes: [
-      ['by-updated', 'updatedAt'],
-      ['by-name', 'nameLower'],
-      ['by-archived', 'archived'],
-    ],
+    indexes: [['by-updated', 'updatedAt']],
   },
   {
     name: 'characterImages',
     options: { keyPath: 'id' },
     indexes: [['by-character', 'characterId']],
-  },
-  {
-    name: 'generationHistory',
-    options: { keyPath: 'id' },
-    indexes: [
-      ['by-project', 'projectId'],
-      ['by-target', 'targetId'],
-      ['by-created', 'createdAt'],
-    ],
   },
   { name: 'usageDaily', options: { keyPath: 'date' } },
   {
@@ -143,10 +119,7 @@ const STORE_SPECS: StoreSpec[] = [
   {
     name: 'linkImages',
     options: { keyPath: 'id' },
-    indexes: [
-      ['by-draft', 'draftId'],
-      ['by-created', 'createdAt'],
-    ],
+    indexes: [['by-draft', 'draftId']],
   },
 ]
 
@@ -155,6 +128,7 @@ let dbPromise: Promise<IDBPDatabase<WorkbenchDB>> | null = null
 type VersionChangeStore = {
   indexNames: DOMStringList
   createIndex: (name: string, keyPath: string | string[]) => unknown
+  deleteIndex: (name: string) => unknown
 }
 
 /**
@@ -204,6 +178,39 @@ export function listRemovedStores(db: Pick<IDBPDatabase<WorkbenchDB>, 'objectSto
   return REMOVED_STORES.filter((name) => hasStore(db, name))
 }
 
+/** 列出连接上仍然存在的已下线索引，空数组表示没有遗留。导出给测试用。 */
+export function listRemovedIndexes(db: Pick<IDBPDatabase<WorkbenchDB>, 'objectStoreNames' | 'transaction'>): string[] {
+  const present = STORE_SPECS.filter((spec) => db.objectStoreNames.contains(spec.name)).map((spec) => spec.name)
+  if (present.length === 0) return []
+  const tx = db.transaction(present, 'readonly')
+  const stale: string[] = []
+  for (const [storeName, indexNames] of Object.entries(REMOVED_INDEXES) as Array<
+    [WorkbenchStoreName, readonly string[]]
+  >) {
+    if (!db.objectStoreNames.contains(storeName)) continue
+    const store = tx.objectStore(storeName) as unknown as VersionChangeStore
+    for (const indexName of indexNames) {
+      if (store.indexNames.contains(indexName)) stale.push(`${storeName}.${indexName}`)
+    }
+  }
+  return stale
+}
+
+function removeObsoleteIndexes(
+  db: IDBPDatabase<WorkbenchDB>,
+  tx: IDBPTransaction<WorkbenchDB, ArrayLike<WorkbenchStoreName>, 'versionchange'>,
+): void {
+  for (const [storeName, indexNames] of Object.entries(REMOVED_INDEXES) as Array<
+    [WorkbenchStoreName, readonly string[]]
+  >) {
+    if (!hasStore(db, storeName)) continue
+    const store = tx.objectStore(storeName) as unknown as VersionChangeStore
+    for (const indexName of indexNames) {
+      if (store.indexNames.contains(indexName)) store.deleteIndex(indexName)
+    }
+  }
+}
+
 function upgradeDatabase(
   db: IDBPDatabase<WorkbenchDB>,
   _oldVersion: number,
@@ -214,6 +221,7 @@ function upgradeDatabase(
   for (const name of REMOVED_STORES) {
     if (hasStore(db, name)) database.deleteObjectStore(name)
   }
+  removeObsoleteIndexes(db, tx)
   // 所有升级都走幂等补齐：旧库可能缺表、缺索引，也可能是同源其他应用占用了同名库。
   // 不再按版本号逐个 createObjectStore，避免表已存在时抛 ConstraintError 中断升级。
   ensureSchema(db, tx)
@@ -280,10 +288,15 @@ async function openWithRepair(): Promise<IDBPDatabase<WorkbenchDB>> {
     }
     const gaps = listSchemaGaps(db)
     const removed = listRemovedStores(db)
-    if (gaps.length === 0 && removed.length === 0) return db
-    // 版本号已到但表或索引缺失、或仍有下线模块的旧表：关闭连接，提一版让 upgrade 补齐/删除。
+    const staleIndexes = listRemovedIndexes(db)
+    if (gaps.length === 0 && removed.length === 0 && staleIndexes.length === 0) return db
+    // 版本号已到但表或索引缺失、仍有下线模块的旧表或旧索引：关闭连接，提一版让 upgrade 补齐/删除。
     const next = db.version + 1
-    const stale = [...gaps, ...removed.map((name) => `${name}（已下线）`)]
+    const stale = [
+      ...gaps,
+      ...removed.map((name) => `${name}（已下线）`),
+      ...staleIndexes.map((name) => `${name}（已移除索引）`),
+    ]
     console.warn(`[IndexedDB] 检测到需要修复的 schema（${stale.join('、')}），升级到 v${next} 修复`)
     db.close()
     return await openDatabase(next)

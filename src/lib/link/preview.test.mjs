@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildDelivery, buildJson, buildMarkdown } from './preview.ts'
+import { buildDelivery, buildJson, buildJsonFromDelivery, buildMarkdown, buildMarkdownFromDelivery } from './preview.ts'
 
 function draft() {
   return {
@@ -211,4 +211,11 @@ test('delivery keeps cover lines and renders them in markdown', () => {
   assert.ok(markdown.includes('## 封面文案'))
   assert.ok(markdown.includes('500个生活冷知识'))
   assert.ok(markdown.includes('第一集'))
+})
+
+test('基于已计算 delivery 的 Markdown/JSON 与旧入口输出一致', () => {
+  const source = draft()
+  const delivery = buildDelivery(source, 'zh')
+  assert.equal(buildMarkdownFromDelivery(delivery, 'zh'), buildMarkdown(source, 'zh'))
+  assert.equal(buildJsonFromDelivery(delivery), buildJson(source, 'zh'))
 })

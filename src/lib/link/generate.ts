@@ -10,9 +10,6 @@ import { stripAuthorLines } from './author-filter.ts'
 import { parseCoverBrief } from './cover-brief.ts'
 import type { GenerationConfig, LinkCoverBrief, LinkImagePlan, LinkSource } from './types'
 
-export type { GenerationConfig } from './types'
-export { DEFAULT_GENERATION_CONFIG } from './types'
-
 export type LinkImageLanguage = 'zh' | 'en'
 
 export interface ImagePlanDraft {
@@ -217,7 +214,7 @@ export async function buildCoverBrief(input: {
 }
 
 /** 拼单张图的生图提示词：画风 + 画面 + 要绘制的文字 + 署名。 */
-export function buildLinkImagePrompt(
+function buildLinkImagePrompt(
   source: LinkSource,
   plan: LinkImagePlan,
   config: GenerationConfig,

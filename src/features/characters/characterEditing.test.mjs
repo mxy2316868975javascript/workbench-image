@@ -22,7 +22,7 @@ test('reports actual profile, shot, cover and reference edits separately', () =>
   ])
 })
 
-test('prompt mode, negative prompt, seed and candidate count are tracked as shot edits', () => {
+test('prompt mode, negative prompt and seed are tracked as shot edits', () => {
   const next = {
     ...draft,
     shots: [
@@ -31,7 +31,6 @@ test('prompt mode, negative prompt, seed and candidate count are tracked as shot
         promptMode: 'full',
         negativePrompt: '',
         seed: 7,
-        candidateCount: 2,
       },
     ],
   }

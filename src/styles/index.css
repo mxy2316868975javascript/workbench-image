@@ -67,14 +67,6 @@
 }
 
 @layer base {
-  .proof-surface {
-    border: 1px solid #434842;
-    background-color: #222723;
-    background-image:
-      radial-gradient(ellipse at 50% 38%, #42494080, transparent 73%),
-      repeating-linear-gradient(135deg, #ffffff03 0 1px, transparent 1px 4px);
-  }
-
   html {
     color-scheme: dark;
   }
