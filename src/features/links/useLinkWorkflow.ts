@@ -73,12 +73,12 @@ import {
   hasStaleTranslation,
   isConfirmed,
   isCoverConfirmed,
-  isSampleConfirmed,
   type LinkNodeId,
   type LinkNodeRun,
   type LinkNodeRunStatus,
   type LinkRunMap,
   needsCoverOcr,
+  nextLinkStep,
 } from './workflow/model'
 
 function nowIso(): string {
@@ -129,6 +129,18 @@ function applyPlanDrafts(plans: LinkImagePlan[], drafts: ImagePlanDraft[]): Link
     const draft = byIndex.get(plan.index)
     return draft ? { ...plan, illustration: draft.illustration, textLines: draft.textLines } : plan
   })
+}
+
+/** 旧数据或解析异常导致 imagePlan 丢失时，用已解析的图片补回基础计划，避免出图只剩 0 张。 */
+function plansFromNoteContent(draft: LinkDraft): LinkImagePlan[] {
+  return (draft.noteContent?.images ?? []).map((image) => ({
+    index: image.index,
+    sourceUrl: draft.source?.imageUrls[image.index] ?? '',
+    illustration: '',
+    textLines: [],
+    imageId: null,
+    status: 'idle' as const,
+  }))
 }
 
 export function createEmptyLinkDraft(): LinkDraft {
@@ -215,6 +227,8 @@ function phaseNode(phase: string): LinkNodeId {
 let activePoll: AbortController | null = null
 let jobAbort: AbortController | null = null
 let runEpoch = 0
+/** 中文链路被停止时递增，用于打断自动推进循环 */
+let stopSeq = 0
 let analyzeAbort: AbortController | null = null
 let coverAbort: AbortController | null = null
 let visionAbort: AbortController | null = null
@@ -398,7 +412,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
   }): Promise<LinkImagePlan[]> => {
     const draft = get().draft
     if (draft.id !== input.draftId) return []
-    const base = draft.imagePlan.slice()
+    const base = draft.imagePlan.length > 0 ? draft.imagePlan.slice() : plansFromNoteContent(draft)
     if (base.length === 0) return []
     if (base.some((plan) => plan.illustration.trim() || plan.textLines.length > 0)) return base
     if (!draft.source || !draft.noteContent) return base
@@ -577,7 +591,9 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
   }
 
   const finishJob = async (result: LinkJobResult): Promise<void> => {
-    set({ pipelineRunning: true })
+    // beginJob 设的 runningZh 会挡住 downloadSourceImages 末尾的 runVision；
+    // 抓取完成后改由 pipelineRunning 表达运行态，让下载 → OCR → 分析连续跑。
+    set({ pipelineRunning: true, runningZh: false })
     const epoch = runEpoch
     try {
       const source = result.source
@@ -709,6 +725,97 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     }
   }
 
+  /**
+   * finishJob 是 fire-and-forget（applySnapshot 里 void 调用），没有 promise 可等；
+   * 抓取完成后下载、OCR、分析会在后台串接，这里轮询到流水线结束再继续。
+   */
+  const waitUntilPipelineIdle = async (): Promise<boolean> => {
+    const epoch = runEpoch
+    const controller = jobAbort
+    const deadline = Date.now() + 10 * 60_000
+    while (get().pipelineRunning || get().runningZh) {
+      // 命中历史项目时 finishJob 会改写 draft.id，不能按 id 判活；按 epoch 判断项目是否被切走。
+      if (epoch !== runEpoch) return false
+      if (controller?.signal.aborted) return false
+      if (Date.now() > deadline) return false
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+    return !controller?.signal.aborted
+  }
+
+  /**
+   * 中文链路的自动推进：每轮重新读 draft，按 nextLinkStep 只执行一个动作，
+   * 遇到需要人工确认的节点就停下。不写死顺序 await，避免和
+   * downloadSourceImages / runVision 内部已有的自动串接重复执行。
+   */
+  const advanceZh = async (): Promise<void> => {
+    const seq = stopSeq
+    let lastFingerprint = ''
+    let idleRounds = 0
+    for (let guard = 0; guard < 10; guard += 1) {
+      const current = get().draft
+      // 停止按钮和项目切换都要立刻打断自动推进。
+      if (seq !== stopSeq) return
+      if (get().error) return
+      if (get().restoring) return
+      if (get().pipelineRunning || get().runningZh) return
+      const step = nextLinkStep(current)
+      if (step.kind !== 'action') {
+        set({
+          selected: step.kind === 'wait' ? step.node : 'preview',
+          statusMessage: step.kind === 'wait' ? step.message : '所有步骤已完成，可以打开预览',
+          error: null,
+        })
+        return
+      }
+      // 同一状态连续两轮没有推进，说明动作被拒绝或卡住，交回人工处理。
+      const fingerprint = [
+        current.updatedAt,
+        current.analysisVersion,
+        current.coverVersion,
+        current.sampleVersion,
+        current.confirmedVersion,
+        current.confirmedCoverVersion,
+        current.confirmedSampleVersion,
+        current.imagePlan.map((plan) => plan.status).join(','),
+      ].join('|')
+      idleRounds = fingerprint === lastFingerprint ? idleRounds + 1 : 0
+      lastFingerprint = fingerprint
+      if (idleRounds > 0) {
+        set({ statusMessage: '没有可推进的步骤，检查节点状态' })
+        return
+      }
+      switch (step.action) {
+        case 'vision':
+          if (get().images.filter(Boolean).length === 0) {
+            set({ pipelineRunning: true })
+            try {
+              await get().downloadSourceImages()
+            } finally {
+              set({ pipelineRunning: false })
+            }
+          } else {
+            await get().runVision()
+          }
+          break
+        case 'analyze':
+          await get().runAnalyze()
+          break
+        case 'cover':
+          await get().runCover()
+          break
+        case 'sample':
+          await get().generateSample('zh')
+          break
+        case 'batch':
+          await get().runBatch('zh')
+          break
+      }
+      // 动作已经返回但运行标志没释放，说明走了 stale 早退分支；清掉避免把后续操作锁死。
+      if (get().runningZh && !get().pipelineRunning) set({ runningZh: false })
+    }
+  }
+
   return {
     draft: createEmptyLinkDraft(),
     run: {},
@@ -771,7 +878,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       })
       const draft = await prepareFetch(target, parsed)
       if (!draft) return
+      set({ error: null })
       await beginJob(draft, true)
+      // 抓取完成后 finishJob 在后台继续下载、OCR 和分析，等流水线结束再自动推进。
+      if (await waitUntilPipelineIdle()) await advanceZh()
     },
 
     continueRun: async () => {
@@ -794,67 +904,24 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         url: parsed.url,
         history: get().history,
       })
+      set({ error: null })
       // URL 变了，或还没有作品信息：按抓取流程重新准备项目。
       if (!current.source || target.id !== current.id) {
         const draft = await prepareFetch(target, parsed)
         if (!draft) return
         await beginJob(draft, true)
+        if (await waitUntilPipelineIdle()) await advanceZh()
         return
       }
-      // 有作品信息但没有 OCR：补下载配图并解析。
-      if (!current.noteContent) {
-        if (get().images.filter(Boolean).length === 0) {
-          set({ runningZh: true })
-          try {
-            await get().downloadSourceImages()
-          } finally {
-            set({ runningZh: false })
-          }
-        } else {
-          await get().runVision()
-        }
-        return
-      }
-      // 有 OCR 但没有分析，或分析已过期：重新分析。
-      if (!current.analysis || hasStaleAnalysis(current)) {
-        await get().runAnalyze()
-        return
-      }
-      // 分析待人工确认：只提示，不自动越过。
-      if (!isConfirmed(current)) {
-        set({ selected: 'review', statusMessage: '文案已就绪，请确认后再生成', error: null })
-        return
-      }
-      // 已确认但还没有样图：先生成封面建议，人工选一条后才能生成样图。
-      if (!current.coverBrief) {
-        await get().runCover()
-        return
-      }
-      if (!isCoverConfirmed(current)) {
-        set({ selected: 'cover', statusMessage: '封面标题已生成，选一条并确认', error: null })
-        return
-      }
-      if (!hasSampleImage(current)) {
-        await get().generateSample()
-        return
-      }
-      // 样图待人工确认：只提示。
-      if (!isSampleConfirmed(current)) {
-        set({ selected: 'sample', statusMessage: '样图已生成，请确认质量后再批量生成', error: null })
-        return
-      }
-      // 还有未生成的图：批量生成剩余。
-      if (current.imagePlan.some((plan) => !isPlanComplete(plan))) {
-        await get().runBatch()
-        return
-      }
-      set({ selected: 'preview', statusMessage: '所有步骤已完成，可以打开预览', error: null })
+      // 其余阶段交给 nextLinkStep：连续推进到下一个需要人工判断的节点。
+      await advanceZh()
     },
 
     stop: (language) => {
       const stopZh = language !== 'en'
       const stopEn = language !== 'zh'
       if (stopZh) {
+        stopSeq += 1
         activePoll?.abort()
         activePoll = null
         jobAbort?.abort()
@@ -1419,7 +1486,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           confirmedCoverVersion: '',
           coverSource: null,
           sampleCheck: null,
-          imagePlan: resetPlanOutputs(state.draft.imagePlan),
+          imagePlan:
+            state.draft.imagePlan.length > 0
+              ? resetPlanOutputs(state.draft.imagePlan)
+              : plansFromNoteContent(state.draft),
           translation: null,
           translationVersion: '',
           enImagePlan: [],
@@ -1594,6 +1664,9 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             coverBrief: merged,
             coverVersion,
             confirmedCoverVersion: '',
+            // 重新生成封面会改写交付正文和标题，旧的预览结果失效；
+            // 文案确认只跟分析版本走，换封面不强制重新确认，否则单张和批量会被一起打断。
+            previewedAt: '',
             warnings: [...new Set([...state.draft.warnings, ...ocrWarnings])].slice(0, 20),
             updatedAt: nowIso(),
           },
@@ -1635,17 +1708,25 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       if (currentTitleLine) lines[titleIndex] = { ...currentTitleLine, text: title }
       else lines.unshift({ role: 'title', text: title, fromSource: false })
       const next = { ...brief, selectedTitle, coverLines: lines.slice(0, 4), coverLine: title }
+      const coverVersion = coverVersionOf(next)
       set((state) => ({
         draft: {
           ...state.draft,
           coverBrief: next,
-          coverVersion: coverVersionOf(next),
+          coverVersion,
           // 换标题等于换版本，确认需要重做。
           confirmedCoverVersion: '',
           updatedAt: nowIso(),
         },
         error: null,
       }))
+      // 首次点选直接确认；已经确认过封面时，换标题只更新选择，
+      // 需要再点「确认封面」才重置第 1 张，避免误触清掉已生成的样图和批量状态。
+      if (coverVersion && !current.confirmedCoverVersion) {
+        get().confirmCover()
+      } else if (coverVersion) {
+        set({ statusMessage: '已换标题，点「确认封面」后生效' })
+      }
     },
 
     updateCoverLine: (index, text) => {
@@ -1786,7 +1867,9 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           ? { lines: current.imagePlan[0].textLines.slice(), illustration: current.imagePlan[0].illustration }
           : null)
       // 封面占用第 1 张：样图直接生成它，批量会跳过已确认的槽位。
-      const plans = current.imagePlan.map((plan) =>
+      // 旧项目可能没有 imagePlan，先按已解析图片补回基础槽位。
+      const basePlans = current.imagePlan.length > 0 ? current.imagePlan : plansFromNoteContent(current)
+      const plans = basePlans.map((plan) =>
         plan.index === 0
           ? {
               ...plan,
@@ -1833,14 +1916,24 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set({ error: '内容已更新，请重新分析后再确认' })
         return
       }
+      // 封面标题决定最终交付的标题、正文和标签，没有生成封面不允许确认。
+      if (!current.coverBrief) {
+        set({ error: '先生成封面标题再确认', selected: 'cover' })
+        return
+      }
       set((state) => ({
         draft: { ...state.draft, confirmedVersion: state.draft.analysisVersion, updatedAt: nowIso() },
         run: { ...state.run, review: doneRun('confirm') },
         error: null,
-        statusMessage: '已确认，正在打开预览',
+        statusMessage: '已确认文案',
       }))
       await persistDraft()
-      await get().openPreview('zh')
+      // 不再自动弹预览：预览要等封面和图片都定稿。封面已选好就直接出样图。
+      if (isCoverConfirmed(get().draft)) {
+        await get().generateSample('zh')
+        return
+      }
+      set({ selected: 'cover', statusMessage: '已确认文案，选一条封面标题完成确认' })
     },
 
     runTranslate: async () => {

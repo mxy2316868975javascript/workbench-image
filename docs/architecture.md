@@ -169,7 +169,7 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 
 ### 链接拆解（/links）
 
-`features/links` 是 `/links` 的固定节点工作流，只读取作品信息，不抓评论。流程固定为 15 个节点，人工确认后分成中文和英文两条独立链路，各自生成、各自预览：
+`features/links` 是 `/links` 的固定节点工作流，只读取作品信息，不抓评论。流程固定为 15 个节点，抓取、下载、OCR、分析、封面标题全自动，停在人工确认；确认后分成中文和英文两条独立链路，各自生成、各自预览：
 
 ```
 链接解析 → 登录平台 → 读取内容 → 清洗归档 → 解析图片 → 内容拆解 → 封面标题 → 人工确认 ─┬→ 生成样图 → 批量生成 → 结果预览
@@ -177,6 +177,8 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 ```
 
 连线由 `workflow/model.ts` 的 `LINK_EDGES` 显式定义（`analyze→cover`、`cover→review`、`review→sample`、`sample→batch`、`batch→preview`、`review→translate`、`translate→en-sample`、`en-sample→en-batch`、`en-batch→en-preview`）；`batch` 只接收中文链路，英文链路不再汇入。
+
+- 「开始」和「继续」共用 `workflow/model.ts` 的 `nextLinkStep(draft)` 推进：点「开始」后抓取、下载、OCR、分析、封面标题连续跑完，停在人工确认；「继续」每轮重读草稿后只执行一个动作，遇到确认或选择节点才停，不再一步一点。`finishJob` 在进入下载/OCR 前释放 `runningZh`，运行态由 `pipelineRunning` 表达，否则 `downloadSourceImages` 末尾的 `runVision` 会被自己的锁挡住。
 
 - 后端 `scripts/link-extract.mjs` 通过 Vite 中间件提供 `/api/link/jobs`，每个任务起一个 ego-browser 子进程，按 `__LINK_EVENT__` / `__LINK_DATA__` 行协议回传状态和结果。
 - 读取内容阶段只取标题、作者、发布时间、互动数、标签和图片 URL；图片不内联进 job 结果，前端通过 `/api/link/image` 本地代理逐张下载（白名单校验 + 重定向落点校验），按需转 data URL，因此张数不设上限。
@@ -186,7 +188,7 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 - 解析图片复用 `lib/noteVision` 的 `parseNoteImages` / `parseNoteStructure`，逐图 OCR 后用 `buildNoteContent` 整理成文案包，结果写 `draft.noteContent`（剥离 dataUrl）；结构化失败时保留 OCR 文字，走内容包兜底。
 - 署名与水印分两层处理：文本层在抓取和 OCR 后收集 `draft.authorTerms`，清洗标题、说明文案、标签和所有 OCR 段落；图上由 `generationConfig.signature` 决定右下角绘制哪一行署名（空则不画）。生成后 `verifyImageText` 的 `extra` 行会再过一次 `findForeignAuthorHits`，命中第三方账号或署名就自动重生成一次（第二次不带参考图），仍命中则样图失败并清空该语言的样图版本，避免旧确认继续放行。
 - 内容拆解先用规则摘要兜底，配置文本模型后补充 `summary` / `insights`；摘要和观察不出现作者名和账号。
-- 封面标题节点（`cover`）在内容拆解之后、人工确认之前运行：一次文本调用产出 `draft.coverBrief`（3 条标题、`coverLines` 多行封面文字、多主体 `coverVisual`、正文首句、2-4 段自动正文、结尾引导、5 个发布标签）。输入包含原封面 OCR 文字和画面描述，提示词要求原封面的系列名、期数原样保留，只重写主标题，并禁止模型写「本期 N 条」；`mergeCoverLines` 再做代码兜底：标题的前导条数会被剥掉，同一角色只留一条（原封面优先），中英文副标分角色。本期条数只由 `countEpisodeFacts` 从正文的 1./2./3. 编号里数出来，数不出来就不显示；`extractFacts` 从逐图文字和段落里抽出事实行，`groundCoverTitles` 要求每条候选标题与某条事实至少重合 4 个连续字，对不上就丢掉并用反差最强的事实原句补位，`sanitizeCandidateTitles` 再删掉没有依据的「N个」「第N条」。当封面不在 `imageUrls` 里（抖音），`runCover` 会先通过图片代理下载 `coverUrl`，用 `parseLinkCoverImage` 单独 OCR，把结果写进 `coverSource` 并记 `ocrVersion = contentVersion`，同一内容版本不重复调用；小红书封面就是第一张图，不触发额外 OCR。人工选中一条后写 `confirmedCoverVersion`，`coverLines` 可在节点里逐行改、加、删。`confirmCover` 会先把原封面快照到 `draft.coverSource`，再把多行封面文字和主体清单写进 `imagePlan[0]`；「恢复原封面」可从快照还原。没有确认封面不允许生成样图。
+- 封面标题节点（`cover`）在内容拆解之后、人工确认之前运行：一次文本调用产出 `draft.coverBrief`（3 条标题、`coverLines` 多行封面文字、多主体 `coverVisual`、正文首句、2-4 段自动正文、结尾引导、5 个发布标签）。输入包含原封面 OCR 文字和画面描述，提示词要求原封面的系列名、期数原样保留，只重写主标题，并禁止模型写「本期 N 条」；`mergeCoverLines` 再做代码兜底：标题的前导条数会被剥掉，同一角色只留一条（原封面优先），中英文副标分角色。本期条数只由 `countEpisodeFacts` 从正文的 1./2./3. 编号里数出来，数不出来就不显示；`extractFacts` 从逐图文字和段落里抽出事实行，`groundCoverTitles` 要求每条候选标题与某条事实至少重合 4 个连续字，对不上就丢掉并用反差最强的事实原句补位，`sanitizeCandidateTitles` 再删掉没有依据的「N个」「第N条」。当封面不在 `imageUrls` 里（抖音），`runCover` 会先通过图片代理下载 `coverUrl`，用 `parseLinkCoverImage` 单独 OCR，把结果写进 `coverSource` 并记 `ocrVersion = contentVersion`，同一内容版本不重复调用；小红书封面就是第一张图，不触发额外 OCR。人工选中一条后写 `confirmedCoverVersion`，`coverLines` 可在节点里逐行改、加、删。`confirmCover` 会先把原封面快照到 `draft.coverSource`，再把多行封面文字和主体清单写进 `imagePlan[0]`；「恢复原封面」可从快照还原。没有确认封面不允许生成样图。点选一条标题在首次选择时直接确认；已经确认过封面后再换标题只更新选择，需要再点「确认封面」才重置第 1 张，避免误清已生成的样图和批量状态。「确认封面」按钮也用于改过封面行之后的重新确认。确认分析不再自动打开预览；封面已选好时直接生成样图，否则跳到封面节点。
 - 中文链路允许在样图确认前对任意一张单张生成看效果（`canGenerateSingleImage`：内容已确认且封面已确认）；第 0 张固定路由到 `generateSample`，避免 page 版式覆盖封面槽位。单张只改 `status/imageId`，不进 `sampleVersion` 哈希；批量仍要求 `confirmedSampleVersion === sampleVersion`，已 done 的页会被 `isPlanComplete` 跳过。
 - 所有 LLM 调用都有真实进度：`chatJson` 的 `onProgress` 通过流式 delta 上报首 token、已接收字符数和耗时，驱动 OCR、结构整理、内容分析和生成计划的子步骤；不伪造 `done/total`。
 - 英文翻译由 `lib/link/translate.ts` 完成：输入标题、选中段落（带 id）、标签、摘要/观察和每图文字行，输出 `LinkTranslation`（标题、逐段英文、英文标签、摘要、观察、`imageLines`）；翻译预算 12k、重试上限 24k，`assertTranslationComplete` 校验段落覆盖和每图文字行，推理模型输出被截断时会触发重试而不是静默写入空行。

@@ -442,8 +442,9 @@ export function LinkInspector({
                   <button
                     key={title}
                     type="button"
+                    disabled={busy}
                     onClick={() => onSelectCoverTitle(index)}
-                    className={`w-full rounded-lg border px-2.5 py-2 text-left text-[11px] leading-4 transition ${
+                    className={`w-full rounded-lg border px-2.5 py-2 text-left text-[11px] leading-4 transition disabled:cursor-not-allowed disabled:opacity-50 ${
                       index === brief.selectedTitle
                         ? 'border-accent/60 bg-accent-soft/40 text-ink'
                         : 'border-line bg-panel-soft text-ink-2 hover:border-accent/40'

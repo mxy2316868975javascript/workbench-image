@@ -10,7 +10,7 @@ import { ResultPreviewModal } from './components/ResultPreviewModal'
 import { currentLinkDraftId, useLinkWorkflow } from './useLinkWorkflow'
 import { LinkInspector } from './workflow/LinkInspector'
 import { LinkWorkflowCanvas } from './workflow/LinkWorkflowCanvas'
-import { deriveLinkNodes, hasStaleAnalysis, hasStaleTranslation, isConfirmed } from './workflow/model'
+import { deriveLinkNodes, hasStaleAnalysis, hasStaleTranslation, isConfirmed, nextLinkStep } from './workflow/model'
 import './workflow/workflow.css'
 
 export function LinksPage() {
@@ -79,6 +79,19 @@ export function LinksPage() {
     targetLanguage === 'en'
       ? !draft.translation || hasStaleTranslation(draft)
       : !isConfirmed(draft) || hasStaleAnalysis(draft)
+  const nextStep = useMemo(() => nextLinkStep(draft), [draft])
+  const nextStepLabel =
+    nextStep.kind === 'action'
+      ? {
+          vision: '解析图片',
+          analyze: '内容拆解',
+          cover: '生成封面标题',
+          sample: '生成样图',
+          batch: '批量生成',
+        }[nextStep.action]
+      : nextStep.kind === 'wait'
+        ? nextStep.message
+        : '所有步骤已完成'
 
   useEffect(() => {
     if (bootstrapped.current) return
@@ -192,8 +205,8 @@ export function LinksPage() {
             size="sm"
             variant="ghost"
             className="h-7 w-7 px-0"
-            aria-label="继续"
-            title="继续"
+            aria-label={`继续：${nextStepLabel}`}
+            title={`继续：${nextStepLabel}`}
             disabled={running || !draft.url}
             onClick={() => void continueRun()}
           >

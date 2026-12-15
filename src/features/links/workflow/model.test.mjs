@@ -11,6 +11,7 @@ import {
   LINK_EDGES,
   LINK_NODE_IDS,
   needsCoverOcr,
+  nextLinkStep,
 } from './model.ts'
 
 function draft(overrides = {}) {
@@ -121,6 +122,21 @@ function view(nodes, id) {
   return nodes.find((node) => node.id === id)
 }
 
+function coverBrief(overrides = {}) {
+  return {
+    titles: ['测试标题一', '测试标题二', '测试标题三'],
+    coverLine: '封面文案',
+    coverVisual: '一个主体',
+    coverLines: [{ role: 'title', text: '测试标题一', fromSource: false }],
+    caption: [],
+    hook: '开头',
+    cta: '结尾',
+    tags: [],
+    selectedTitle: 0,
+    ...overrides,
+  }
+}
+
 test('empty draft starts at link and keeps downstream idle', () => {
   const nodes = deriveLinkNodes({ draft: draft(), run: {} })
   assert.equal(view(nodes, 'link').status, 'success')
@@ -142,6 +158,7 @@ test('analysis waits for review; confirm enables preview', () => {
     draft: draft({
       source: source(),
       analysis: analysis(),
+      coverBrief: coverBrief(),
       contentVersion: 'v1',
       analysisVersion: 'v1',
     }),
@@ -154,6 +171,7 @@ test('analysis waits for review; confirm enables preview', () => {
   const base = {
     source: source(),
     analysis: analysis(),
+    coverBrief: coverBrief(),
     contentVersion: 'v1',
     analysisVersion: 'v1',
     confirmedVersion: 'v1',
@@ -173,6 +191,87 @@ test('analysis waits for review; confirm enables preview', () => {
   assert.equal(view(stale, 'analyze').status, 'warning')
   assert.equal(view(stale, 'review').status, 'warning')
   assert.equal(view(stale, 'preview').status, 'warning')
+})
+
+test('next step runs cover before review and stops at human gates', () => {
+  const analyzed = draft({
+    source: source(),
+    noteContent: noteContent(),
+    analysis: analysis(),
+    contentVersion: 'v1',
+    analysisVersion: 'v1',
+  })
+  assert.deepEqual(nextLinkStep(draft({ source: source() })), {
+    kind: 'action',
+    action: 'vision',
+    node: 'vision',
+  })
+  assert.deepEqual(nextLinkStep(analyzed), { kind: 'action', action: 'cover', node: 'cover' })
+
+  // 内容变了要先重新分析，不能带着旧分析继续。
+  assert.deepEqual(nextLinkStep({ ...analyzed, contentVersion: 'v2' }), {
+    kind: 'action',
+    action: 'analyze',
+    node: 'analyze',
+  })
+
+  // 封面生成后停在人工确认，此时确认面板里能看到最终标题和正文。
+  const covered = { ...analyzed, coverBrief: coverBrief(), coverVersion: 'c1' }
+  assert.equal(nextLinkStep(covered).kind, 'wait')
+  assert.equal(nextLinkStep(covered).node, 'review')
+
+  const confirmed = { ...covered, confirmedVersion: 'v1' }
+  assert.equal(nextLinkStep(confirmed).kind, 'wait')
+  assert.equal(nextLinkStep(confirmed).node, 'cover')
+
+  const coverConfirmed = { ...confirmed, confirmedCoverVersion: 'c1' }
+  assert.deepEqual(nextLinkStep(coverConfirmed), { kind: 'action', action: 'sample', node: 'sample' })
+
+  const sampledPlans = [
+    { ...imagePlan('sample')[0] },
+    { ...imagePlan('idle')[0], index: 1, sourceUrl: 'https://example.com/2.webp' },
+  ]
+  const sampled = { ...coverConfirmed, imagePlan: sampledPlans, sampleVersion: 's1' }
+  assert.equal(nextLinkStep(sampled).node, 'sample')
+
+  const sampleConfirmed = { ...sampled, confirmedSampleVersion: 's1' }
+  assert.deepEqual(nextLinkStep(sampleConfirmed), { kind: 'action', action: 'batch', node: 'batch' })
+
+  const batchDone = {
+    ...sampleConfirmed,
+    imagePlan: sampledPlans.map((plan) => ({ ...plan, status: 'done' })),
+  }
+  assert.equal(nextLinkStep(batchDone).node, 'preview')
+  assert.deepEqual(nextLinkStep({ ...batchDone, previewedAt: 'v1' }), { kind: 'done' })
+})
+
+test('next step stops instead of retrying failed sample or batch images', () => {
+  const base = draft({
+    source: source(),
+    noteContent: noteContent(),
+    analysis: analysis(),
+    coverBrief: coverBrief(),
+    coverVersion: 'c1',
+    confirmedCoverVersion: 'c1',
+    confirmedVersion: 'v1',
+    contentVersion: 'v1',
+    analysisVersion: 'v1',
+  })
+  const sampleFailed = { ...base, imagePlan: [{ ...imagePlan('idle')[0], status: 'error' }] }
+  assert.equal(nextLinkStep(sampleFailed).kind, 'wait')
+  assert.equal(nextLinkStep(sampleFailed).node, 'sample')
+
+  const batchFailed = {
+    ...base,
+    imagePlan: [
+      { ...imagePlan('sample')[0], status: 'done' },
+      { ...imagePlan('idle')[0], index: 1, status: 'error' },
+    ],
+    sampleVersion: 's1',
+    confirmedSampleVersion: 's1',
+  }
+  assert.equal(nextLinkStep(batchFailed).kind, 'wait')
+  assert.equal(nextLinkStep(batchFailed).node, 'batch')
 })
 
 test('blocked source surfaces as warning', () => {

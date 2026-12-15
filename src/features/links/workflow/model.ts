@@ -423,7 +423,8 @@ export function canRunNode(id: LinkNodeId, draft: LinkDraft): boolean {
     case 'cover':
       return Boolean(draft.noteContent && (draft.analysis || draft.source))
     case 'review':
-      return Boolean(draft.analysis) && !isConfirmed(draft)
+      // 封面标题在人工确认之前生成，画布上先显示待生成封面再进入待确认。
+      return Boolean(draft.analysis && draft.coverBrief) && !isConfirmed(draft)
     case 'sample':
       return Boolean(draft.noteContent && isConfirmed(draft) && isCoverConfirmed(draft))
     case 'translate':
@@ -439,6 +440,60 @@ export function canRunNode(id: LinkNodeId, draft: LinkDraft): boolean {
     case 'preview':
       return Boolean(draft.analysis) && isConfirmed(draft) && !hasStaleAnalysis(draft)
   }
+}
+
+export type LinkNextAction = 'vision' | 'analyze' | 'cover' | 'sample' | 'batch'
+
+export type LinkNextStep =
+  | { kind: 'action'; action: LinkNextAction; node: LinkNodeId }
+  | { kind: 'wait'; node: LinkNodeId; message: string }
+  | { kind: 'done' }
+
+/**
+ * 「开始」和「继续」共用的下一步判定：只按 draft 当前的缺口给一个动作，
+ * 遇到需要人工判断的地方返回 wait。调用方每执行一步都要重新读 draft，
+ * 避免和 downloadSourceImages / runVision 内部已有的自动串接重复执行。
+ */
+export function nextLinkStep(draft: LinkDraft): LinkNextStep {
+  if (!draft.source) {
+    return { kind: 'wait', node: 'link', message: '先粘贴链接并开始抓取' }
+  }
+  if (!draft.noteContent) {
+    return draft.source.imageUrls.length > 0
+      ? { kind: 'action', action: 'vision', node: 'vision' }
+      : { kind: 'action', action: 'analyze', node: 'analyze' }
+  }
+  if (!draft.analysis || hasStaleAnalysis(draft)) {
+    return { kind: 'action', action: 'analyze', node: 'analyze' }
+  }
+  if (!draft.coverBrief) {
+    return { kind: 'action', action: 'cover', node: 'cover' }
+  }
+  if (!isConfirmed(draft)) {
+    return { kind: 'wait', node: 'review', message: '文案和封面标题已就绪，确认后再生成' }
+  }
+  if (!isCoverConfirmed(draft)) {
+    return { kind: 'wait', node: 'cover', message: '选一条封面标题完成确认' }
+  }
+  if (!hasSampleImage(draft)) {
+    if (draft.imagePlan[0]?.status === 'error') {
+      return { kind: 'wait', node: 'sample', message: '样图生成失败，检查后重新生成' }
+    }
+    return { kind: 'action', action: 'sample', node: 'sample' }
+  }
+  if (!isSampleConfirmed(draft)) {
+    return { kind: 'wait', node: 'sample', message: '样图已生成，确认后再批量生成' }
+  }
+  if (draft.imagePlan.some((plan) => !isPlanComplete(plan))) {
+    if (draft.imagePlan.some((plan) => plan.status === 'error')) {
+      return { kind: 'wait', node: 'batch', message: '有图片生成失败，检查后重新批量生成' }
+    }
+    return { kind: 'action', action: 'batch', node: 'batch' }
+  }
+  if (!isPreviewed(draft)) {
+    return { kind: 'wait', node: 'preview', message: '所有图片已生成，打开预览' }
+  }
+  return { kind: 'done' }
 }
 
 function hasDoneData(id: LinkNodeId, draft: LinkDraft): boolean {
