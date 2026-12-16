@@ -10,7 +10,7 @@ import { ResultPreviewModal } from './components/ResultPreviewModal'
 import { currentLinkDraftId, useLinkWorkflow } from './useLinkWorkflow'
 import { LinkInspector } from './workflow/LinkInspector'
 import { LinkWorkflowCanvas } from './workflow/LinkWorkflowCanvas'
-import { deriveLinkNodes, hasStaleAnalysis, hasStaleTranslation, isConfirmed, nextLinkStep } from './workflow/model'
+import { deriveLinkNodes, nextLinkStep, previewDisabledFor } from './workflow/model'
 import './workflow/workflow.css'
 
 export function LinksPage() {
@@ -73,10 +73,7 @@ export function LinksPage() {
     selected === 'translate' || selected === 'en-sample' || selected === 'en-batch' || selected === 'en-preview'
       ? 'en'
       : 'zh'
-  const previewDisabled =
-    targetLanguage === 'en'
-      ? !draft.translation || hasStaleTranslation(draft)
-      : !isConfirmed(draft) || hasStaleAnalysis(draft)
+  const previewDisabled = previewDisabledFor(draft, targetLanguage)
   const nextStep = useMemo(() => nextLinkStep(draft), [draft])
   const nextStepLabel =
     nextStep.kind === 'action'
@@ -229,12 +226,14 @@ export function LinksPage() {
         <div className="shrink-0 space-y-1 border-b border-line bg-panel/60 px-4 py-1.5">
           {statusMessage ? (
             <p className="flex items-center gap-1.5 text-[10px] text-ink-3">
+              <Badge tone="accent">中</Badge>
               {runningZh ? <Spinner className="h-3 w-3" /> : null}
               {statusMessage}
             </p>
           ) : null}
           {enStatusMessage ? (
             <p className="flex items-center gap-1.5 text-[10px] text-ink-3">
+              <Badge tone="info">英</Badge>
               {runningEn ? <Spinner className="h-3 w-3" /> : null}
               {enStatusMessage}
             </p>
@@ -242,17 +241,35 @@ export function LinksPage() {
           {error ? (
             <p
               role="alert"
-              className="rounded-lg border border-danger/30 bg-danger-soft/60 px-2.5 py-1.5 text-[10px] text-danger"
+              className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger-soft/60 px-2.5 py-1.5 text-[10px] text-danger"
             >
-              {error}
+              <span className="flex-1">{error}</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-5 shrink-0 px-1.5 text-[9px] text-danger hover:bg-danger/10"
+                disabled={running}
+                onClick={() => { if (nextStep.kind !== 'done') select(nextStep.node) }}
+              >
+                去处理
+              </Button>
             </p>
           ) : null}
           {enError ? (
             <p
               role="alert"
-              className="rounded-lg border border-danger/30 bg-danger-soft/60 px-2.5 py-1.5 text-[10px] text-danger"
+              className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger-soft/60 px-2.5 py-1.5 text-[10px] text-danger"
             >
-              {enError}
+              <span className="flex-1">{enError}</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-5 shrink-0 px-1.5 text-[9px] text-danger hover:bg-danger/10"
+                disabled={runningEn}
+                onClick={() => select('translate')}
+              >
+                去处理
+              </Button>
             </p>
           ) : null}
           {health && !health.ego ? (
@@ -264,12 +281,12 @@ export function LinksPage() {
         </div>
       ) : null}
 
-      <div data-app-scroll className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-        <div className="relative h-[440px] min-h-0 min-w-0 shrink-0 border-b border-line lg:h-auto lg:flex-1 lg:border-b-0">
+      <div data-app-scroll className="flex min-h-0 flex-1 flex-row overflow-hidden">
+        <div className="relative min-h-0 min-w-0 flex-1">
           <LinkWorkflowCanvas nodes={nodes} selectedId={selected} onSelect={select} />
         </div>
 
-        <aside className="min-h-0 bg-panel/60 lg:w-[390px] lg:shrink-0 lg:overflow-y-auto lg:border-l lg:border-line">
+        <aside className="min-h-0 w-[390px] shrink-0 overflow-y-auto border-l border-line bg-panel/60">
           <LinkInspector
             draft={draft}
             run={run}

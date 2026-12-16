@@ -1,6 +1,7 @@
-import { History, Pencil, Trash2 } from 'lucide-react'
-import { useState } from 'react'
-import { Badge, Button, EmptyState, IconButton, Modal } from '@/components/ui'
+import { Check, History, Pencil, Trash2, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Badge, Button, EmptyState, IconButton, Input, Modal } from '@/components/ui'
+import { useAppStore } from '@/store/appStore'
 import type { LinkProjectRecord } from '@/lib/db/types'
 import { platformLabel } from '@/lib/link/types'
 
@@ -23,7 +24,18 @@ export function HistoryMenu({
   onDeleteMany: (ids: string[]) => void
   onRename: (id: string, name: string) => void
 }) {
+  const pushToast = useAppStore((state) => state.pushToast)
   const [selected, setSelected] = useState<string[]>([])
+  // 两段式批量删除：null = 未激活，'pending' = 等待二次确认
+  const [batchDeletePending, setBatchDeletePending] = useState(false)
+  const batchTimer = useRef<number | null>(null)
+  // 两段式单条删除：记录正在等待确认的 id
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
+  const singleTimer = useRef<number | null>(null)
+  // 行内改名：记录正在编辑的 id 和草稿名
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingName, setEditingName] = useState('')
+
   const validSelected = selected.filter((id) => history.some((record) => record.id === id))
   const allSelected = history.length > 0 && validSelected.length === history.length
 
@@ -35,11 +47,70 @@ export function HistoryMenu({
     setSelected(allSelected ? [] : history.map((record) => record.id))
   }
 
-  const deleteSelected = () => {
-    if (validSelected.length === 0) return
-    if (!window.confirm(`删除选中的 ${validSelected.length} 条记录？对应图片也会一起删除。`)) return
-    onDeleteMany(validSelected)
-    setSelected([])
+  // 重置两段式删除计时器（3 秒无操作自动取消）
+  const startSingleTimer = (id: string) => {
+    if (singleTimer.current !== null) window.clearTimeout(singleTimer.current)
+    singleTimer.current = window.setTimeout(() => {
+      setPendingDeleteId((cur) => (cur === id ? null : cur))
+    }, 3000)
+  }
+
+  const startBatchTimer = () => {
+    if (batchTimer.current !== null) window.clearTimeout(batchTimer.current)
+    batchTimer.current = window.setTimeout(() => setBatchDeletePending(false), 3000)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (singleTimer.current !== null) window.clearTimeout(singleTimer.current)
+      if (batchTimer.current !== null) window.clearTimeout(batchTimer.current)
+    }
+  }, [])
+
+  const handleSingleDelete = (id: string) => {
+    if (pendingDeleteId === id) {
+      // 二次确认：执行删除
+      if (singleTimer.current !== null) window.clearTimeout(singleTimer.current)
+      setPendingDeleteId(null)
+      setSelected((current) => current.filter((item) => item !== id))
+      onDelete(id)
+      pushToast('success', '已删除记录')
+    } else {
+      setPendingDeleteId(id)
+      startSingleTimer(id)
+    }
+  }
+
+  const handleBatchDelete = () => {
+    if (batchDeletePending) {
+      if (batchTimer.current !== null) window.clearTimeout(batchTimer.current)
+      setBatchDeletePending(false)
+      const count = validSelected.length
+      onDeleteMany(validSelected)
+      setSelected([])
+      pushToast('success', `已删除 ${count} 条记录`)
+    } else {
+      setBatchDeletePending(true)
+      startBatchTimer()
+    }
+  }
+
+  const startEdit = (record: LinkProjectRecord) => {
+    setEditingId(record.id)
+    setEditingName(record.title || '')
+  }
+
+  const commitEdit = () => {
+    if (editingId && editingName.trim()) {
+      onRename(editingId, editingName.trim())
+    }
+    setEditingId(null)
+    setEditingName('')
+  }
+
+  const cancelEdit = () => {
+    setEditingId(null)
+    setEditingName('')
   }
 
   return (
@@ -68,12 +139,16 @@ export function HistoryMenu({
               <Button
                 size="sm"
                 variant="ghost"
-                className="text-danger hover:bg-danger-soft"
+                className={
+                  batchDeletePending
+                    ? 'border border-danger/40 bg-danger-soft text-danger hover:bg-danger/20'
+                    : 'text-danger hover:bg-danger-soft'
+                }
                 leftIcon={<Trash2 className="h-3.5 w-3.5" />}
                 disabled={validSelected.length === 0}
-                onClick={deleteSelected}
+                onClick={handleBatchDelete}
               >
-                删除选中
+                {batchDeletePending ? `确认删除 ${validSelected.length} 条` : '删除选中'}
               </Button>
             </div>
           </div>
@@ -86,6 +161,8 @@ export function HistoryMenu({
               hour: '2-digit',
               minute: '2-digit',
             })
+            const isEditing = editingId === record.id
+            const isPendingDelete = pendingDeleteId === record.id
             return (
               <div
                 key={record.id}
@@ -104,40 +181,62 @@ export function HistoryMenu({
                       {platformLabel(record.platform)}
                     </Badge>
                     {record.id === currentId ? <Badge tone="success">当前</Badge> : null}
-                    <p className="truncate text-[12px] font-medium text-ink" title={record.title}>
-                      {record.title || '未命名项目'}
-                    </p>
+                    {isEditing ? (
+                      <Input
+                        value={editingName}
+                        onChange={(e) => setEditingName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') commitEdit()
+                          if (e.key === 'Escape') cancelEdit()
+                        }}
+                        autoFocus
+                        className="h-6 min-w-0 flex-1 px-1.5 text-[11px]"
+                        aria-label="项目名称"
+                      />
+                    ) : (
+                      <p className="truncate text-[12px] font-medium text-ink" title={record.title}>
+                        {record.title || '未命名项目'}
+                      </p>
+                    )}
                   </div>
-                  <p className="mt-0.5 truncate text-[10px] text-ink-3">
-                    {record.author || '未知作者'} · {images} 张配图 · {updated}
-                  </p>
+                  {!isEditing ? (
+                    <p className="mt-0.5 truncate text-[10px] text-ink-3">
+                      {record.author || '未知作者'} · {images} 张配图 · {updated}
+                    </p>
+                  ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <Button size="sm" variant="secondary" onClick={() => onSelect(record.id)}>
-                    打开
-                  </Button>
-                  <IconButton
-                    size="sm"
-                    label="改名"
-                    onClick={() => {
-                      const name = window.prompt('项目名称', record.title || '')?.trim()
-                      if (name) onRename(record.id, name)
-                    }}
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </IconButton>
-                  <IconButton
-                    size="sm"
-                    label="删除"
-                    className="text-danger hover:border-danger/40 hover:bg-danger-soft"
-                    onClick={() => {
-                      if (!window.confirm('删除这条导入记录？对应图片也会一起删除。')) return
-                      setSelected((current) => current.filter((id) => id !== record.id))
-                      onDelete(record.id)
-                    }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </IconButton>
+                  {isEditing ? (
+                    <>
+                      <IconButton size="sm" label="确认改名" onClick={commitEdit}>
+                        <Check className="h-3.5 w-3.5 text-success" />
+                      </IconButton>
+                      <IconButton size="sm" label="取消" onClick={cancelEdit}>
+                        <X className="h-3.5 w-3.5" />
+                      </IconButton>
+                    </>
+                  ) : (
+                    <>
+                      <Button size="sm" variant="secondary" onClick={() => onSelect(record.id)}>
+                        打开
+                      </Button>
+                      <IconButton size="sm" label="改名" onClick={() => startEdit(record)}>
+                        <Pencil className="h-3.5 w-3.5" />
+                      </IconButton>
+                      <IconButton
+                        size="sm"
+                        label={isPendingDelete ? '点一次确认删除' : '删除'}
+                        className={
+                          isPendingDelete
+                            ? 'border border-danger/40 bg-danger-soft text-danger hover:bg-danger/20'
+                            : 'text-danger hover:border-danger/40 hover:bg-danger-soft'
+                        }
+                        onClick={() => handleSingleDelete(record.id)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </IconButton>
+                    </>
+                  )}
                 </div>
               </div>
             )

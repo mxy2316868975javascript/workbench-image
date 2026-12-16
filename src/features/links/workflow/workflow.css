@@ -75,14 +75,6 @@
   opacity: 0.5;
 }
 
-/* 小屏画布较矮，缩略图和控件会盖住节点。 */
-@media (max-width: 1600px) {
-  .link-flow .react-flow__minimap,
-  .link-flow .react-flow__controls {
-    display: none;
-  }
-}
-
 .link-flow .react-flow__node {
   font-family: inherit;
 }

@@ -43,6 +43,7 @@ import {
   isEnSampleConfirmed,
   isSampleConfirmed,
   LINK_STATUS_LABEL,
+  previewDisabledFor,
   type LinkNodeId,
   type LinkNodeView,
   type LinkRunMap,
@@ -392,6 +393,8 @@ export const LinkInspector = memo(function LinkInspector({
         const sections = buildCoverDetails(draft)
         const brief = draft.coverBrief
         const confirmed = isCoverConfirmed(draft)
+        // 封面文字或标题改过但没重新点确认时，按钮必须可点，避免旧确认继续放行。
+        const coverDirty = Boolean(brief) && draft.coverVersion !== draft.confirmedCoverVersion
         const lineLabels: Record<string, string> = {
           title: '主标题',
           subtitle: '副标题',
@@ -521,6 +524,9 @@ export const LinkInspector = memo(function LinkInspector({
               </div>
             ) : null}
             <DetailSections sections={sections} />
+            {confirmed && coverDirty ? (
+              <p className="text-[10px] text-warn">封面文字有改动，重新确认后会重置第 1 张样图。</p>
+            ) : null}
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
@@ -531,8 +537,14 @@ export const LinkInspector = memo(function LinkInspector({
               >
                 {brief ? '重新生成标题' : '生成封面标题'}
               </Button>
-              <Button size="sm" variant="primary" disabled={!brief || confirmed || running} onClick={onConfirmCover}>
-                {confirmed ? '已确认封面' : '确认封面'}
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={!brief || running || (confirmed && !coverDirty)}
+                title={confirmed && !coverDirty ? '已确认，修改封面文字后可重新确认' : undefined}
+                onClick={onConfirmCover}
+              >
+                {confirmed && !coverDirty ? '已确认封面' : coverDirty && confirmed ? '重新确认封面' : '确认封面'}
               </Button>
             </div>
             <p className="text-[9px] leading-4 text-ink-3">封面会占用第 1 张图，批量生成时不会重复处理。</p>
@@ -571,7 +583,7 @@ export const LinkInspector = memo(function LinkInspector({
             >
               {confirmed ? '已确认' : '确认分析'}
             </Button>
-            <p className="text-[9px] leading-4 text-ink-3">确认后会直接打开预览弹窗；内容变化后需要重新确认。</p>
+            <p className="text-[9px] leading-4 text-ink-3">确认后会按当前封面标题自动生成样图；内容变化后需要重新确认。</p>
           </div>
         )
       }
@@ -660,6 +672,13 @@ export const LinkInspector = memo(function LinkInspector({
                 variant="secondary"
                 leftIcon={<Check className="h-3.5 w-3.5" />}
                 disabled={!hasSample || sampleConfirmed || busy}
+                title={
+                  sampleConfirmed
+                    ? '已确认，重新生成样图后自动解除'
+                    : !hasSample
+                      ? '先生成样图'
+                      : undefined
+                }
                 onClick={() => onConfirmSample(language)}
               >
                 {english ? '确认英文样图' : '确认样图'}
@@ -867,9 +886,7 @@ export const LinkInspector = memo(function LinkInspector({
                 size="sm"
                 variant="primary"
                 leftIcon={<Eye className="h-3.5 w-3.5" />}
-                disabled={
-                  english ? !draft.translation || hasStaleTranslation(draft) : !draft.analysis || !confirmed || stale
-                }
+                disabled={previewDisabledFor(draft, language)}
                 onClick={() => onPreview(language)}
               >
                 {english ? '预览英文结果' : '预览结果'}
@@ -913,10 +930,31 @@ export const LinkInspector = memo(function LinkInspector({
         </div>
       ) : null}
 
+      {!english && error ? (
+        <div className="flex items-center gap-2 border-b border-danger/30 bg-danger-soft/60 px-4 py-2 text-[10px] leading-4 text-danger">
+          <AlertTriangle className="mr-1 inline h-3 w-3 shrink-0" />
+          <span className="flex-1">{error}</span>
+          <button
+            type="button"
+            className="shrink-0 rounded px-1.5 py-0.5 text-[9px] hover:bg-danger/10"
+            onClick={() => onRetry(node.id)}
+          >
+            重试
+          </button>
+        </div>
+      ) : null}
+
       {english && enError ? (
-        <div className="border-b border-danger/30 bg-danger-soft/60 px-4 py-2 text-[10px] leading-4 text-danger">
-          <AlertTriangle className="mr-1 inline h-3 w-3" />
-          {enError}
+        <div className="flex items-center gap-2 border-b border-danger/30 bg-danger-soft/60 px-4 py-2 text-[10px] leading-4 text-danger">
+          <AlertTriangle className="mr-1 inline h-3 w-3 shrink-0" />
+          <span className="flex-1">{enError}</span>
+          <button
+            type="button"
+            className="shrink-0 rounded px-1.5 py-0.5 text-[9px] hover:bg-danger/10"
+            onClick={() => onRetry('translate')}
+          >
+            重试
+          </button>
         </div>
       ) : null}
 

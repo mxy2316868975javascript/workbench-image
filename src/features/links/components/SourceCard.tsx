@@ -1,4 +1,5 @@
 import { ExternalLink, Play } from 'lucide-react'
+import { useImageViewer } from '@/components/image-viewer'
 import { Badge } from '@/components/ui'
 import type { LinkSource } from '@/lib/link/types'
 import { platformLabel } from '@/lib/link/types'
@@ -15,6 +16,7 @@ function displayDate(value: string): string {
 }
 
 export function SourceCard({ source }: { source: LinkSource }) {
+  const viewer = useImageViewer()
   const stats = [
     { label: '赞', value: source.stats.likes },
     { label: '收藏', value: source.stats.collects },
@@ -60,15 +62,30 @@ export function SourceCard({ source }: { source: LinkSource }) {
 
       {source.imageUrls.length > 0 ? (
         <div className="grid grid-cols-3 gap-1.5">
-          {source.imageUrls.slice(0, 6).map((url) => (
-            <img
+          {source.imageUrls.slice(0, 6).map((url, index) => (
+            <button
               key={url}
-              src={url}
-              alt=""
-              loading="lazy"
-              referrerPolicy="no-referrer"
-              className="aspect-[3/4] w-full rounded-lg border border-line object-cover"
-            />
+              type="button"
+              className="aspect-[3/4] w-full cursor-zoom-in overflow-hidden rounded-lg border border-line"
+              aria-label={`查看第 ${index + 1} 张图`}
+              onClick={() => {
+                const items = source.imageUrls.map((src, i) => ({
+                  id: src,
+                  src,
+                  label: `配图 ${i + 1}`,
+                  alt: `配图 ${i + 1}`,
+                }))
+                viewer.open(items, index, { allowDownload: true })
+              }}
+            >
+              <img
+                src={url}
+                alt=""
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover transition-opacity hover:opacity-80"
+              />
+            </button>
           ))}
         </div>
       ) : null}

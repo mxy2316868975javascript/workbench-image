@@ -20,6 +20,7 @@ import type { WorkflowStatusKey } from '../../../components/workflow/WorkflowSta
 import { isPlanComplete } from '../../../lib/link/plan-state.ts'
 import type { LinkDraft } from '../../../lib/link/types.ts'
 import { platformLabel } from '../../../lib/link/types.ts'
+import type { LinkImageLanguage } from '../../../lib/link/generate.ts'
 
 export const LINK_NODE_IDS = [
   'link',
@@ -686,4 +687,12 @@ export function deriveLinkNodes(input: { draft: LinkDraft; run: LinkRunMap }): L
       startedAt: run?.startedAt ?? null,
     }
   })
+}
+
+/** 预览按钮是否应禁用，供 LinksPage 和 inspector preview 节点共享。 */
+export function previewDisabledFor(draft: LinkDraft, language: LinkImageLanguage): boolean {
+  if (language === 'en') {
+    return !draft.translation || hasStaleTranslation(draft)
+  }
+  return !isConfirmed(draft) || hasStaleAnalysis(draft)
 }
