@@ -2226,29 +2226,33 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           }
         }
         const checked = await (async () => {
+          // partial 图节流写入，避免每个 chunk 都触发全量订阅更新。
+          const partialThrottle = createProgressThrottle<string>((dataUrl) => {
+            set((state) =>
+              english
+                ? { generatedPartialEn: { ...state.generatedPartialEn, [samplePlan.index]: dataUrl } }
+                : { generatedPartial: { ...state.generatedPartial, [samplePlan.index]: dataUrl } },
+            )
+          }, 150)
           try {
-            return await generateCheckedImage({
-              source,
-              plan: samplePlan,
-              config: get().draft.generationConfig,
-              language,
-              // 中文样图就是封面：用选中的标题和封面版式，并默认带原封面参考图。
-              title: english
-                ? get().draft.translation?.title
-                : (current.coverBrief?.titles[current.coverBrief.selectedTitle] ?? undefined),
-              authorTerms: current.authorTerms,
-              variant: english ? 'page' : 'cover',
-              useReference: english ? undefined : get().draft.generationConfig.coverUseReference,
-              referenceDataUrl: sampleReference,
-              signal,
-              onPartial: (dataUrl) => {
-                set((state) =>
-                  english
-                    ? { generatedPartialEn: { ...state.generatedPartialEn, [samplePlan.index]: dataUrl } }
-                    : { generatedPartial: { ...state.generatedPartial, [samplePlan.index]: dataUrl } },
-                )
-              },
-            })
+            return await withProgress(partialThrottle, () =>
+              generateCheckedImage({
+                source,
+                plan: samplePlan,
+                config: get().draft.generationConfig,
+                language,
+                // 中文样图就是封面：用选中的标题和封面版式，并默认带原封面参考图。
+                title: english
+                  ? get().draft.translation?.title
+                  : (current.coverBrief?.titles[current.coverBrief.selectedTitle] ?? undefined),
+                authorTerms: current.authorTerms,
+                variant: english ? 'page' : 'cover',
+                useReference: english ? undefined : get().draft.generationConfig.coverUseReference,
+                referenceDataUrl: sampleReference,
+                signal,
+                onPartial: (dataUrl) => partialThrottle.push(dataUrl),
+              }),
+            )
           } catch (error) {
             if (isAbort(error)) {
               set((state) => ({
@@ -2497,24 +2501,28 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
                   ),
                 },
           }))
+          // partial 图节流写入，避免每个 chunk 都触发全量订阅更新。
+          const partialThrottle = createProgressThrottle<string>((dataUrl) => {
+            set((state) =>
+              english
+                ? { generatedPartialEn: { ...state.generatedPartialEn, [plan.index]: dataUrl } }
+                : { generatedPartial: { ...state.generatedPartial, [plan.index]: dataUrl } },
+            )
+          }, 150)
           try {
-            const checked = await generateCheckedImage({
-              source,
-              plan,
-              config,
-              language,
-              title: english ? get().draft.translation?.title : undefined,
-              authorTerms: get().draft.authorTerms,
-              referenceDataUrl: get().images[plan.index],
-              signal,
-              onPartial: (dataUrl) => {
-                set((state) =>
-                  english
-                    ? { generatedPartialEn: { ...state.generatedPartialEn, [plan.index]: dataUrl } }
-                    : { generatedPartial: { ...state.generatedPartial, [plan.index]: dataUrl } },
-                )
-              },
-            })
+            const checked = await withProgress(partialThrottle, () =>
+              generateCheckedImage({
+                source,
+                plan,
+                config,
+                language,
+                title: english ? get().draft.translation?.title : undefined,
+                authorTerms: get().draft.authorTerms,
+                referenceDataUrl: get().images[plan.index],
+                signal,
+                onPartial: (dataUrl) => partialThrottle.push(dataUrl),
+              }),
+            )
             const result = checked.result
             if (!isCurrentRun(epoch, draftId)) return
             const saved = await putLinkImageDataUrl({
@@ -2669,6 +2677,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set({ error: '还没有作品信息，先抓取链接' })
         return
       }
+      const source = current.source
       if (english ? get().runningEn : get().runningZh) {
         set(
           english
@@ -2736,24 +2745,28 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           ? { ...state.run, 'en-batch': runEntry('running', 'generate', { done: 0, total: 1 }) }
           : { ...state.run, batch: runEntry('running', 'generate', { done: 0, total: 1 }) },
       }))
+      // partial 图节流写入，避免每个 chunk 都触发全量订阅更新。
+      const partialThrottle = createProgressThrottle<string>((dataUrl) => {
+        set((state) =>
+          english
+            ? { generatedPartialEn: { ...state.generatedPartialEn, [index]: dataUrl } }
+            : { generatedPartial: { ...state.generatedPartial, [index]: dataUrl } },
+        )
+      }, 150)
       try {
-        const checked = await generateCheckedImage({
-          source: current.source,
-          plan,
-          config,
-          language,
-          title: english ? get().draft.translation?.title : undefined,
-          authorTerms: current.authorTerms,
-          referenceDataUrl: get().images[index],
-          signal,
-          onPartial: (dataUrl) => {
-            set((state) =>
-              english
-                ? { generatedPartialEn: { ...state.generatedPartialEn, [index]: dataUrl } }
-                : { generatedPartial: { ...state.generatedPartial, [index]: dataUrl } },
-            )
-          },
-        })
+        const checked = await withProgress(partialThrottle, () =>
+          generateCheckedImage({
+            source,
+            plan,
+            config,
+            language,
+            title: english ? get().draft.translation?.title : undefined,
+            authorTerms: current.authorTerms,
+            referenceDataUrl: get().images[index],
+            signal,
+            onPartial: (dataUrl) => partialThrottle.push(dataUrl),
+          }),
+        )
         const result = checked.result
         if (!isCurrentRun(epoch, draftId)) return
         const saved = await putLinkImageDataUrl({

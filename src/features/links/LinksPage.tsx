@@ -31,8 +31,6 @@ export function LinksPage() {
   const images = useLinkWorkflow((state) => state.images)
   const generated = useLinkWorkflow((state) => state.generated)
   const generatedEn = useLinkWorkflow((state) => state.generatedEn)
-  const generatedPartial = useLinkWorkflow((state) => state.generatedPartial)
-  const generatedPartialEn = useLinkWorkflow((state) => state.generatedPartialEn)
   const setUrl = useLinkWorkflow((state) => state.setUrl)
   const select = useLinkWorkflow((state) => state.select)
   const start = useLinkWorkflow((state) => state.start)
@@ -284,12 +282,6 @@ export function LinksPage() {
             enError={enError}
             health={health}
             historyCount={history.length}
-            hasImageCache={images.filter(Boolean).length > 0}
-            images={images}
-            generated={generated}
-            generatedEn={generatedEn}
-            generatedPartial={generatedPartial}
-            generatedPartialEn={generatedPartialEn}
             generationConfig={draft.generationConfig}
             onSetUrl={setUrl}
             onStart={() => void start()}

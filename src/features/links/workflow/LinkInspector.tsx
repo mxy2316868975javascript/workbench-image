@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, Eye, Languages, Play, RefreshCw, Sparkles, Square, Type } from 'lucide-react'
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { useImageViewer } from '@/components/image-viewer'
 import { Badge, Button, EmptyState, Field, Input, Spinner } from '@/components/ui'
 import { Elapsed } from '@/components/workflow/Elapsed'
@@ -14,6 +14,7 @@ import { DetailSections } from '../components/DetailSections'
 import { LinkImageGrid, type LinkImageItem } from '../components/LinkImageGrid'
 import { LoginPanel } from '../components/LoginPanel'
 import { SourceCard } from '../components/SourceCard'
+import { useLinkWorkflow } from '../useLinkWorkflow'
 import {
   buildAnalyzeDetails,
   buildBatchDetails,
@@ -60,12 +61,6 @@ export interface LinkInspectorProps {
   enError: string | null
   health: LinkHealth | null
   historyCount: number
-  hasImageCache: boolean
-  images: string[]
-  generated: Record<number, string>
-  generatedEn: Record<number, string>
-  generatedPartial: Record<number, string>
-  generatedPartialEn: Record<number, string>
   generationConfig: GenerationConfig
   onSetUrl: (value: string) => void
   onStart: () => void
@@ -89,7 +84,7 @@ export interface LinkInspectorProps {
   onNew: () => void
 }
 
-export function LinkInspector({
+export const LinkInspector = memo(function LinkInspector({
   draft,
   run,
   nodes,
@@ -101,12 +96,6 @@ export function LinkInspector({
   enError,
   health,
   historyCount,
-  hasImageCache,
-  images,
-  generated,
-  generatedEn,
-  generatedPartial,
-  generatedPartialEn,
   generationConfig,
   onSetUrl,
   onStart,
@@ -129,6 +118,13 @@ export function LinkInspector({
   onPreview,
   onNew,
 }: LinkInspectorProps) {
+  // 图片态从 store 直接订阅，partial 高频更新不再触发整页重渲。
+  const images = useLinkWorkflow((state) => state.images)
+  const generated = useLinkWorkflow((state) => state.generated)
+  const generatedEn = useLinkWorkflow((state) => state.generatedEn)
+  const generatedPartial = useLinkWorkflow((state) => state.generatedPartial)
+  const generatedPartialEn = useLinkWorkflow((state) => state.generatedPartialEn)
+  const hasImageCache = images.some(Boolean)
   const node = nodes.find((item) => item.id === nodeId) ?? nodes[0]
   const language: LinkImageLanguage =
     nodeId === 'en-sample' || nodeId === 'en-batch' || nodeId === 'en-preview' || nodeId === 'translate' ? 'en' : 'zh'
@@ -942,4 +938,4 @@ export function LinkInspector({
       <div className="border-t border-line px-4 py-3">{renderBody()}</div>
     </div>
   )
-}
+})
