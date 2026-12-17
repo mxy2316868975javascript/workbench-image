@@ -1,7 +1,13 @@
 import { type DBSchema, type IDBPDatabase, type IDBPTransaction, openDB } from 'idb'
 import type { CharacterCard, CharacterImageRecord } from '../characters/types'
 import { AppError, messageOf } from '../errors.ts'
-import type { LinkImageRecord, LinkProjectRecord, UsageDailyRecord } from './types'
+import type {
+  GrowthImageRecord,
+  GrowthProjectRecord,
+  LinkImageRecord,
+  LinkProjectRecord,
+  UsageDailyRecord,
+} from './types'
 
 /**
  * v1 只有 settings 键值表。
@@ -17,6 +23,7 @@ import type { LinkImageRecord, LinkProjectRecord, UsageDailyRecord } from './typ
  * v11 加入链接拆解重新生成图。
  * v12 移除漫画与创作模块，删除项目、草稿、项目图片、任务和创作会话表。
  * v13 移除只写不读的生成历史表，并删除无人查询的旧索引。
+ * v14 加入内容增长工作流项目与图片两张表。
  */
 export interface WorkbenchDB extends DBSchema {
   settings: {
@@ -55,10 +62,24 @@ export interface WorkbenchDB extends DBSchema {
       'by-draft': string
     }
   }
+  growthProjects: {
+    key: string
+    value: GrowthProjectRecord
+    indexes: {
+      'by-updated': number
+    }
+  }
+  growthImages: {
+    key: string
+    value: GrowthImageRecord
+    indexes: {
+      'by-project': string
+    }
+  }
 }
 
 export const DB_NAME = 'workbench'
-export const DB_VERSION = 13
+export const DB_VERSION = 14
 
 /** 已下线模块遗留的对象表；升级时物理删除，顺带释放其中图片占用的空间。 */
 const REMOVED_STORES = [
@@ -89,7 +110,15 @@ const REMOVED_INDEXES: Partial<Record<WorkbenchStoreName, readonly string[]>> = 
   linkImages: ['by-created'],
 }
 
-type WorkbenchStoreName = 'settings' | 'characters' | 'characterImages' | 'usageDaily' | 'linkProjects' | 'linkImages'
+type WorkbenchStoreName =
+  | 'settings'
+  | 'characters'
+  | 'characterImages'
+  | 'usageDaily'
+  | 'linkProjects'
+  | 'linkImages'
+  | 'growthProjects'
+  | 'growthImages'
 
 interface StoreSpec {
   name: WorkbenchStoreName
@@ -120,6 +149,16 @@ const STORE_SPECS: StoreSpec[] = [
     name: 'linkImages',
     options: { keyPath: 'id' },
     indexes: [['by-draft', 'draftId']],
+  },
+  {
+    name: 'growthProjects',
+    options: { keyPath: 'id' },
+    indexes: [['by-updated', 'updatedAt']],
+  },
+  {
+    name: 'growthImages',
+    options: { keyPath: 'id' },
+    indexes: [['by-project', 'projectId']],
   },
 ]
 

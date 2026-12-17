@@ -59,3 +59,61 @@ test('旧草稿加载时忽略已删除字段，保留当前需要的结构', ()
   assert.equal(content.segments[0].text, '段落')
   assert.deepEqual(content.structure.sections[0].imageIds, ['old-image'])
 })
+
+test('清洗并保留封面判定、计划角色和接口来源', () => {
+  const record = sanitizeLinkProject({
+    id: 'p2',
+    schemaVersion: 2,
+    draft: {
+      id: 'p2',
+      coverDetection: {
+        mode: 'extra-cover',
+        source: 'manual',
+        reason: '首图是内容页',
+        confidence: 2,
+        contentVersion: 'v1',
+      },
+      imagePlan: [
+        { index: 0, role: 'cover', sourceIndex: null, sourceUrl: '', status: 'generating' },
+        { index: 1, role: 'page', sourceIndex: 0, sourceUrl: 'https://img/0.jpg', status: 'done' },
+      ],
+    },
+  })
+  assert.ok(record)
+  assert.equal(record.schemaVersion, 2)
+  assert.deepEqual(record.draft.coverDetection, {
+    mode: 'extra-cover',
+    source: 'manual',
+    reason: '首图是内容页',
+    confidence: 1,
+    contentVersion: 'v1',
+  })
+  assert.deepEqual(
+    record.draft.imagePlan.map((plan) => [plan.index, plan.role, plan.sourceIndex, plan.status]),
+    [
+      [0, 'cover', null, 'idle'],
+      [1, 'page', 0, 'done'],
+    ],
+  )
+})
+
+test('旧计划缺少角色字段时按首张封面补齐角色与原图下标', () => {
+  const record = sanitizeLinkProject({
+    id: 'p3',
+    draft: {
+      id: 'p3',
+      imagePlan: [
+        { index: 0, status: 'sample' },
+        { index: 1, status: 'idle' },
+      ],
+    },
+  })
+  assert.ok(record)
+  assert.deepEqual(
+    record.draft.imagePlan.map((plan) => [plan.index, plan.role, plan.sourceIndex]),
+    [
+      [0, 'cover', 0],
+      [1, 'page', 1],
+    ],
+  )
+})

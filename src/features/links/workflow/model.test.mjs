@@ -3,7 +3,9 @@ import test from 'node:test'
 import {
   canGenerateSingleImage,
   deriveLinkNodes,
+  generationProgress,
   hasEnSampleImage,
+  hasSampleImage,
   hasStaleTranslation,
   isConfirmed,
   isEnSampleConfirmed,
@@ -98,6 +100,8 @@ function imagePlan(status = 'idle') {
   return [
     {
       index: 0,
+      role: 'cover',
+      sourceIndex: 0,
       sourceUrl: 'https://example.com/1.webp',
       illustration: '',
       textLines: [],
@@ -165,7 +169,7 @@ test('analysis waits for review; confirm enables preview', () => {
     run: {},
   })
   assert.equal(view(analyzed, 'analyze').status, 'success')
-  assert.equal(view(analyzed, 'review').status, 'waiting_human')
+  assert.equal(view(analyzed, 'cover').status, 'waiting_human')
   assert.equal(view(analyzed, 'preview').status, 'idle')
 
   const base = {
@@ -175,11 +179,13 @@ test('analysis waits for review; confirm enables preview', () => {
     contentVersion: 'v1',
     analysisVersion: 'v1',
     confirmedVersion: 'v1',
+    coverVersion: 'c1',
+    confirmedCoverVersion: 'c1',
   }
   const confirmed = deriveLinkNodes({ draft: draft(base), run: {} })
   assert.equal(isConfirmed(draft(base)), true)
   assert.equal(isPreviewed(draft(base)), false)
-  assert.equal(view(confirmed, 'review').status, 'success')
+  assert.equal(view(confirmed, 'cover').status, 'success')
   assert.equal(view(confirmed, 'preview').status, 'ready')
 
   const previewedDraft = { ...base, previewedAt: 'v1' }
@@ -189,11 +195,11 @@ test('analysis waits for review; confirm enables preview', () => {
 
   const stale = deriveLinkNodes({ draft: draft({ ...previewedDraft, contentVersion: 'v2' }), run: {} })
   assert.equal(view(stale, 'analyze').status, 'warning')
-  assert.equal(view(stale, 'review').status, 'warning')
+  assert.equal(view(stale, 'cover').status, 'warning')
   assert.equal(view(stale, 'preview').status, 'warning')
 })
 
-test('next step runs cover before review and stops at human gates', () => {
+test('next step runs cover and stops at human gates', () => {
   const analyzed = draft({
     source: source(),
     noteContent: noteContent(),
@@ -215,10 +221,10 @@ test('next step runs cover before review and stops at human gates', () => {
     node: 'analyze',
   })
 
-  // 封面生成后停在人工确认，此时确认面板里能看到最终标题和正文。
+  // 封面生成后停在同一个人工确认节点。
   const covered = { ...analyzed, coverBrief: coverBrief(), coverVersion: 'c1' }
   assert.equal(nextLinkStep(covered).kind, 'wait')
-  assert.equal(nextLinkStep(covered).node, 'review')
+  assert.equal(nextLinkStep(covered).node, 'cover')
 
   const confirmed = { ...covered, confirmedVersion: 'v1' }
   assert.equal(nextLinkStep(confirmed).kind, 'wait')
@@ -229,7 +235,13 @@ test('next step runs cover before review and stops at human gates', () => {
 
   const sampledPlans = [
     { ...imagePlan('sample')[0] },
-    { ...imagePlan('idle')[0], index: 1, sourceUrl: 'https://example.com/2.webp' },
+    {
+      ...imagePlan('idle')[0],
+      index: 1,
+      role: 'page',
+      sourceIndex: 1,
+      sourceUrl: 'https://example.com/2.webp',
+    },
   ]
   const sampled = { ...coverConfirmed, imagePlan: sampledPlans, sampleVersion: 's1' }
   assert.equal(nextLinkStep(sampled).node, 'sample')
@@ -265,7 +277,7 @@ test('next step stops instead of retrying failed sample or batch images', () => 
     ...base,
     imagePlan: [
       { ...imagePlan('sample')[0], status: 'done' },
-      { ...imagePlan('idle')[0], index: 1, status: 'error' },
+      { ...imagePlan('idle')[0], index: 1, role: 'page', sourceIndex: 1, status: 'error' },
     ],
     sampleVersion: 's1',
     confirmedSampleVersion: 's1',
@@ -337,7 +349,14 @@ test('sample waits for confirmed analysis, then human confirmation', () => {
 
   const confirmedPlans = [
     ...imagePlan('sample'),
-    { ...imagePlan('idle')[0], index: 1, sourceUrl: 'https://example.com/2.webp', imageId: null },
+    {
+      ...imagePlan('idle')[0],
+      index: 1,
+      role: 'page',
+      sourceIndex: 1,
+      sourceUrl: 'https://example.com/2.webp',
+      imageId: null,
+    },
   ]
   const confirmed = deriveLinkNodes({
     draft: draft({
@@ -366,10 +385,9 @@ test('batch completes when every plan is generated', () => {
   assert.equal(view(done, 'batch').status, 'success')
 })
 
-test('workflow keeps 15 nodes with two independent chains', () => {
-  assert.equal(LINK_NODE_IDS.length, 15)
+test('workflow keeps 14 nodes with two independent chains', () => {
+  assert.equal(LINK_NODE_IDS.length, 14)
   assert.deepEqual(LINK_NODE_IDS.slice(7), [
-    'review',
     'sample',
     'translate',
     'batch',
@@ -380,23 +398,24 @@ test('workflow keeps 15 nodes with two independent chains', () => {
   ])
 })
 
-test('analyze flows through the cover node before review', () => {
+test('analyze flows through the merged confirmation node', () => {
   const pairs = LINK_EDGES.map((item) => `${item.source}->${item.target}`)
   assert.ok(pairs.includes('analyze->cover'))
-  assert.ok(pairs.includes('cover->review'))
-  assert.ok(!pairs.includes('analyze->review'))
+  assert.ok(pairs.includes('cover->sample'))
+  assert.ok(pairs.includes('cover->translate'))
+  assert.ok(!pairs.includes('analyze->sample'))
 })
 
-test('review forks into two independent chains', () => {
+test('confirmation forks into two independent chains', () => {
   const pairs = LINK_EDGES.map((item) => `${item.source}->${item.target}`)
-  assert.ok(pairs.includes('review->sample'))
+  assert.ok(pairs.includes('cover->sample'))
   assert.ok(pairs.includes('sample->batch'))
   assert.ok(pairs.includes('batch->preview'))
-  assert.ok(pairs.includes('review->translate'))
+  assert.ok(pairs.includes('cover->translate'))
   assert.ok(pairs.includes('translate->en-sample'))
   assert.ok(pairs.includes('en-sample->en-batch'))
   assert.ok(pairs.includes('en-batch->en-preview'))
-  assert.equal(LINK_EDGES.filter((item) => item.source === 'review').length, 2)
+  assert.equal(LINK_EDGES.filter((item) => item.source === 'cover').length, 2)
   assert.equal(LINK_EDGES.filter((item) => item.target === 'batch').length, 1)
   assert.equal(LINK_EDGES.filter((item) => item.target === 'en-batch').length, 1)
 })
@@ -439,6 +458,8 @@ test('english sample keeps its own version chain', () => {
   const enPlan = [
     {
       index: 0,
+      role: 'cover',
+      sourceIndex: 0,
       sourceUrl: '',
       illustration: '',
       textLines: ['line'],
@@ -496,7 +517,14 @@ test('english sample waits for translation, then human confirmation', () => {
 
   const sampledPlans = [
     ...imagePlan('sample'),
-    { ...imagePlan('idle')[0], index: 1, sourceUrl: 'https://example.com/2.webp', imageId: null },
+    {
+      ...imagePlan('idle')[0],
+      index: 1,
+      role: 'page',
+      sourceIndex: 1,
+      sourceUrl: 'https://example.com/2.webp',
+      imageId: null,
+    },
   ]
   const sampled = { ...translated, enImagePlan: sampledPlans, enSampleVersion: 'e1' }
   const sampledNodes = deriveLinkNodes({ draft: draft(sampled), run: {} })
@@ -522,7 +550,38 @@ test('english preview completes with its own previewedAt', () => {
   assert.equal(view(nodes, 'preview').status, 'idle')
 })
 
-test('stale unconfirmed analysis points review back to re-analysis', () => {
+test('sample image only follows the cover plan role', () => {
+  const pages = [
+    {
+      index: 0,
+      role: 'cover',
+      sourceIndex: null,
+      sourceUrl: '',
+      illustration: '',
+      textLines: [],
+      imageId: null,
+      status: 'idle',
+    },
+    {
+      index: 1,
+      role: 'page',
+      sourceIndex: 0,
+      sourceUrl: 'https://example.com/1.webp',
+      illustration: '',
+      textLines: [],
+      imageId: 'p1',
+      status: 'done',
+    },
+  ]
+  const pageOnly = draft({ imagePlan: pages })
+  assert.equal(hasSampleImage(pageOnly), false)
+  assert.deepEqual(generationProgress(pageOnly), { done: 1, total: 2 })
+  const coverSample = draft({ imagePlan: [{ ...pages[0], status: 'sample' }, pages[1]] })
+  assert.equal(hasSampleImage(coverSample), true)
+  assert.deepEqual(generationProgress(coverSample), { done: 2, total: 2 })
+})
+
+test('stale unconfirmed analysis points cover back to re-analysis', () => {
   const nodes = deriveLinkNodes({
     draft: draft({
       source: source(),
@@ -532,8 +591,8 @@ test('stale unconfirmed analysis points review back to re-analysis', () => {
     }),
     run: {},
   })
-  assert.equal(view(nodes, 'review').status, 'ready')
-  assert.match(view(nodes, 'review').summary, /重新分析/)
+  assert.equal(view(nodes, 'cover').status, 'ready')
+  assert.match(view(nodes, 'cover').summary, /重新分析/)
 })
 
 test('batch only completes after the sample is confirmed', () => {

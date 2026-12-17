@@ -12,15 +12,16 @@ import {
   type LucideIcon,
   ScanText,
   Sparkles,
-  Type,
   UserCheck,
 } from 'lucide-react'
 import type { WorkflowStage } from '../../../components/workflow/WorkflowStage.ts'
 import type { WorkflowStatusKey } from '../../../components/workflow/WorkflowStatus.ts'
+import { coverTitleOf } from '../../../lib/link/cover-brief.ts'
+import type { LinkImageLanguage } from '../../../lib/link/generate.ts'
+import { coverPlanOf } from '../../../lib/link/plan-layout.ts'
 import { isPlanComplete } from '../../../lib/link/plan-state.ts'
 import type { LinkDraft } from '../../../lib/link/types.ts'
 import { platformLabel } from '../../../lib/link/types.ts'
-import type { LinkImageLanguage } from '../../../lib/link/generate.ts'
 
 export const LINK_NODE_IDS = [
   'link',
@@ -30,7 +31,6 @@ export const LINK_NODE_IDS = [
   'vision',
   'analyze',
   'cover',
-  'review',
   'sample',
   'translate',
   'batch',
@@ -138,28 +138,17 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
   cover: {
     id: 'cover',
     index: 7,
-    title: '封面标题',
-    hint: '模型出三条标题，人工选一条',
-    stage: 'review',
-    icon: Type,
-    position: { x: 0, y: 360 },
-    handles: { target: 'top', source: 'bottom' },
-    substeps: [sub('ocr', '识别封面'), sub('brief', '生成文案'), sub('select', '选择标题')],
-  },
-  review: {
-    id: 'review',
-    index: 8,
     title: '人工确认',
-    hint: '确认文案后再生成',
+    hint: '选封面标题或沿用原标题，确认文案后再生成',
     stage: 'review',
     icon: UserCheck,
-    position: { x: 0, y: 540 },
+    position: { x: 0, y: 360 },
     handles: { target: 'top', source: 'right' },
-    substeps: [sub('confirm', '确认分析')],
+    substeps: [sub('ocr', '识别封面'), sub('brief', '生成文案'), sub('select', '选择标题'), sub('confirm', '确认文案')],
   },
   sample: {
     id: 'sample',
-    index: 9,
+    index: 8,
     title: '生成样图',
     hint: '先出一张，确认质量',
     stage: 'generate',
@@ -170,7 +159,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
   },
   translate: {
     id: 'translate',
-    index: 10,
+    index: 9,
     title: '英文翻译',
     hint: '并行生成英文文案与英文图',
     stage: 'generate',
@@ -181,7 +170,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
   },
   batch: {
     id: 'batch',
-    index: 11,
+    index: 10,
     title: '批量生成',
     hint: '按原图逐张生成',
     stage: 'generate',
@@ -192,7 +181,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
   },
   'en-sample': {
     id: 'en-sample',
-    index: 12,
+    index: 11,
     title: '英文样图',
     hint: '先出一张英文图，确认质量',
     stage: 'generate',
@@ -203,7 +192,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
   },
   'en-batch': {
     id: 'en-batch',
-    index: 13,
+    index: 12,
     title: '英文批量',
     hint: '按原图逐张生成英文图',
     stage: 'generate',
@@ -214,7 +203,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
   },
   preview: {
     id: 'preview',
-    index: 14,
+    index: 13,
     title: '结果预览',
     hint: '原图与生成图对照',
     stage: 'deliver',
@@ -225,7 +214,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
   },
   'en-preview': {
     id: 'en-preview',
-    index: 15,
+    index: 14,
     title: '英文预览',
     hint: '英文交付与英文图对照',
     stage: 'deliver',
@@ -254,7 +243,7 @@ function edge(source: LinkNodeId, target: LinkNodeId): LinkEdgeDefinition {
   }
 }
 
-/** 显式连线：review 之后分成中文和英文两条独立链路，各自生成、各自预览。 */
+/** 显式连线：人工确认之后分成中文和英文两条独立链路，各自生成、各自预览。 */
 export const LINK_EDGES: LinkEdgeDefinition[] = [
   edge('link', 'login'),
   edge('login', 'content'),
@@ -262,11 +251,10 @@ export const LINK_EDGES: LinkEdgeDefinition[] = [
   edge('clean', 'vision'),
   edge('vision', 'analyze'),
   edge('analyze', 'cover'),
-  edge('cover', 'review'),
-  edge('review', 'sample'),
+  edge('cover', 'sample'),
   edge('sample', 'batch'),
   edge('batch', 'preview'),
-  edge('review', 'translate'),
+  edge('cover', 'translate'),
   edge('translate', 'en-sample'),
   edge('en-sample', 'en-batch'),
   edge('en-batch', 'en-preview'),
@@ -360,7 +348,8 @@ export function isEnSampleConfirmed(draft: LinkDraft): boolean {
 }
 
 export function hasEnSampleImage(draft: LinkDraft): boolean {
-  return draft.enImagePlan.some((plan) => plan.status === 'sample' || plan.status === 'done')
+  const cover = coverPlanOf(draft.enImagePlan)
+  return Boolean(cover && (cover.status === 'sample' || cover.status === 'done'))
 }
 
 export function enGenerationProgress(draft: LinkDraft): { done: number; total: number } {
@@ -381,7 +370,8 @@ export function hasStaleTranslation(draft: LinkDraft): boolean {
 }
 
 export function hasSampleImage(draft: LinkDraft): boolean {
-  return draft.imagePlan.some((plan) => plan.status === 'sample' || plan.status === 'done')
+  const cover = coverPlanOf(draft.imagePlan)
+  return Boolean(cover && (cover.status === 'sample' || cover.status === 'done'))
 }
 
 export function generationProgress(draft: LinkDraft): { done: number; total: number } {
@@ -406,9 +396,6 @@ export function canRunNode(id: LinkNodeId, draft: LinkDraft): boolean {
       return Boolean(draft.noteContent || draft.source)
     case 'cover':
       return Boolean(draft.noteContent && (draft.analysis || draft.source))
-    case 'review':
-      // 封面标题在人工确认之前生成，画布上先显示待生成封面再进入待确认。
-      return Boolean(draft.analysis && draft.coverBrief) && !isConfirmed(draft)
     case 'sample':
       return Boolean(draft.noteContent && isConfirmed(draft) && isCoverConfirmed(draft))
     case 'translate':
@@ -453,14 +440,17 @@ export function nextLinkStep(draft: LinkDraft): LinkNextStep {
   if (!draft.coverBrief) {
     return { kind: 'action', action: 'cover', node: 'cover' }
   }
-  if (!isConfirmed(draft)) {
-    return { kind: 'wait', node: 'review', message: '文案和封面标题已就绪，确认后再生成' }
-  }
-  if (!isCoverConfirmed(draft)) {
-    return { kind: 'wait', node: 'cover', message: '选一条封面标题完成确认' }
+  if (!isConfirmed(draft) || !isCoverConfirmed(draft)) {
+    const message =
+      !isConfirmed(draft) && !isCoverConfirmed(draft)
+        ? '确认封面和文案后再生成'
+        : !isConfirmed(draft)
+          ? '确认文案后再生成'
+          : '选一条封面标题，或不选标题后确认'
+    return { kind: 'wait', node: 'cover', message }
   }
   if (!hasSampleImage(draft)) {
-    if (draft.imagePlan[0]?.status === 'error') {
+    if (coverPlanOf(draft.imagePlan)?.status === 'error') {
       return { kind: 'wait', node: 'sample', message: '样图生成失败，检查后重新生成' }
     }
     return { kind: 'action', action: 'sample', node: 'sample' }
@@ -495,9 +485,7 @@ function hasDoneData(id: LinkNodeId, draft: LinkDraft): boolean {
     case 'analyze':
       return Boolean(draft.analysis)
     case 'cover':
-      return isCoverConfirmed(draft)
-    case 'review':
-      return isConfirmed(draft)
+      return isCoverConfirmed(draft) && isConfirmed(draft)
     case 'sample':
       return hasSampleImage(draft)
     case 'translate':
@@ -543,14 +531,14 @@ function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
       return `${draft.analysis.insights.length} 条观察`
     }
     case 'cover': {
-      const title = draft.coverBrief?.titles[draft.coverBrief.selectedTitle] ?? ''
-      if (!draft.coverBrief) return '等待生成标题'
-      return isCoverConfirmed(draft) ? `已选：${title.slice(0, 16)}` : '选一条标题'
+      const brief = draft.coverBrief
+      if (hasStaleAnalysis(draft)) return '分析已过期，重新分析'
+      if (!brief) return draft.analysis ? '等待生成标题' : '等待分析'
+      if (!isConfirmed(draft)) return isCoverConfirmed(draft) ? '待确认文案' : '待确认文案和封面'
+      if (!isCoverConfirmed(draft)) return '选标题或沿用原标题'
+      const title = coverTitleOf(brief)
+      return title ? `已确认：${title.slice(0, 16)}` : '已确认：沿用原标题'
     }
-    case 'review':
-      if (isConfirmed(draft)) return hasStaleAnalysis(draft) ? '分析已过期，重新分析' : '已确认'
-      if (!draft.analysis) return '等待分析'
-      return hasStaleAnalysis(draft) ? '分析已过期，重新分析' : '待确认'
     case 'sample':
       if (!hasSampleImage(draft)) return '等待生成'
       return isSampleConfirmed(draft) ? '已确认样图' : '等待确认'
@@ -579,6 +567,8 @@ function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
 
 function nodeStatus(id: LinkNodeId, draft: LinkDraft, run: LinkNodeRun | undefined): WorkflowStatusKey {
   if (run?.status === 'running') return 'running'
+  if (id === 'batch' && draft.imagePlan.some((plan) => plan.status === 'generating')) return 'running'
+  if (id === 'en-batch' && draft.enImagePlan.some((plan) => plan.status === 'generating')) return 'running'
   if (run?.status === 'waiting') return 'waiting_human'
   if (run?.status === 'error') return 'error'
   if (run?.status === 'aborted') return 'warning'
@@ -586,11 +576,6 @@ function nodeStatus(id: LinkNodeId, draft: LinkDraft, run: LinkNodeRun | undefin
   const done = hasDoneData(id, draft)
   const stale = hasStaleAnalysis(draft)
 
-  if (id === 'review') {
-    if (draft.analysis && !isConfirmed(draft)) return stale ? 'ready' : 'waiting_human'
-    if (isConfirmed(draft)) return stale ? 'warning' : 'success'
-    return canRunNode(id, draft) ? 'ready' : 'idle'
-  }
   if (id === 'preview') {
     if (draft.previewedAt) return stale ? 'warning' : 'success'
     return canRunNode(id, draft) ? 'ready' : 'idle'
@@ -600,9 +585,10 @@ function nodeStatus(id: LinkNodeId, draft: LinkDraft, run: LinkNodeRun | undefin
     return canRunNode(id, draft) ? 'ready' : 'idle'
   }
   if (id === 'cover') {
-    if (isCoverConfirmed(draft)) return 'success'
-    if (draft.coverBrief) return 'waiting_human'
-    return canRunNode(id, draft) ? 'ready' : 'idle'
+    if (hasStaleAnalysis(draft)) return isConfirmed(draft) ? 'warning' : 'ready'
+    if (!draft.coverBrief) return canRunNode(id, draft) ? 'ready' : 'idle'
+    if (isConfirmed(draft)) return isCoverConfirmed(draft) ? 'success' : 'waiting_human'
+    return 'waiting_human'
   }
   if (id === 'sample') {
     if (!hasSampleImage(draft)) return canRunNode(id, draft) ? 'ready' : 'idle'

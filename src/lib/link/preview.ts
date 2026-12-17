@@ -1,11 +1,17 @@
 /** 链接拆解交付物：按语言派生标题、正文段落、标签、图片和摘要。 */
+import { coverTitleOf } from './cover-brief.ts'
 import type { LinkImageLanguage } from './generate.ts'
-import type { LinkDraft, LinkImagePlan } from './types'
+import type { LinkDraft, LinkImagePlan, LinkImageRole } from './types'
 import { platformLabel } from './types.ts'
 
 export interface LinkDeliveryImage {
   index: number
-  /** 原图 URL；导出包不包含原图文件 */
+  role: LinkImageRole
+  /** 对应 source.imageUrls 下标；合成封面没有原图为 null */
+  sourceIndex: number | null
+  /** 页面展示/导出文案用的角色标签 */
+  label: string
+  /** 原图 URL；合成封面为空，导出包不包含原图文件 */
   sourceUrl: string
   /** 导出包里的生成图文件名 */
   generated: string | null
@@ -39,6 +45,14 @@ export interface DeliveryOptions {
   generatedIndexes?: Set<number>
 }
 
+function deliveryLabel(plan: LinkImagePlan, language: LinkImageLanguage): string {
+  if (plan.role === 'cover') return language === 'en' ? 'Cover' : '封面'
+  if (plan.sourceIndex !== null) {
+    return language === 'en' ? `Image ${plan.sourceIndex + 1}` : `第 ${plan.sourceIndex + 1} 张`
+  }
+  return language === 'en' ? `Image ${plan.index + 1}` : `第 ${plan.index + 1} 张`
+}
+
 function deliveryImages(
   sourceUrls: string[],
   plan: LinkImagePlan[],
@@ -46,16 +60,22 @@ function deliveryImages(
   generatedIndexes?: Set<number>,
 ): LinkDeliveryImage[] {
   const prefix = language === 'en' ? 'generated-en' : 'generated'
-  return sourceUrls.map((sourceUrl, index) => {
-    const hasGenerated = generatedIndexes
-      ? generatedIndexes.has(index)
-      : plan.some((item) => item.index === index && (item.status === 'done' || item.status === 'sample'))
-    return {
-      index,
-      sourceUrl,
-      generated: hasGenerated ? `${prefix}-${index + 1}.png` : null,
-    }
-  })
+  return plan
+    .slice()
+    .sort((left, right) => left.index - right.index)
+    .map((item) => {
+      const hasGenerated = generatedIndexes
+        ? generatedIndexes.has(item.index)
+        : item.status === 'done' || item.status === 'sample'
+      return {
+        index: item.index,
+        role: item.role,
+        sourceIndex: item.sourceIndex,
+        label: deliveryLabel(item, language),
+        sourceUrl: item.sourceUrl || (item.sourceIndex === null ? '' : (sourceUrls[item.sourceIndex] ?? '')),
+        generated: hasGenerated ? `${prefix}-${item.index + 1}.png` : null,
+      }
+    })
 }
 
 /** 统一从 source + noteContent / translation 派生交付物。 */
@@ -109,7 +129,7 @@ export function buildDelivery(
     .map((line) => line.trim())
     .filter(Boolean)
   const coverBrief = draft.coverBrief
-  const coverTitle = coverBrief?.titles[coverBrief.selectedTitle] ?? coverBrief?.titles[0] ?? ''
+  const coverTitle = coverTitleOf(coverBrief)
   // 有自动正文就用自动正文，否则回退到 OCR 段落和清洗后的说明文案。
   const paragraphs = coverBrief?.caption.length
     ? coverBrief.caption
@@ -163,7 +183,7 @@ function buildChineseMarkdown(delivery: LinkDelivery): string {
   if (delivery.images.length > 0) {
     lines.push('## 图片', '')
     for (const image of delivery.images) {
-      lines.push(`- 第 ${image.index + 1} 张：${image.generated ?? '未生成'}`)
+      lines.push(`- ${image.label}：${image.generated ?? '未生成'}`)
     }
   }
   return lines.join('\n').trim()
@@ -189,7 +209,7 @@ function buildEnglishMarkdownFrom(delivery: LinkDelivery): string {
   if (delivery.images.length > 0) {
     lines.push('## Images', '')
     for (const image of delivery.images) {
-      lines.push(`- Image ${image.index + 1}: ${image.generated ?? 'not generated'}`)
+      lines.push(`- ${image.label}: ${image.generated ?? 'not generated'}`)
     }
   }
   return lines.join('\n').trim()

@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   countEpisodeFacts,
+  coverLineTitleOf,
+  coverTitleOf,
+  editCoverLine,
   extractFacts,
   groundCoverTitles,
   mergeCoverLines,
@@ -109,6 +112,65 @@ test('rejects a brief without titles', () => {
   assert.throws(() => parseCoverBrief(JSON.stringify({ titles: [] })), /封面标题/)
 })
 
+test('rejects a truncated brief so the model call can retry', () => {
+  const partial = JSON.stringify({
+    titles: ['标题一', '标题二'],
+    coverLines: [{ role: 'title', text: '标题一' }],
+  })
+  assert.throws(() => parseCoverBrief(partial), /封面建议不完整/)
+})
+
+test('drops hashtag metadata lines and repeated title lines from cover text', () => {
+  const parsed = parseCoverBrief(
+    JSON.stringify({
+      titles: ['500个生活冷知识(第三集)'],
+      coverLine: '#冷知识 #冷知识科普',
+      coverLines: [
+        { role: 'title', text: '500个生活冷知识(第三集)' },
+        { role: 'subtitle', text: '第3集 | 500个生活冷知识第三集. #冷知识 #冷知识科普 #科普 #趣味科普' },
+        { role: 'subtitle', text: '500 Life Curiosities · Volume III' },
+      ],
+      coverVisual: '新的画面方案',
+      hook: '开头',
+      caption: ['正文第一段'],
+      cta: '结尾',
+      tags: ['冷知识'],
+    }),
+  )
+  assert.deepEqual(
+    parsed.coverLines.map((line) => line.text),
+    ['生活冷知识(第三集)', '500 Life Curiosities · Volume III'],
+  )
+  assert.equal(parsed.coverLine, '生活冷知识(第三集)')
+
+  const lines = mergeCoverLines(
+    [{ role: 'title', text: '生活冷知识(第三集)', fromSource: false }],
+    [
+      '第3集 | 500个生活冷知识第三集. #冷知识 #冷知识科普 #科普 #趣味科普',
+      '生活冷知识(第三集)',
+      '500 Life Facts · Volume III',
+    ],
+    '生活冷知识(第三集)',
+  )
+  const texts = lines.map((line) => line.text)
+  assert.ok(!texts.some((text) => text.includes('#')))
+  assert.equal(texts.filter((text) => text.includes('生活冷知识')).length, 1)
+  assert.ok(texts.includes('500 Life Facts · Volume III'))
+
+  const deduped = mergeCoverLines(
+    [
+      { role: 'title', text: '什么动物不能洗澡？因为鸡不可湿', fromSource: false },
+      { role: 'subtitle', text: '什么动物不能洗澡?', fromSource: false },
+    ],
+    [],
+    '什么动物不能洗澡？因为鸡不可湿',
+  )
+  assert.deepEqual(
+    deduped.map((line) => line.text),
+    ['什么动物不能洗澡？因为鸡不可湿'],
+  )
+})
+
 test('cover version changes when the selected title changes', () => {
   const brief = {
     titles: ['a', 'b', 'c'],
@@ -157,4 +219,45 @@ test('titles are grounded in facts extracted from the note', () => {
 
   // 没有事实可引用时保持原样，不额外编造。
   assert.deepEqual(groundCoverTitles(['原样'], []), ['原样'])
+})
+
+test('selected title wins over the model cover title and stays synced after edits', () => {
+  const merged = mergeCoverLines(
+    [
+      { role: 'title', text: '模型写的另一条标题', fromSource: false },
+      { role: 'badge', text: '第二集', fromSource: false },
+    ],
+    ['500个生活冷知识(第二集)'],
+    '选中的标题',
+  )
+  assert.equal(merged.find((line) => line.role === 'title')?.text, '选中的标题')
+
+  const brief = {
+    titles: ['标题一', '标题二', '标题三'],
+    coverLine: '标题一',
+    coverLines: [{ role: 'title', text: '标题一', fromSource: false }],
+    coverVisual: '主体',
+    hook: '',
+    caption: [],
+    cta: '',
+    tags: [],
+    selectedTitle: 1,
+  }
+  assert.equal(coverTitleOf(brief), '标题二')
+  const edited = editCoverLine(brief, 0, '改过的标题')
+  assert.deepEqual(edited.titles, ['标题一', '改过的标题', '标题三'])
+  assert.equal(coverTitleOf(edited), '改过的标题')
+  // 标题行清空时交付回退到当前候选，不会留下空标题。
+  const blank = editCoverLine(brief, 0, '  ')
+  assert.deepEqual(blank.titles, ['标题一', '标题二', '标题三'])
+  assert.equal(coverTitleOf(blank), '标题二')
+  assert.equal(coverTitleOf({ ...brief, coverLines: [] }), '标题二')
+  assert.equal(coverTitleOf({ ...brief, titles: [] }), '标题一')
+  assert.equal(coverTitleOf(null), '')
+  // 显式不选标题：交付标题留空给交付层回退原标题，封面主标题行用原标题占位。
+  const noSelection = { ...brief, selectedTitle: null }
+  assert.equal(coverTitleOf(noSelection), '')
+  assert.equal(coverLineTitleOf(noSelection, '原标题就是这条'), '原标题就是这条')
+  assert.equal(coverLineTitleOf(brief, '原标题就是这条'), '标题二')
+  assert.equal(coverLineTitleOf(null, '原标题就是这条'), '原标题就是这条')
 })

@@ -36,15 +36,25 @@ function parseCoverLines(value: unknown): LinkCoverLine[] {
   for (const item of Array.isArray(value) ? value : []) {
     const record = typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : null
     const text = readText(record ? record.text : item, 40)
-    if (!text) continue
+    if (!text || isNoiseCoverLine(text)) continue
     lines.push({ role: record ? readRole(record.role) : 'other', text, fromSource: record?.fromSource === true })
     if (lines.length >= 6) break
   }
   return lines
 }
 
+/** 话题标签、栏目条、账号水印这类行不能当封面文字或图上文字。 */
+export function isNoiseCoverLine(text: string): boolean {
+  if (/[#＃]/.test(text)) return true
+  if (/^\s*第\s*\d+\s*[集期季]\s*[|｜]/.test(text)) return true
+  if (/(?:^|\s)(?:话题|标签|tags?)\s*[:：]/i.test(text)) return true
+  return false
+}
+
 /** 识别原封面里必须保留的结构行：系列名、期数、条数、合集。 */
 function isStructuralCoverLine(text: string): boolean {
+  if (isNoiseCoverLine(text)) return false
+  if (text.length > 32) return false
   return (
     /第\s*\d+\s*[期集季]/.test(text) ||
     /\d+\s*[个条]/.test(text) ||
@@ -64,13 +74,42 @@ function lineKey(text: string): string {
   return text.toLowerCase().replace(/[\s·•,，。.!！?？:：;；\-—_/|]/g, '')
 }
 
+/** 当前交付标题：选中的候选标题；显式不选时返回空串，由交付层回退原标题。 */
+export function coverTitleOf(brief: LinkCoverBrief | null | undefined): string {
+  if (!brief || brief.selectedTitle === null) return ''
+  const candidate = (brief.titles[brief.selectedTitle] ?? brief.titles[0] ?? '').trim()
+  if (candidate) return candidate
+  return brief.coverLines?.find((line) => line.role === 'title')?.text.trim() ?? ''
+}
+
+/** 封面图上主标题行应显示的文字：不选候选标题时沿用原标题（限制在行宽内）。 */
+export function coverLineTitleOf(brief: LinkCoverBrief | null | undefined, sourceTitle: string): string {
+  if (!brief) return sourceTitle.trim().slice(0, 40)
+  if (brief.selectedTitle === null) return sourceTitle.trim().slice(0, 40)
+  const title = coverTitleOf(brief)
+  if (title) return title
+  return brief.coverLines?.find((line) => line.role === 'title')?.text.trim() || sourceTitle.trim().slice(0, 40)
+}
+
+/** 编辑封面某一行；改到主标题行时同步候选标题，保证交付标题与封面文字一致。 */
+export function editCoverLine(brief: LinkCoverBrief, index: number, text: string): LinkCoverBrief {
+  const lines = brief.coverLines.map((line, itemIndex) =>
+    itemIndex === index ? { ...line, text: text.slice(0, 40), fromSource: false } : line,
+  )
+  const titleText = lines.find((line) => line.role === 'title')?.text.trim() ?? ''
+  const titles = titleText
+    ? brief.titles.map((item, itemIndex) => (itemIndex === brief.selectedTitle ? titleText : item))
+    : brief.titles
+  return { ...brief, titles, coverLines: lines, coverLine: lines[0]?.text ?? brief.coverLine }
+}
+
 /** 同一角色只留一条：优先原封面行，避免中英文各写一遍。 */
 function dedupeCoverLines(lines: LinkCoverLine[]): LinkCoverLine[] {
   const out: LinkCoverLine[] = []
   for (const line of lines) {
     const text = line.text.trim()
     const key = lineKey(text)
-    if (!key) continue
+    if (!key || isNoiseCoverLine(text)) continue
     // 任何角色下重复的整行都只留一条。
     if (out.some((item) => lineKey(item.text) === key)) continue
     if (line.role === 'other') {
@@ -268,14 +307,33 @@ export function mergeCoverLines(
   episodeCount: number | null = null,
 ): LinkCoverLine[] {
   const source = stripAuthorLines(sourceLines, '', [])
-  const structural = source.filter(isStructuralCoverLine)
   const generatedTitle = generated.find((line) => line.role === 'title') ?? generated[0]
+  // 选中的候选标题优先，避免候选列表与封面图上绘制的标题各用一套文案。
+  const mainTitle = title.trim() || generatedTitle?.text.trim() || ''
+  const titleKey = lineKey(mainTitle)
+  const structural = source.filter(isStructuralCoverLine).filter((line) => {
+    const key = lineKey(line)
+    if (!key) return false
+    // 已经包含在主标题里的结构行不再重复画一遍。
+    return !(titleKey && (key.includes(titleKey) || titleKey.includes(key)))
+  })
   const raw: LinkCoverLine[] = [
-    { role: 'title', text: generatedTitle?.text || title, fromSource: false },
+    ...(mainTitle ? [{ role: 'title' as const, text: mainTitle, fromSource: false }] : []),
     ...structural.map((text) => ({ role: roleOfSourceLine(text), text, fromSource: true })),
-    ...generated.filter((line) => line !== generatedTitle).map((line) => ({ ...line, fromSource: line.fromSource })),
+    ...generated
+      .filter((line) => line !== generatedTitle && line.role !== 'title')
+      .map((line) => ({ ...line, fromSource: line.fromSource })),
   ]
-  return dedupeCoverLines(applyVerifiedCount(scopeTitleCount(raw), episodeCount))
+  const scoped = scopeTitleCount(raw)
+  const scopedTitleKey = lineKey(scoped.find((line) => line.role === 'title')?.text ?? '')
+  const withoutTitleDuplicates = scoped.filter((line) => {
+    if (line.role === 'title' || !scopedTitleKey) return true
+    const key = lineKey(line.text)
+    if (!key) return false
+    // 副标题或结构行已经把主标题的意思重复一遍时丢掉，避免图上出现重复的一行。
+    return !(scopedTitleKey.includes(key) || key.includes(scopedTitleKey))
+  })
+  return dedupeCoverLines(applyVerifiedCount(withoutTitleDuplicates, episodeCount))
 }
 
 export function parseCoverBrief(raw: string): LinkCoverBrief {
@@ -292,14 +350,29 @@ export function parseCoverBrief(raw: string): LinkCoverBrief {
     .map((item) => readText(item, 200))
     .filter(Boolean)
     .slice(0, 4)
+  const coverVisual = readText(record.coverVisual, 400)
+  const hook = readText(record.hook, 200)
+  const cta = readText(record.cta, 200)
+  const missing: string[] = []
+  if (coverLines.length === 0) missing.push('coverLines')
+  if (!hook) missing.push('hook')
+  if (caption.length === 0) missing.push('caption')
+  if (!cta) missing.push('cta')
+  if (tags.length === 0) missing.push('tags')
+  // 输出被截断时 extractJson 会修成半截 JSON，这里必须拦住并让 chatJson 提预算重试。
+  // coverVisual 允许为空：确认封面时会回退到原封面的画面描述。
+  if (missing.length > 0) {
+    throw new AppError({ kind: 'validation', message: `封面建议不完整，缺少：${missing.join('、')}` })
+  }
+  const modelCoverLine = readText(record.coverLine, 40)
   return {
     titles,
-    coverLine: readText(record.coverLine, 40) || coverLines[0]?.text || '',
+    coverLine: modelCoverLine && !isNoiseCoverLine(modelCoverLine) ? modelCoverLine : coverLines[0]?.text || '',
     coverLines,
-    coverVisual: readText(record.coverVisual, 400),
-    hook: readText(record.hook, 200),
+    coverVisual,
+    hook,
     caption,
-    cta: readText(record.cta, 200),
+    cta,
     tags,
     selectedTitle: 0,
   }

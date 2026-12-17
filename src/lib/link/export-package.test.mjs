@@ -72,6 +72,24 @@ test('picks english images by their own kinds', () => {
   )
 })
 
+test('picks extra cover plus all content pages in output slot order', () => {
+  const records = [
+    { index: 0, kind: 'sample', name: 'cover' },
+    { index: 1, kind: 'generated', name: 'page-0' },
+    { index: 2, kind: 'generated', name: 'page-1' },
+  ]
+  const result = pickGenerated(records, [0, 1, 2, 3])
+  assert.deepEqual(
+    result.picked.map((item) => [item.index, item.record.name]),
+    [
+      [0, 'cover'],
+      [1, 'page-0'],
+      [2, 'page-1'],
+    ],
+  )
+  assert.deepEqual(result.missing, [3])
+})
+
 test('manifest carries english image lists and languages', () => {
   const manifest = buildManifest({
     title: '标题',

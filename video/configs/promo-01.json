@@ -1,0 +1,33 @@
+{
+  "id": "promo-01",
+  "size": {
+    "width": 1080,
+    "height": 1350
+  },
+  "fps": 60,
+  "chars": ["春", "风", "拂", "面", "鸟", "语", "花", "香", "万", "物", "生", "长"],
+  "music": "assets/bgm/sample-beat.mp3",
+  "defaultGlyphStyle": {
+    "preset": "hollow",
+    "fontFamily": "'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', sans-serif",
+    "fontWeight": 600,
+    "fontSize": 168,
+    "fill": "#ffffff",
+    "strokeColor": "#141414",
+    "strokeWidth": 5,
+    "extrudeOffset": 8
+  },
+  "scenes": [
+    {
+      "id": "hello-outline",
+      "refImage": "assets/ref/hello-outline.svg",
+      "refAlt": "hello outline",
+      "duration": 14.4,
+      "palette": {
+        "bg": "#C7FF3D",
+        "fg": "#111111",
+        "card": "#ffffff"
+      }
+    }
+  ]
+}

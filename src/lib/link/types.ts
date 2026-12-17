@@ -73,15 +73,46 @@ export const DEFAULT_GENERATION_CONFIG: GenerationConfig = {
   signature: '@嗨 momo',
 }
 
-/** 一张原图对应一条生成计划；index 与原图顺序一致。 */
+/** 内容页版式骨架：生成时必须保持分格、文字位置和阅读顺序不变。 */
+export interface LinkPageStructure {
+  layout: string
+  panelCount: number
+  panels: Array<{
+    position: string
+    content: string
+    textLineIndexes: number[]
+  }>
+  textPlacement: string
+}
+
+export type LinkImageRole = 'cover' | 'page'
+
+/** 封面布局：首图就是独立封面时沿用替换首张；否则保留全部原图并额外生成封面。 */
+export type LinkCoverMode = 'first-image-cover' | 'extra-cover'
+
+export interface LinkCoverDetection {
+  mode: LinkCoverMode
+  source: 'auto' | 'manual'
+  reason: string
+  confidence?: number
+  /** 判定时对应的内容版本，内容变化后重新自动判定 */
+  contentVersion: string
+}
+
+/** 一张生成计划；index 是输出槽位序号（封面固定 0），sourceIndex 才是原图下标。 */
 export interface LinkImagePlan {
   index: number
-  /** 原图 URL（远程），用于预览和参考图下载 */
+  role: LinkImageRole
+  /** 对应 source.imageUrls 下标；没有原图对应的合成封面为 null */
+  sourceIndex: number | null
+  /** 原图 URL（远程）或平台独立封面 URL，用于预览和参考图下载 */
   sourceUrl: string
   /** 文本模型整理出的画面描述 */
   illustration: string
   /** 要求画进图里的文字行 */
   textLines: string[]
+  /** 内容页必须保持的版式结构；旧计划可能没有 */
+  structure?: LinkPageStructure
   /** 生成结果，linkImages.id */
   imageId: string | null
   status: LinkImagePlanStatus
@@ -115,8 +146,8 @@ export interface LinkCoverBrief {
   cta: string
   /** 发布用标签：2 个泛词 + 3 个长尾 */
   tags: string[]
-  /** 当前选中的标题下标 */
-  selectedTitle: number
+  /** 当前选中的标题下标；null 表示不选标题、沿用原标题 */
+  selectedTitle: number | null
 }
 
 export interface LinkDraft {
@@ -148,7 +179,9 @@ export interface LinkDraft {
   } | null
   /** OCR 完成时对应的 contentVersion */
   noteVisionVersion: string
-  /** 逐图生成计划，与 source.imageUrls 一一对应 */
+  /** 封面自动/手动判定结果；旧项目为 null，会按新规则补判定 */
+  coverDetection: LinkCoverDetection | null
+  /** 逐图生成计划，按输出槽位排序，封面固定 index 0 */
   imagePlan: LinkImagePlan[]
   /** 英文生成计划，与 imagePlan 并行的一套 */
   enImagePlan: LinkImagePlan[]

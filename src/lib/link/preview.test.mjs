@@ -69,6 +69,8 @@ function draft() {
     imagePlan: [
       {
         index: 0,
+        role: 'cover',
+        sourceIndex: 0,
         sourceUrl: 'https://example.com/1.webp',
         illustration: '',
         textLines: [],
@@ -77,6 +79,8 @@ function draft() {
       },
       {
         index: 1,
+        role: 'page',
+        sourceIndex: 1,
         sourceUrl: 'https://example.com/2.webp',
         illustration: '',
         textLines: [],
@@ -104,9 +108,70 @@ test('delivery includes title, selected segments, tags and images', () => {
   assert.equal(delivery.images.length, 2)
   assert.equal(delivery.images[0].sourceUrl, 'https://example.com/1.webp')
   assert.equal(delivery.images[0].generated, 'generated-1.png')
+  assert.equal(delivery.images[0].role, 'cover')
+  assert.equal(delivery.images[0].label, '封面')
+  assert.equal(delivery.images[1].role, 'page')
   assert.equal(delivery.images[1].generated, null)
   assert.equal(delivery.platform, '小红书')
   assert.equal(delivery.platformCode, 'xhs')
+})
+
+test('extra cover has no source image and appears in delivery, markdown and JSON', () => {
+  const base = draft()
+  const extra = {
+    ...base,
+    imagePlan: [
+      {
+        index: 0,
+        role: 'cover',
+        sourceIndex: null,
+        sourceUrl: '',
+        illustration: '新封面',
+        textLines: ['标题'],
+        imageId: 'img-cover',
+        status: 'sample',
+      },
+      {
+        index: 1,
+        role: 'page',
+        sourceIndex: 0,
+        sourceUrl: 'https://example.com/1.webp',
+        illustration: '',
+        textLines: [],
+        imageId: 'img-page-1',
+        status: 'done',
+      },
+      {
+        index: 2,
+        role: 'page',
+        sourceIndex: 1,
+        sourceUrl: 'https://example.com/2.webp',
+        illustration: '',
+        textLines: [],
+        imageId: null,
+        status: 'idle',
+      },
+    ],
+  }
+  const delivery = buildDelivery(extra)
+  assert.equal(delivery.images.length, 3)
+  assert.equal(delivery.images[0].role, 'cover')
+  assert.equal(delivery.images[0].sourceUrl, '')
+  assert.equal(delivery.images[0].label, '封面')
+  assert.equal(delivery.images[0].generated, 'generated-1.png')
+  assert.equal(delivery.images[1].label, '第 1 张')
+  assert.equal(delivery.images[1].sourceUrl, 'https://example.com/1.webp')
+  assert.equal(delivery.images[1].generated, 'generated-2.png')
+  assert.equal(delivery.images[2].generated, null)
+  const markdown = buildMarkdownFromDelivery(delivery)
+  assert.match(markdown, /- 封面：generated-1\.png/)
+  assert.match(markdown, /- 第 1 张：generated-2\.png/)
+  assert.match(markdown, /- 第 2 张：未生成/)
+  const parsed = JSON.parse(buildJsonFromDelivery(delivery))
+  assert.equal(parsed.images.length, 3)
+  assert.equal(parsed.images[0].role, 'cover')
+  assert.equal(parsed.images[0].sourceIndex, null)
+  assert.equal(parsed.images[1].sourceIndex, 0)
 })
 
 test('generatedIndexes overrides plan status for export parity', () => {
@@ -218,4 +283,47 @@ test('基于已计算 delivery 的 Markdown/JSON 与旧入口输出一致', () =
   const delivery = buildDelivery(source, 'zh')
   assert.equal(buildMarkdownFromDelivery(delivery, 'zh'), buildMarkdown(source, 'zh'))
   assert.equal(buildJsonFromDelivery(delivery), buildJson(source, 'zh'))
+})
+
+test('delivery title uses the selected cover candidate', () => {
+  const base = draft()
+  const withCover = {
+    ...base,
+    coverBrief: {
+      titles: ['候选标题一', '候选标题二'],
+      coverLine: '候选标题一',
+      coverLines: [
+        { role: 'title', text: '候选标题二', fromSource: false },
+        { role: 'series', text: '500个生活冷知识', fromSource: true },
+      ],
+      coverVisual: '主体',
+      hook: '',
+      caption: ['正文第一段'],
+      cta: '',
+      tags: ['冷知识'],
+      selectedTitle: 1,
+    },
+  }
+  const delivery = buildDelivery(withCover)
+  assert.equal(delivery.title, '候选标题二')
+  assert.equal(delivery.title, delivery.coverLines[0])
+})
+
+test('delivery falls back to the original title when no cover title is selected', () => {
+  const base = draft()
+  const delivery = buildDelivery({
+    ...base,
+    coverBrief: {
+      titles: ['候选标题一', '候选标题二'],
+      coverLine: '候选标题一',
+      coverLines: [{ role: 'title', text: '一代人有一代人的笑点', fromSource: false }],
+      coverVisual: '主体',
+      hook: '',
+      caption: ['正文第一段'],
+      cta: '',
+      tags: ['冷知识'],
+      selectedTitle: null,
+    },
+  })
+  assert.equal(delivery.title, '一代人有一代人的笑点')
 })

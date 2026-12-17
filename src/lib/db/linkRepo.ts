@@ -1,15 +1,20 @@
 /** 链接拆解仓储：草稿整条存，作品信息和分析都在 draft 里；读取时做一次清洗。 */
 
+import { isNoiseCoverLine } from '../link/cover-brief.ts'
 import type { TextVerifyResult } from '../link/text-compare.ts'
 import {
   DEFAULT_GENERATION_CONFIG,
   type GenerationConfig,
   type LinkAnalysis,
   type LinkCoverBrief,
+  type LinkCoverDetection,
   type LinkCoverLine,
   type LinkCoverLineRole,
+  type LinkCoverMode,
   type LinkDraft,
   type LinkImagePlan,
+  type LinkImageRole,
+  type LinkPageStructure,
   type LinkSource,
   type LinkTranslation,
 } from '../link/types.ts'
@@ -86,27 +91,85 @@ function sanitizeNoteContent(value: unknown): ParsedNoteContent | null {
   return { ...rest, caption, images, segments } as unknown as ParsedNoteContent
 }
 
+function sanitizeStructure(value: unknown, textLineCount: number): LinkPageStructure | undefined {
+  if (!isRecord(value)) return undefined
+  const layout = readString(value.layout).trim().slice(0, 80)
+  const textPlacement = readString(value.textPlacement).trim().slice(0, 200)
+  if (!layout || !textPlacement || !Array.isArray(value.panels)) return undefined
+  const panels: LinkPageStructure['panels'] = []
+  for (const item of value.panels.slice(0, 10)) {
+    if (!isRecord(item)) continue
+    const position = readString(item.position).trim().slice(0, 40)
+    const content = readString(item.content).trim().slice(0, 300)
+    if (!position || !content) continue
+    const rawIndexes = Array.isArray(item.textLineIndexes) ? item.textLineIndexes.map((entry) => Number(entry)) : []
+    const textLineIndexes = [
+      ...new Set(rawIndexes.filter((entry) => Number.isInteger(entry) && entry >= 0 && entry < textLineCount)),
+    ].sort((left, right) => left - right)
+    panels.push({ position, content, textLineIndexes })
+  }
+  if (panels.length === 0) return undefined
+  const declared = Number(value.panelCount)
+  if (Number.isFinite(declared) && Math.trunc(declared) !== panels.length) return undefined
+  return { layout, panelCount: panels.length, panels, textPlacement }
+}
+
+export const LINK_SCHEMA_VERSION = 2
+
 function sanitizeImagePlan(value: unknown): LinkImagePlan[] {
   if (!Array.isArray(value)) return []
   const plans: LinkImagePlan[] = []
+  const seenIndexes = new Set<number>()
   for (const item of value) {
     if (!isRecord(item)) continue
     const index = Number(item.index)
     if (!Number.isFinite(index) || index < 0) continue
-    const status =
-      item.status === 'sample' || item.status === 'generating' || item.status === 'done' || item.status === 'error'
-        ? item.status
-        : 'idle'
+    const outputIndex = Math.trunc(index)
+    if (seenIndexes.has(outputIndex)) continue
+    seenIndexes.add(outputIndex)
+    // generating 是内存态，页面刷新/崩溃后不应继续显示“生成中”；恢复成待生成。
+    const status = item.status === 'sample' || item.status === 'done' || item.status === 'error' ? item.status : 'idle'
+    const textLines = readStringArray(item.textLines)
+      .filter((line) => line.trim() && !isNoiseCoverLine(line))
+      .slice(0, 40)
+    const structure = sanitizeStructure(item.structure, textLines.length)
+    const role: LinkImageRole =
+      item.role === 'cover' || item.role === 'page' ? item.role : outputIndex === 0 ? 'cover' : 'page'
+    const rawSourceIndex = item.sourceIndex
+    const sourceIndex =
+      rawSourceIndex === null
+        ? null
+        : Number.isInteger(Number(rawSourceIndex)) && Number(rawSourceIndex) >= 0
+          ? Number(rawSourceIndex)
+          : outputIndex
     plans.push({
-      index: Math.trunc(index),
+      index: outputIndex,
+      role,
+      sourceIndex,
       sourceUrl: readString(item.sourceUrl),
       illustration: readString(item.illustration),
-      textLines: readStringArray(item.textLines).slice(0, 40),
+      textLines,
+      ...(structure ? { structure } : {}),
       imageId: readString(item.imageId) || null,
       status,
     })
   }
   return plans.sort((a, b) => a.index - b.index)
+}
+
+function sanitizeCoverDetection(value: unknown): LinkCoverDetection | null {
+  if (!isRecord(value)) return null
+  if (value.mode !== 'first-image-cover' && value.mode !== 'extra-cover') return null
+  const mode = value.mode as LinkCoverMode
+  const source = value.source === 'manual' ? 'manual' : 'auto'
+  const confidence = Number(value.confidence)
+  return {
+    mode,
+    source,
+    reason: readString(value.reason).slice(0, 300),
+    ...(Number.isFinite(confidence) ? { confidence: Math.min(1, Math.max(0, confidence)) } : {}),
+    contentVersion: readString(value.contentVersion),
+  }
 }
 
 function sanitizeTranslation(value: unknown): LinkTranslation | null {
@@ -180,7 +243,7 @@ function sanitizeCoverLines(value: unknown): LinkCoverLine[] {
   for (const item of value) {
     if (!isRecord(item)) continue
     const text = readString(item.text).trim().slice(0, 40)
-    if (!text) continue
+    if (!text || isNoiseCoverLine(text)) continue
     const role = roles.includes(item.role as LinkCoverLineRole) ? (item.role as LinkCoverLineRole) : 'other'
     lines.push({ role, text, fromSource: item.fromSource === true })
     if (lines.length >= 6) break
@@ -205,7 +268,14 @@ function sanitizeCoverBrief(value: unknown): LinkCoverBrief | null {
     .filter(Boolean)
     .slice(0, 3)
   if (titles.length === 0) return null
-  const selected = Number(value.selectedTitle)
+  const rawSelected = value.selectedTitle
+  let selectedTitle: number | null = 0
+  if (rawSelected === null || rawSelected === -1) {
+    selectedTitle = null
+  } else if (rawSelected !== undefined) {
+    const selected = Number(rawSelected)
+    if (Number.isFinite(selected)) selectedTitle = Math.min(Math.max(0, Math.trunc(selected)), titles.length - 1)
+  }
   return {
     titles,
     coverLine: readString(value.coverLine).slice(0, 40),
@@ -215,7 +285,7 @@ function sanitizeCoverBrief(value: unknown): LinkCoverBrief | null {
     caption: readStringArray(value.caption).slice(0, 4),
     cta: readString(value.cta).slice(0, 200),
     tags: readStringArray(value.tags).slice(0, 8),
-    selectedTitle: Number.isFinite(selected) ? Math.min(Math.max(0, Math.trunc(selected)), titles.length - 1) : 0,
+    selectedTitle,
   }
 }
 
@@ -239,6 +309,7 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
     coverVersion: readString(value.coverVersion),
     confirmedCoverVersion: readString(value.confirmedCoverVersion),
     coverSource: sanitizeCoverSource(value.coverSource),
+    coverDetection: sanitizeCoverDetection(value.coverDetection),
     noteVisionVersion: readString(value.noteVisionVersion),
     imagePlan: sanitizeImagePlan(value.imagePlan),
     enImagePlan: sanitizeImagePlan(value.enImagePlan),
@@ -302,7 +373,7 @@ export async function saveLinkProject(draft: LinkDraft): Promise<LinkProjectReco
     author: draft.source?.author ?? '',
     createdAt: Date.parse(draft.createdAt) || now,
     updatedAt: now,
-    schemaVersion: 1,
+    schemaVersion: LINK_SCHEMA_VERSION,
     draft: { ...draft, updatedAt: new Date(now).toISOString() },
   }
   const db = await getDB()

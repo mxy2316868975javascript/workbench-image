@@ -19,6 +19,7 @@ main.tsx
          ├─ HomePage
          ├─ CharactersPage    /characters
          ├─ LinksPage         /links
+         ├─ GrowthPage        /growth
          └─ NotFoundPage
 ```
 
@@ -84,7 +85,7 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 
 ## 数据层
 
-`lib/db/core.ts` 打开 IndexedDB，当前版本 13：
+`lib/db/core.ts` 打开 IndexedDB，当前版本 14：
 
 - `settings`：通用 KV store（无 keyPath，显式 key），保留内置角色 seed 标记等零散设置。
 - `characters`：角色卡主记录，keyPath `id`，按 `updatedAt` 建索引。
@@ -92,8 +93,10 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 - `usageDaily`：按天聚合图片张数、token 和耗时。
 - `linkProjects`：链接拆解记录，按 `updatedAt` 建索引。
 - `linkImages`：链接拆解的原图与生成图 Blob，按 `draftId` 建索引。
+- `growthProjects`：内容增长项目草稿，按 `updatedAt` 建索引。
+- `growthImages`：内容增长的 logo 与帖子配图 Blob，按 `projectId` 建索引。
 
-v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号已到、但表或索引不完整”的历史库。v10 删除已下线的图文、拼豆和独立生图模块遗留的 12 张表，v12 删除漫画与创作模块遗留的 6 张表（`projects`、`projectDrafts`、`comicImages`、`jobs`、`labSessions`、`labSessionImages`），v13 删除只写不读的 `generationHistory` 表并清理旧索引（`characters.by-name`、`characters.by-archived`、`linkImages.by-created`）：`upgradeDatabase` 先 `deleteObjectStore`、清理 `REMOVED_INDEXES` 再 `ensureSchema`，`openWithRepair` 也会在检测到遗留表或旧索引时升一版清理，旧表数据不再保留。
+v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号已到、但表或索引不完整”的历史库。v10 删除已下线的图文、拼豆和独立生图模块遗留的 12 张表，v12 删除漫画与创作模块遗留的 6 张表（`projects`、`projectDrafts`、`comicImages`、`jobs`、`labSessions`、`labSessionImages`），v13 删除只写不读的 `generationHistory` 表并清理旧索引（`characters.by-name`、`characters.by-archived`、`linkImages.by-created`），v14 加入 `growthProjects` 与 `growthImages`：`upgradeDatabase` 先 `deleteObjectStore`、清理 `REMOVED_INDEXES` 再 `ensureSchema`，`openWithRepair` 也会在检测到遗留表或旧索引时升一版清理，旧表数据不再保留。
 
 端点配置不落库：端点和模型只从 env 读，API Key 由代理注入。角色卡仓储在 `lib/characters/repo.ts`，读取时用 `sanitizeCard` 修复旧记录，写入时卡片与图片在同一个事务提交，删除角色卡会一并清掉图片 Blob。
 
@@ -121,6 +124,7 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 | `/` | `pages/HomePage.tsx` |
 | `/characters` | `features/characters/CharactersPage.tsx` |
 | `/links` | `features/links/LinksPage.tsx` |
+| `/growth` | `features/growth/GrowthPage.tsx` |
 | `*` | `pages/NotFoundPage.tsx` |
 
 旧地址 `/image`、`/lab` 保留为到 `/` 的重定向，避免旧书签落到 404。
@@ -167,14 +171,14 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 
 ### 链接拆解（/links）
 
-`features/links` 是 `/links` 的固定节点工作流，只读取作品信息，不抓评论。流程固定为 15 个节点，抓取、下载、OCR、分析、封面标题全自动，停在人工确认；确认后分成中文和英文两条独立链路，各自生成、各自预览：
+`features/links` 是 `/links` 的固定节点工作流，只读取作品信息，不抓评论。流程固定为 14 个节点，抓取、下载、OCR、分析、封面标题全自动，停在人工确认；确认后分成中文和英文两条独立链路，各自生成、各自预览：
 
 ```
-链接解析 → 登录平台 → 读取内容 → 清洗归档 → 解析图片 → 内容拆解 → 封面标题 → 人工确认 ─┬→ 生成样图 → 批量生成 → 结果预览
-                                                                                    └→ 英文翻译 → 英文样图 → 英文批量 → 英文预览
+链接解析 → 登录平台 → 读取内容 → 清洗归档 → 解析图片 → 内容拆解 → 人工确认 ─┬→ 生成样图 → 批量生成 → 结果预览
+                                                                        └→ 英文翻译 → 英文样图 → 英文批量 → 英文预览
 ```
 
-连线由 `workflow/model.ts` 的 `LINK_EDGES` 显式定义（`analyze→cover`、`cover→review`、`review→sample`、`sample→batch`、`batch→preview`、`review→translate`、`translate→en-sample`、`en-sample→en-batch`、`en-batch→en-preview`）；`batch` 只接收中文链路，英文链路不再汇入。
+封面标题和人工确认合并在同一个 `cover` 节点里（标题选择、封面文字编辑和文案确认都在这个面板）。连线由 `workflow/model.ts` 的 `LINK_EDGES` 显式定义（`analyze→cover`、`cover→sample`、`sample→batch`、`batch→preview`、`cover→translate`、`translate→en-sample`、`en-sample→en-batch`、`en-batch→en-preview`）；`batch` 只接收中文链路，英文链路不再汇入。
 
 - 「开始」和「继续」共用 `workflow/model.ts` 的 `nextLinkStep(draft)` 推进：点「开始」后抓取、下载、OCR、分析、封面标题连续跑完，停在人工确认；「继续」每轮重读草稿后只执行一个动作，遇到确认或选择节点才停，不再一步一点。`finishJob` 在进入下载/OCR 前释放 `runningZh`，运行态由 `pipelineRunning` 表达，否则 `downloadSourceImages` 末尾的 `runVision` 会被自己的锁挡住。
 
@@ -186,18 +190,34 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 - 解析图片复用 `lib/noteVision` 的 `parseNoteImages` / `parseNoteStructure`，逐图 OCR 后用 `buildNoteContent` 整理成文案包，结果写 `draft.noteContent`（剥离 dataUrl）；结构化失败时保留 OCR 文字，走内容包兜底。
 - 署名与水印分两层处理：文本层在抓取和 OCR 后收集 `draft.authorTerms`，清洗标题、说明文案、标签和所有 OCR 段落；图上由 `generationConfig.signature` 决定右下角绘制哪一行署名（空则不画）。生成后 `verifyImageText` 的 `extra` 行会再过一次 `findForeignAuthorHits`，命中第三方账号或署名就自动重生成一次（第二次不带参考图），仍命中则样图失败并清空该语言的样图版本，避免旧确认继续放行。
 - 内容拆解先用规则摘要兜底，配置文本模型后补充 `summary` / `insights`；摘要和观察不出现作者名和账号。
-- 封面标题节点（`cover`）在内容拆解之后、人工确认之前运行：一次文本调用产出 `draft.coverBrief`（3 条标题、`coverLines` 多行封面文字、多主体 `coverVisual`、正文首句、2-4 段自动正文、结尾引导、5 个发布标签）。输入包含原封面 OCR 文字和画面描述，提示词要求原封面的系列名、期数原样保留，只重写主标题，并禁止模型写「本期 N 条」；`mergeCoverLines` 再做代码兜底：标题的前导条数会被剥掉，同一角色只留一条（原封面优先），中英文副标分角色。本期条数只由 `countEpisodeFacts` 从正文的 1./2./3. 编号里数出来，数不出来就不显示；`extractFacts` 从逐图文字和段落里抽出事实行，`groundCoverTitles` 要求每条候选标题与某条事实至少重合 4 个连续字，对不上就丢掉并用反差最强的事实原句补位，`sanitizeCandidateTitles` 再删掉没有依据的「N个」「第N条」。当封面不在 `imageUrls` 里（抖音），`runCover` 会先通过图片代理下载 `coverUrl`，用 `parseLinkCoverImage` 单独 OCR，把结果写进 `coverSource` 并记 `ocrVersion = contentVersion`，同一内容版本不重复调用；小红书封面就是第一张图，不触发额外 OCR。人工选中一条后写 `confirmedCoverVersion`，`coverLines` 可在节点里逐行改、加、删。`confirmCover` 会先把原封面快照到 `draft.coverSource`，再把多行封面文字和主体清单写进 `imagePlan[0]`；「恢复原封面」可从快照还原。没有确认封面不允许生成样图。点选一条标题在首次选择时直接确认；已经确认过封面后再换标题只更新选择，需要再点「确认封面」才重置第 1 张，避免误清已生成的样图和批量状态。「确认封面」按钮也用于改过封面行之后的重新确认。确认分析不再自动打开预览；封面已选好时直接生成样图，否则跳到封面节点。
-- 中文链路允许在样图确认前对任意一张单张生成看效果（`canGenerateSingleImage`：内容已确认且封面已确认）；第 0 张固定路由到 `generateSample`，避免 page 版式覆盖封面槽位。单张只改 `status/imageId`，不进 `sampleVersion` 哈希；批量仍要求 `confirmedSampleVersion === sampleVersion`，已 done 的页会被 `isPlanComplete` 跳过。
+- 封面标题节点（`cover`，与人工确认合并）在内容拆解之后运行：一次文本调用产出 `draft.coverBrief`（3 条标题、`coverLines` 多行封面文字、多主体 `coverVisual`、正文首句、2-4 段自动正文、结尾引导、5 个发布标签）。输入包含原封面 OCR 文字和画面描述，提示词要求原封面的系列名、期数原样保留，只重写主标题，并禁止模型写「本期 N 条」；三条候选标题和正文都围绕同一个核心事实，避免选中的标题与封面、正文脱节。`mergeCoverLines` 再做代码兜底：封面主标题一律用选中的候选标题，标题的前导条数会被剥掉，同一角色只留一条（原封面优先），中英文副标分角色；`coverTitleOf` 是交付标题的唯一入口，编辑封面主标题行会同步当前候选标题，主标题行不允许删除；标题候选可不选（`selectedTitle: null`），此时交付标题、翻译源标题和封面主标题行都沿用原标题。`parseCoverBrief` 要求 `coverLines`、`hook`、`caption`、`cta`、`tags` 完整，模型输出被截断时会抛错让 `chatJson` 提高 token 预算重试；`coverVisual` 允许为空，确认封面时回退到原封面画面描述。本期条数只由 `countEpisodeFacts` 从正文的 1./2./3. 编号里数出来，数不出来就不显示；`extractFacts` 从逐图文字和段落里抽出事实行，`groundCoverTitles` 要求每条候选标题与某条事实至少重合 4 个连续字，对不上就丢掉并用反差最强的事实原句补位，`sanitizeCandidateTitles` 再删掉没有依据的「N个」「第N条」。当封面不在 `imageUrls` 里（抖音），`runCover` 会先通过图片代理下载 `coverUrl`，用 `parseLinkCoverImage` 单独 OCR，把结果写进 `coverSource` 并记 `ocrVersion = contentVersion`，同一内容版本不重复调用；小红书封面就是第一张图，不触发额外 OCR。人工选中一条后写 `confirmedCoverVersion`，`coverLines` 可在节点里逐行改、加、删。`runVision` 在 OCR 完成后并行调用 `classifyCoverMode` 和 `buildImagePlans`，由 `lib/link/cover-detect.ts` 根据标题、正文和各页 OCR/描述判断首图是否为独立封面，写入 `draft.coverDetection`（`mode: first-image-cover | extra-cover`，记录 `auto/manual`、原因和 `contentVersion`）；平台单独提供的 `coverUrl`（抖音不在 `imageUrls` 中）固定判为 `extra-cover`，保留全部内容页。`confirmCover` 只更新 `role === 'cover'` 的计划，把多行封面文字和主体清单写进封面槽位，并用 `coverStructureOf` 把封面 `structure` 归一为按当前封面文字行数派生的自由构图；`extra-cover` 且没有原封面时不保存 `coverSource` 快照，也不展示原封面预览和恢复按钮。`loadProject` 的 `migrateCoverDraft` 会为无 `coverDetection` 的旧项目自动补判定：`first-image-cover` 原地补 `role/sourceIndex` 并保留旧样图状态，`extra-cover` 用 `noteContent.images` 重新整理全部内容页、恢复被覆盖的首图、清空封面建议/样图/批量/生成图并提示重新确认；`normalizeCoverPlanStructures` 只按 `role` 归一封面结构。手动切换封面布局走 `applyCoverMode`，会重排计划并清空封面建议、样图和已生成图片；旧数据通过 `getLinkProject` 清洗和 `linkRepo` v2 schema 兼容读取。「恢复原封面」可从快照还原。没有确认封面不允许生成样图。点选一条标题在首次选择时直接确认；已经确认过封面后再换标题只更新选择，需要再点「确认封面」才重置封面样图，避免误清已生成的样图和批量状态。「确认封面」按钮也用于改过封面行之后的重新确认。确认分析不再自动打开预览；封面已选好时直接生成样图，否则跳到封面节点。
+- 工作流画布用 `workflow/canvasGraph.ts` 把节点投影成画布可见字段签名（status/summary/error/progress/运行子步骤/选中态），`useNodesState` 合并时复用未变节点引用并保留 React Flow 的 `measured`；边按 tone+handoff 缓存，流式 `substeps.detail` 变化不再触发节点重新测量、`visibility: hidden` 或边 SVG 重建。`fitView` 只在首次初始化与画布尺寸真实变化时执行。
+- 计划索引语义：`LinkImagePlan.index` 是输出槽位序号（封面固定 0），`role` 区分 `cover/page`，`sourceIndex` 指向 `source.imageUrls`；`lib/link/plan-layout.ts` 的 `layoutPlansForCoverMode` 负责两种布局：`first-image-cover` 用首图作封面（输出 N 张，内容页保持原序号），`extra-cover` 额外增加封面槽位（输出 N+1 张，所有原图顺延为内容页）。样图固定取 `coverPlanOf(plans)`，按角色走封面版式与封面参考开关；内容页参考图取 `plan.sourceIndex` 对应原图，合成封面不带参考。中文链路允许在样图确认前对任意一张内容页单张生成看效果（`canGenerateSingleImage`：内容已确认且封面已确认）；单张只改 `status/imageId`，不进 `sampleVersion` 哈希；批量仍要求 `confirmedSampleVersion === sampleVersion`，已 done 的页会被 `isPlanComplete` 跳过。
 - 所有 LLM 调用都有真实进度：`chatJson` 的 `onProgress` 通过流式 delta 上报首 token、已接收字符数和耗时，驱动 OCR、结构整理、内容分析和生成计划的子步骤；不伪造 `done/total`。
 - 英文翻译由 `lib/link/translate.ts` 完成：输入标题、选中段落（带 id）、标签、摘要/观察和每图文字行，输出 `LinkTranslation`（标题、逐段英文、英文标签、摘要、观察、`imageLines`）；翻译预算 12k、重试上限 24k，`assertTranslationComplete` 校验段落覆盖和每图文字行，推理模型输出被截断时会触发重试而不是静默写入空行。
 - 中文样图和英文样图是两个节点，各自只认自己的版本链：`sampleVersion` / `confirmedSampleVersion` 与 `enSampleVersion` / `confirmedEnSampleVersion`；英文样图要求 `translation` 已存在且未过期。
-- 批量生成按原图逐张一一对应，并发 2 张，`onPartial` 流式 partial 图实时显示在节点网格里；中文 `batch` 只处理 `imagePlan`，英文 `en-batch` 只处理 `enImagePlan`，两边进度、失败状态和停止互不影响。
+- 批量生成只处理 `role === 'page'` 的计划，封面固定走样图链路；`runImageTask` 为每张图维护独立 `AbortController`、独立 partial 和状态落库；中文 `batch` 只处理 `imagePlan`，英文 `en-batch` 只处理 `enImagePlan`，两边进度、失败状态和停止互不影响。批量用 2 个 worker 并发调 `runImageTask`，但每张都能单独「停止这张」或「重新生成」，停掉一张不会中断余下图片；「停止」只 abort 当前语言所有图片任务与批量 controller。批量收尾先把目标里残留的 `generating` 恢复为 `idle` 再 `persistDraft`，API 读库也会把异常 persisted `generating` 清洗成 `idle`，避免刷新后永久卡生成中。
 - 运行态按链路拆成 `runningZh` / `runningEn`：中文生图与英文翻译/生图可以同时跑；抓取、OCR、重新分析这些公共阶段属于中文锁，启动时会中止英文链路，避免分析重跑与英文写入互相覆盖。`persistDraft` 在写入前读取最新的 `get().draft`，并发时不会用旧快照覆盖对方。
-- 生成图上文字会剔除第三方作者署名、账号、水印行（`lib/link/author-filter.ts`），提示词逐行用「」列出文字并要求逐字一致、禁止增删，负面约束会带上 `authorTerms` 里的具体账号，并要求右下角只绘制配置的署名；封面默认用 `generationConfig.coverUseReference` 带原封面参考图，保留主体和构图，内容页仍看 `useReference`。英文图提示词全英文。
-- 样图生成前会先做一次文字和水印校验，通过后才落库；`lib/link/verify.ts` 用视觉模型 OCR 生成图并与预期文字比对，中文写 `draft.sampleCheck`、英文写 `draft.enSampleCheck`；`text-compare.ts` 按归一化字符池判断，能容忍 OCR 拆行、并行和图中 logo 文字。
-- 最终交付物由 `lib/link/preview.ts` 的 `buildDelivery(draft, language)` 按语言派生：中文标题和标签优先取 `coverBrief`，正文优先用 `coverBrief.caption`（为空时回退 `noteContent.segments`，再回退 `caption.cleaned`），`coverLines`、`hook` / `cta` 一并输出；英文用 `translation`。`buildMarkdown` / `buildJson` 同步接收语言，Markdown 增加「封面文案」区块且不再输出「作者：」行，JSON 仍保留 `author` 字段用于溯源；manifest 会带上标题、标签和封面行。
+- 生成图上文字会剔除第三方作者署名、账号、水印行（`lib/link/author-filter.ts`）以及话题标签/栏目条等噪声行，提示词逐行用「」列出文字并要求逐字一致、禁止增删，负面约束会带上 `authorTerms` 里的具体账号，并要求右下角只绘制配置的署名；封面默认用 `generationConfig.coverUseReference` 带原封面参考图，内容页仍看 `useReference`。封面参考图只用于识别主体/主题信息，`input_fidelity` 使用 `low`，提示词要求重新设计构图、镜头、场景、背景、配色和装饰；内容页按 `LinkImagePlan.structure`（`layout` / `panels` / `textPlacement`）锁定分格数量、文字位置和阅读顺序，`illustration` 只描述表面重绘（背景、配色、光影、道具、材质、表情），不能用构图变化破坏版式。`buildImagePlans` 要求模型把 `textLines` 输出成 `{panel, text}` 对象数组，`textLineIndexes` 和每行归属由 `parsePageContent` 派生；旧格式的字符串行和 `textLineIndexes` 做作者过滤后的重映射、去重和补齐兜底，只有版式骨架缺失/分格数不一致才触发重试；输出仍包含所有页并参与样图版本 hash。没有 `structure` 的旧计划会由 `ensureImagePlans` 用已有 OCR 自动重建，并在批量/单张生成前被拦截。`coverVisual` 也要求新的画面安排而不是复述原封面。英文图提示词英文文字规则不变。
+- 样图生成前会先做一次文字和水印校验，通过后才落库；`lib/link/verify.ts` 用视觉模型 OCR 生成图并与预期文字比对，中文写 `draft.sampleCheck`、英文写 `draft.enSampleCheck`；`text-compare.ts` 按归一化字符池判断，能容忍 OCR 拆行、并行和图中 logo 文字，并把配置署名等允许行排除在缺行/多余/错字之外。生图提示词会写明必须画出的文字总行数并要求逐行全部出现；封面和内容页若出现缺行或错字，会先去掉参考图自动重绘一次，仍不通过则保留结果并标记“需检查”。
+- 最终交付物由 `lib/link/preview.ts` 的 `buildDelivery(draft, language)` 按语言派生：中文标题和标签优先取 `coverBrief`（标题走 `coverTitleOf`，与选中的封面主标题一致），正文优先用 `coverBrief.caption`（为空时回退 `noteContent.segments`，再回退 `caption.cleaned`），`coverLines`、`hook` / `cta` 一并输出；英文用 `translation`。`buildMarkdown` / `buildJson` 同步接收语言，Markdown 增加「封面文案」区块且不再输出「作者：」行，JSON 仍保留 `author` 字段用于溯源；manifest 会带上标题、标签和封面行。
 - 结果预览的「导出 ZIP」由 `features/links/exportPackage.ts` 组装，一个包只含一种语言：中文包是 `generated-N.*` + `result.md` + `result.json`，英文包是 `generated-en-N.*` + `result-en.md` + `result-en.json`，manifest 的 `languages` 只有对应语言；同序号缺 generated 时用 sample 兜底，缺图记入 `missing` 并在 toast 提示，不阻断导出。
 - `analysisVersion === contentVersion` 才允许人工确认，重新抓取会让已有分析和确认失效，同时清空翻译和英文图；生成配置变化只清空对应语言的样图确认。
+
+### 内容增长（/growth）
+
+`features/growth` 是 `/growth` 的固定节点内容流水线，把 7 天副业流程落成本地工作流；不抓取 Instagram、不保存登录态、不自动发布。默认产出英文内容，可切换简体中文；切换语言会让定位、文案和确认过期。
+
+```
+细分领域 → 账号包装 → 对标拆解 → 批量改写 ─┬→ 帖子配图 → 排期导出 → 运营维护 → 变现设置
+```
+
+- 8 个固定节点由 `workflow/model.ts` 的 `GROWTH_NODE_IDS` / `GROWTH_NODE_DEFINITIONS` 与 7 条 `GROWTH_EDGES` 显式定义；`nextGrowthStep(draft)` 供「继续」按钮推进，遇到人工确认节点返回 wait。`deriveGrowthNodes` 从 draft 推导节点状态，`run` 只保存内存运行态。
+- 版本链在 `lib/growth/version.ts`：输入变化会让定位过期；定位、账号、对标文本和语言任一变化都会改变 `contentVersionOf(draft)`，使帖子文案、配图排期和维护方案标为过期；确认状态用 `已确认版本 === 当前版本` 判定。
+- 数据契约在 `lib/growth/types.ts`，读取时由 `lib/growth/sanitize.ts` 清洗：`generating` 恢复为 `idle`，过期的排期项和非法方案被丢弃。项目草稿存 `growthProjects`，logo 与帖子配图以 Blob 存 `growthImages`（同一 `projectId + kind + postId` 覆盖写入），仓储在 `lib/db/growthRepo.ts` 和 `lib/db/growthImages.ts`。
+- 模型调用在 `lib/growth/generate.ts`：定位、账号包装、对标拆解、共性汇总、批量改写、维护方案和变现方案都走 `chatJson`；纯解析器与配图提示词放在 `lib/growth/parse.ts` 以便 Node 单测。配图走 `streamImage`，生成 `1024x1024` 方形图；批量生成用 2 个 worker，单张可停止/重试，partial 只进内存。
+- 排期与导出：`lib/growth/schedule.ts` 计算默认排期和日期，`lib/growth/export.ts` 生成 Markdown / JSON / CSV；`features/growth/exportPackage.ts` 读取 `growthImages` 组装 ZIP（图片、逐条文案、排期 CSV、result.md/json、manifest）。
+- 页面结构沿用 `/links`：`GrowthWorkflowCanvas` 复用共享 `components/workflow/*`，`GrowthInspector` 提供各节点的编辑和确认面板，`useGrowthWorkflow.ts` 管理草稿、运行态、图片 object URL、历史与 IndexedDB 持久化。
 
 ## UI 与样式
 

@@ -21,6 +21,30 @@ const TABS: Array<{ key: Tab; label: string }> = [
   { key: 'copy', label: '复制' },
 ]
 
+type PreviewPlan = LinkDraft['imagePlan'][number]
+
+function previewSourceSrc(plan: PreviewPlan, images: string[], sourceUrls: string[]): string {
+  if (plan.sourceIndex !== null) {
+    return images[plan.sourceIndex] || sourceUrls[plan.sourceIndex] || plan.sourceUrl || ''
+  }
+  if (!plan.sourceUrl) return ''
+  return plan.sourceUrl.startsWith('data:')
+    ? plan.sourceUrl
+    : `/api/link/image?url=${encodeURIComponent(plan.sourceUrl)}`
+}
+
+function previewSourceLabel(plan: PreviewPlan): string {
+  if (plan.role === 'cover') return '原封面'
+  if (plan.sourceIndex !== null) return `原图 ${plan.sourceIndex + 1}`
+  return `原图 ${plan.index + 1}`
+}
+
+function previewGeneratedLabel(plan: PreviewPlan, language: LinkImageLanguage): string {
+  if (plan.role === 'cover') return language === 'en' ? '英文封面' : '封面'
+  const index = plan.sourceIndex !== null ? plan.sourceIndex + 1 : plan.index + 1
+  return language === 'en' ? `英文生成图 ${index}` : `生成图 ${index}`
+}
+
 export interface ResultPreviewModalProps {
   open: boolean
   draft: LinkDraft
@@ -49,7 +73,11 @@ export function ResultPreviewModal({
   const pushToast = useAppStore((state) => state.pushToast)
 
   const currentGenerated = language === 'en' ? generatedEn : generated
-  const currentPlans = language === 'en' ? draft.enImagePlan : draft.imagePlan
+  const currentPlans = useMemo(
+    () =>
+      (language === 'en' ? draft.enImagePlan : draft.imagePlan).slice().sort((left, right) => left.index - right.index),
+    [draft.enImagePlan, draft.imagePlan, language],
+  )
   const generatedIndexes = useMemo(() => new Set(Object.keys(currentGenerated).map(Number)), [currentGenerated])
   const delivery = useMemo(
     () => buildDelivery(draft, language, { generatedIndexes }),
@@ -63,14 +91,15 @@ export function ResultPreviewModal({
     () =>
       currentPlans
         .map((plan): LinkImageItem | null => {
-          const src = images[plan.index] || plan.sourceUrl || draft.source?.imageUrls[plan.index] || ''
+          const src = previewSourceSrc(plan, images, draft.source?.imageUrls ?? [])
+          const label = previewSourceLabel(plan)
           return src
             ? {
                 id: `preview-source-${plan.index}`,
                 src,
-                label: `原图 ${plan.index + 1}`,
-                alt: `原图 ${plan.index + 1}`,
-                downloadName: `source-${plan.index + 1}.png`,
+                label,
+                alt: label,
+                downloadName: `source-${plan.sourceIndex !== null ? plan.sourceIndex + 1 : 'cover'}.png`,
               }
             : null
         })
@@ -83,12 +112,13 @@ export function ResultPreviewModal({
       currentPlans
         .map((plan): LinkImageItem | null => {
           const src = currentGenerated[plan.index]
+          const label = previewGeneratedLabel(plan, language)
           return src
             ? {
                 id: `preview-generated-${plan.index}`,
                 src,
-                label: `${language === 'en' ? '英文生成图' : '生成图'} ${plan.index + 1}`,
-                alt: `生成图 ${plan.index + 1}`,
+                label,
+                alt: label,
                 downloadName: `${language === 'en' ? 'generated-en' : 'generated'}-${plan.index + 1}.png`,
               }
             : null
@@ -211,7 +241,7 @@ export function ResultPreviewModal({
             导出 ZIP
           </Button>
           <span className="text-[10px] text-ink-3">
-            {delivery.paragraphs.length} 段正文 · {delivery.images.length} 张原图 ·{' '}
+            {delivery.paragraphs.length} 段正文 · {delivery.images.length} 张输出 ·{' '}
             {Object.keys(currentGenerated).length} 张{language === 'en' ? '英文图' : '生成图'}
           </span>
         </div>
@@ -343,26 +373,31 @@ export function ResultPreviewModal({
             ) : (
               <div className="space-y-2">
                 {currentPlans.map((plan) => {
-                  const sourceSrc = images[plan.index] || plan.sourceUrl || draft.source?.imageUrls[plan.index] || ''
+                  const sourceSrc = previewSourceSrc(plan, images, draft.source?.imageUrls ?? [])
+                  const sourceLabel = previewSourceLabel(plan)
+                  const generatedLabel = previewGeneratedLabel(plan, language)
                   return (
                     <div
                       key={plan.index}
                       className="grid grid-cols-2 gap-2 rounded-lg border border-line bg-subtle/20 p-2"
                     >
                       <figure>
-                        <button
-                          type="button"
-                          className="block w-full cursor-zoom-in"
-                          disabled={!sourceSrc}
-                          onClick={() => openSource(plan.index)}
-                        >
-                          <img
-                            src={sourceSrc}
-                            alt={`原图 ${plan.index + 1}`}
-                            className="w-full rounded-md object-contain"
-                          />
-                        </button>
-                        <figcaption className="mt-1 text-[9px] text-ink-3">原图 {plan.index + 1}</figcaption>
+                        {sourceSrc ? (
+                          <>
+                            <button
+                              type="button"
+                              className="block w-full cursor-zoom-in"
+                              onClick={() => openSource(plan.index)}
+                            >
+                              <img src={sourceSrc} alt={sourceLabel} className="w-full rounded-md object-contain" />
+                            </button>
+                            <figcaption className="mt-1 text-[9px] text-ink-3">{sourceLabel}</figcaption>
+                          </>
+                        ) : (
+                          <div className="flex h-full min-h-24 items-center justify-center rounded-md border border-dashed border-line text-[10px] text-ink-3">
+                            无原图（按封面文案生成）
+                          </div>
+                        )}
                       </figure>
                       <figure>
                         {currentGenerated[plan.index] ? (
@@ -374,12 +409,12 @@ export function ResultPreviewModal({
                             >
                               <img
                                 src={currentGenerated[plan.index]}
-                                alt={`生成图 ${plan.index + 1}`}
+                                alt={generatedLabel}
                                 className="w-full rounded-md object-contain"
                               />
                             </button>
                             <figcaption className="mt-1 flex items-center justify-between text-[9px] text-ink-3">
-                              <span>生成图 {plan.index + 1}</span>
+                              <span>{generatedLabel}</span>
                               <a
                                 href={currentGenerated[plan.index]}
                                 download={`${language === 'en' ? 'generated-en' : 'link'}-${draft.id}-${plan.index + 1}.png`}

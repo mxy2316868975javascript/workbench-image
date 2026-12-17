@@ -11,8 +11,11 @@ import {
 } from './inspector-details.ts'
 
 function plan(overrides = {}) {
+  const index = overrides.index ?? 0
   return {
-    index: 0,
+    index,
+    role: index === 0 ? 'cover' : 'page',
+    sourceIndex: index,
     sourceUrl: 'https://img/0.webp',
     illustration: '画面描述',
     textLines: ['第一行'],
@@ -219,7 +222,7 @@ test('batch details list every plan and missing indexes', () => {
   assert.equal(status.entries.length, 3)
   assert.ok(status.entries[1].fields.some((field) => field.label === '状态' && field.value === '样图'))
   const missing = sections.find((item) => item.id === 'batch-missing')
-  assert.ok(missing.entries[0].fields.some((field) => field.label === '序号' && field.value === '第 3 张'))
+  assert.ok(missing.entries[0].fields.some((field) => field.label === '序号' && field.value === '内容页 3'))
   assert.equal(buildBatchDetails(draft({ imagePlan: [] }), 'zh').length, 0)
 })
 

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 400" role="img" aria-label="hello outline">
+  <g
+    fill="#ffffff"
+    stroke="#151515"
+    stroke-width="12"
+    stroke-linejoin="round"
+    stroke-linecap="round"
+    font-family="'Chalkboard SE', 'Comic Sans MS', 'Marker Felt', sans-serif"
+    font-weight="700"
+    text-anchor="middle"
+  >
+    <text x="420" y="180" font-size="150" transform="rotate(-4 420 180)">hello</text>
+    <text x="420" y="330" font-size="150" transform="rotate(-2 420 330)">outline</text>
+  </g>
+</svg>

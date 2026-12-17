@@ -21,7 +21,11 @@ export function LinksPage() {
   const runningEn = useLinkWorkflow((state) => state.runningEn)
   const pipelineRunning = useLinkWorkflow((state) => state.pipelineRunning)
   const restoring = useLinkWorkflow((state) => state.restoring)
-  const running = runningZh || runningEn || pipelineRunning || restoring
+  const pipelineBusy = runningZh || runningEn || pipelineRunning || restoring
+  const imageBusy =
+    draft.imagePlan.some((plan) => plan.status === 'generating') ||
+    draft.enImagePlan.some((plan) => plan.status === 'generating')
+  const running = pipelineBusy || imageBusy
   const statusMessage = useLinkWorkflow((state) => state.statusMessage)
   const enStatusMessage = useLinkWorkflow((state) => state.enStatusMessage)
   const error = useLinkWorkflow((state) => state.error)
@@ -36,6 +40,7 @@ export function LinksPage() {
   const start = useLinkWorkflow((state) => state.start)
   const continueRun = useLinkWorkflow((state) => state.continueRun)
   const stop = useLinkWorkflow((state) => state.stop)
+  const stopImage = useLinkWorkflow((state) => state.stopImage)
   const retry = useLinkWorkflow((state) => state.retry)
   const regenerateImage = useLinkWorkflow((state) => state.regenerateImage)
   const generateSample = useLinkWorkflow((state) => state.generateSample)
@@ -48,6 +53,7 @@ export function LinksPage() {
   const removeCoverLine = useLinkWorkflow((state) => state.removeCoverLine)
   const resetCoverLinesFromSource = useLinkWorkflow((state) => state.resetCoverLinesFromSource)
   const restoreOriginalCover = useLinkWorkflow((state) => state.restoreOriginalCover)
+  const applyCoverMode = useLinkWorkflow((state) => state.applyCoverMode)
   const confirmCover = useLinkWorkflow((state) => state.confirmCover)
   const confirmSample = useLinkWorkflow((state) => state.confirmSample)
   const updateGenerationConfig = useLinkWorkflow((state) => state.updateGenerationConfig)
@@ -249,7 +255,9 @@ export function LinksPage() {
                 variant="ghost"
                 className="h-5 shrink-0 px-1.5 text-[9px] text-danger hover:bg-danger/10"
                 disabled={running}
-                onClick={() => { if (nextStep.kind !== 'done') select(nextStep.node) }}
+                onClick={() => {
+                  if (nextStep.kind !== 'done') select(nextStep.node)
+                }}
               >
                 去处理
               </Button>
@@ -295,6 +303,7 @@ export function LinksPage() {
             runningZh={runningZh}
             runningEn={runningEn}
             busy={running}
+            pipelineBusy={pipelineBusy}
             error={error}
             enError={enError}
             health={health}
@@ -303,6 +312,7 @@ export function LinksPage() {
             onSetUrl={setUrl}
             onStart={() => void start()}
             onStop={(language) => stop(language)}
+            onStopImage={(index, language) => stopImage(index, language)}
             onRetry={retry}
             onRetryImage={(index, language) => void regenerateImage(index, language)}
             onConfirm={() => void confirmAnalysis()}
@@ -313,6 +323,7 @@ export function LinksPage() {
             onRemoveCoverLine={(index) => removeCoverLine(index)}
             onResetCoverLines={() => resetCoverLinesFromSource()}
             onRestoreOriginalCover={() => restoreOriginalCover()}
+            onApplyCoverMode={(mode) => void applyCoverMode(mode)}
             onConfirmCover={() => confirmCover()}
             onGenerateSample={(language) => void generateSample(language)}
             onConfirmSample={(language) => confirmSample(language)}

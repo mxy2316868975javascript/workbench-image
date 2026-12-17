@@ -52,3 +52,11 @@ test('flags labels, numbers and diagram text that are not expected', () => {
 test('keeps the allowed signature and expected title lines out of the hit list', () => {
   assert.deepEqual(findUnexpectedText(['水在真空里先沸腾再结冰', '@嗨 momo'], ['@嗨 momo']), ['水在真空里先沸腾再结冰'])
 })
+
+test('allowed signature lines do not show up as extra or mismatched text', () => {
+  const result = compareLines(['第一行', '第二行'], ['第一行', '@嗨momo'], ['@嗨 momo'])
+  assert.equal(result.matched, false)
+  assert.deepEqual(result.missing, ['第二行'])
+  assert.deepEqual(result.extra, [])
+  assert.deepEqual(result.mismatched, [])
+})

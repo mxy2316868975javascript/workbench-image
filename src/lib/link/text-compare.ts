@@ -19,14 +19,19 @@ function poolOf(keys: string[]): string {
   return keys.join('')
 }
 
-/** 缺行、多行、长度接近的错字行。 */
-export function compareLines(expectedLines: string[], actualLines: string[]): TextVerifyResult {
+/** 缺行、多行、长度接近的错字行。allowedLines 是允许出现但不参与比对的行（如署名）。 */
+export function compareLines(
+  expectedLines: string[],
+  actualLines: string[],
+  allowedLines: string[] = [],
+): TextVerifyResult {
   const expected = expectedLines.map((line) => line.trim()).filter(Boolean)
   const actual = actualLines.map((line) => line.trim()).filter(Boolean)
   const expectedKeys = expected.map(normalize)
   const actualKeys = actual.map(normalize)
   const expectedPool = poolOf(expectedKeys)
   const actualPool = poolOf(actualKeys)
+  const allowedKeys = allowedLines.map(normalize).filter(Boolean)
 
   const missing = expected.filter((_, index) => {
     const key = expectedKeys[index] ?? ''
@@ -34,7 +39,7 @@ export function compareLines(expectedLines: string[], actualLines: string[]): Te
   })
   const extra = actual.filter((_, index) => {
     const key = actualKeys[index] ?? ''
-    return key.length > 0 && !expectedPool.includes(key)
+    return key.length > 0 && !expectedPool.includes(key) && !isAllowedKey(key, allowedKeys)
   })
   const mismatched: Array<{ expected: string; actual: string }> = []
   const usedExtra = new Set<number>()
@@ -60,6 +65,12 @@ export function compareLines(expectedLines: string[], actualLines: string[]): Te
   }
 }
 
+function isAllowedKey(key: string, allowedKeys: string[]): boolean {
+  return allowedKeys.some(
+    (allowedKey) => key === allowedKey || (key.length <= allowedKey.length + 8 && key.includes(allowedKey)),
+  )
+}
+
 /**
  * 找出不该出现的多余文字：不在期望行、也不是允许的署名。
  * 用于拦截插画内的标签、图示标注、漂浮数字等模型自行补的字。
@@ -70,13 +81,7 @@ export function findUnexpectedText(lines: string[], allowed: string[] = []): str
   for (const raw of lines) {
     const key = normalize(raw)
     if (!key) continue
-    if (
-      allowedKeys.some(
-        (allowedKey) => key === allowedKey || (key.length <= allowedKey.length + 8 && key.includes(allowedKey)),
-      )
-    ) {
-      continue
-    }
+    if (isAllowedKey(key, allowedKeys)) continue
     // 单字、纯标点大多是 OCR 噪声；连续 2 个字母/汉字或 2 位数字以上才算多余文字。
     if (!/[A-Za-z\u4e00-\u9fa5]{2,}/.test(key) && !/\d{2,}/.test(key)) continue
     hits.push(raw.trim())

@@ -1,9 +1,9 @@
 import { Check, History, Pencil, Trash2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, EmptyState, IconButton, Input, Modal } from '@/components/ui'
-import { useAppStore } from '@/store/appStore'
 import type { LinkProjectRecord } from '@/lib/db/types'
 import { platformLabel } from '@/lib/link/types'
+import { useAppStore } from '@/store/appStore'
 
 export function HistoryMenu({
   open,

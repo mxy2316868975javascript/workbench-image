@@ -17,7 +17,7 @@ export interface SampleVersionInput {
   analysisVersion: string
   config: GenerationConfig
   language: LinkImageLanguage
-  plans: Array<Pick<LinkImagePlan, 'index' | 'illustration' | 'textLines'>>
+  plans: Array<Pick<LinkImagePlan, 'index' | 'illustration' | 'textLines' | 'structure'>>
 }
 
 export function sampleVersionOf(input: SampleVersionInput): string {
@@ -30,6 +30,7 @@ export function sampleVersionOf(input: SampleVersionInput): string {
       index: plan.index,
       illustration: plan.illustration,
       textLines: plan.textLines,
+      structure: plan.structure ?? null,
     })),
   })}`
 }

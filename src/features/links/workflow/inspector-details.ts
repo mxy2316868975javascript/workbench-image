@@ -1,5 +1,6 @@
 /** 检查器详情数据：把 draft / run 派生成可渲染的 section，保持纯函数便于测试。 */
 
+import { coverPlanOf, planRoleLabel, sortPlansByOutputOrder } from '../../../lib/link/plan-layout.ts'
 import { isPlanComplete } from '../../../lib/link/plan-state.ts'
 import { buildDelivery } from '../../../lib/link/preview.ts'
 import { normalizeLinkUrl } from '../../../lib/link/project-key.ts'
@@ -366,7 +367,7 @@ export function buildVisionDetails(draft: LinkDraft): DetailSection[] {
           '画面计划',
           draft.imagePlan.map((plan) =>
             entry(
-              `第 ${plan.index + 1} 张`,
+              planRoleLabel(plan),
               [field('状态', planStatusLabel(plan)), field('画面', truncate(plan.illustration, 140) || '未整理')],
               plan.textLines,
             ),
@@ -441,9 +442,22 @@ export function buildAnalyzeDetails(draft: LinkDraft): DetailSection[] {
 
 export function buildCoverDetails(draft: LinkDraft): DetailSection[] {
   const brief = draft.coverBrief
+  const detection = draft.coverDetection
+  const mode = detection?.mode ?? 'extra-cover'
   return sections(
     section('cover-status', '封面状态', [
       entry(undefined, [
+        field('封面布局', mode === 'first-image-cover' ? '首图是独立封面' : '保留全部原图，额外生成封面'),
+        field(
+          '判断来源',
+          detection
+            ? detection.source === 'manual'
+              ? detection.reason.startsWith('手动设置：')
+                ? truncate(detection.reason, 100)
+                : `手动：${truncate(detection.reason, 100)}`
+              : `自动：${truncate(detection.reason, 100)}`
+            : '待判断',
+        ),
         field('标题数', brief ? `${brief.titles.length} 条` : '未生成'),
         field('状态', isCoverConfirmed(draft) ? '已确认' : brief ? '待选标题' : '等待生成'),
         field('建议版本', draft.coverVersion),
@@ -456,6 +470,11 @@ export function buildCoverDetails(draft: LinkDraft): DetailSection[] {
           ...brief.titles.map((title, index) =>
             entry(index === brief.selectedTitle ? `候选 ${index + 1}（已选）` : `候选 ${index + 1}`, [], [title]),
           ),
+          entry(
+            brief.selectedTitle === null ? '不选标题（已选）' : '不选标题',
+            [],
+            [draft.source?.title ? `沿用原标题：${draft.source.title}` : '沿用原标题'],
+          ),
         ])
       : null,
     brief
@@ -467,11 +486,15 @@ export function buildCoverDetails(draft: LinkDraft): DetailSection[] {
             field('原封面行', `${draft.coverSource?.lines.length ?? 0} 行`),
             field(
               '封面识别',
-              draft.coverSource?.ocrVersion === draft.contentVersion
-                ? '已单独识别'
-                : needsCoverOcr(draft)
-                  ? '待单独识别'
-                  : '随配图解析',
+              !draft.source?.coverUrl
+                ? '无原封面'
+                : draft.coverSource?.ocrVersion === draft.contentVersion
+                  ? '已单独识别'
+                  : needsCoverOcr(draft)
+                    ? '待单独识别'
+                    : mode === 'extra-cover' && draft.source.imageUrls.includes(draft.source.coverUrl)
+                      ? '无独立封面'
+                      : '随配图解析',
             ),
           ]),
           entry(
@@ -496,7 +519,7 @@ export function buildCoverDetails(draft: LinkDraft): DetailSection[] {
 export function buildReviewDetails(draft: LinkDraft): DetailSection[] {
   const content = draft.noteContent
   const selected = content?.segments.filter((segment) => segment.selected) ?? []
-  const tags = draft.source?.tags ?? []
+  const delivery = buildDelivery(draft)
   return sections(
     section(
       'review-segments',
@@ -510,9 +533,9 @@ export function buildReviewDetails(draft: LinkDraft): DetailSection[] {
     ),
     section('review-delivery', '交付预览', [
       entry(undefined, [
-        field('标题', draft.source?.title),
+        field('标题', delivery.title),
         field('段落', `${selected.length} 段`),
-        field('标签', `${tags.length} 个`),
+        field('标签', `${delivery.tags.length} 个`),
         field('摘要', draft.analysis?.summary ? '已有' : '无'),
         field('观察', `${draft.analysis?.insights.length ?? 0} 条`),
       ]),
@@ -543,9 +566,24 @@ export function buildReviewDetails(draft: LinkDraft): DetailSection[] {
   )
 }
 
+function planStructureLines(structure: LinkImagePlan['structure']): string[] {
+  if (!structure) return []
+  return [
+    `版式：${structure.layout}（${structure.panelCount} 格）`,
+    `文字位置：${structure.textPlacement}`,
+    ...structure.panels.map((panel) => {
+      const refs =
+        panel.textLineIndexes.length > 0
+          ? panel.textLineIndexes.map((index) => `文字 ${index + 1}`).join('、')
+          : '无文字'
+      return `${panel.position}：${panel.content}（${refs}）`
+    }),
+  ]
+}
+
 export function buildPlanDetails(draft: LinkDraft, language: DetailLanguage): DetailSection[] {
-  const plans = language === 'en' ? draft.enImagePlan : draft.imagePlan
-  const first = plans[0]
+  const plans = sortPlansByOutputOrder(language === 'en' ? draft.enImagePlan : draft.imagePlan)
+  const first = coverPlanOf(plans) ?? plans[0]
   if (!first) return []
   return sections(
     section(
@@ -553,14 +591,15 @@ export function buildPlanDetails(draft: LinkDraft, language: DetailLanguage): De
       language === 'en' ? '英文画面计划' : '画面计划',
       [
         entry(
-          `第 ${first.index + 1} 张`,
+          planRoleLabel(first),
           [
             field('状态', planStatusLabel(first)),
             field('图片 ID', first.imageId || '未生成'),
-            field('原图', first.sourceUrl),
+            field('原图', first.sourceIndex === null ? '无原图（按封面文案生成）' : first.sourceUrl),
           ],
           [
             first.illustration ? `画面：${first.illustration}` : '画面：未整理',
+            ...planStructureLines(first.structure),
             ...first.textLines.map((line, index) => `文字 ${index + 1}：${line}`),
           ],
         ),
@@ -619,7 +658,7 @@ export function buildTranslationDetails(draft: LinkDraft): DetailSection[] {
   const content = draft.noteContent
   const selected = content?.segments.filter((segment) => segment.selected) ?? []
   const translatedById = new Map(translation.paragraphs.map((paragraph) => [paragraph.id, paragraph.text]))
-  const imagePlans = draft.imagePlan
+  const imagePlans = sortPlansByOutputOrder(draft.imagePlan)
   return sections(
     section('translate-summary', '翻译概览', [
       entry(undefined, [
@@ -655,7 +694,7 @@ export function buildTranslationDetails(draft: LinkDraft): DetailSection[] {
           imagePlans.map((plan) => {
             const englishLines = translation.imageLines[plan.index] ?? []
             const englishIllustration = translation.imageIllustrations?.[plan.index] ?? ''
-            return entry(`第 ${plan.index + 1} 张`, [
+            return entry(planRoleLabel(plan), [
               field('中文文字', plan.textLines.join(' / ') || '无'),
               field('英文文字', englishLines.join(' / ') || '未翻译'),
               field('中文画面', truncate(plan.illustration, 120) || '无'),
@@ -680,19 +719,19 @@ export function buildTranslationDetails(draft: LinkDraft): DetailSection[] {
 }
 
 export function buildBatchDetails(draft: LinkDraft, language: DetailLanguage): DetailSection[] {
-  const plans = language === 'en' ? draft.enImagePlan : draft.imagePlan
+  const plans = sortPlansByOutputOrder(language === 'en' ? draft.enImagePlan : draft.imagePlan)
   if (plans.length === 0) return []
-  const missing = plans.filter((plan) => !isPlanComplete(plan)).map((plan) => plan.index + 1)
+  const missing = plans.filter((plan) => !isPlanComplete(plan)).map((plan) => planRoleLabel(plan))
   return sections(
     section(
       'batch-status',
       '逐张状态',
       plans.map((plan) =>
-        entry(`第 ${plan.index + 1} 张`, [
+        entry(planRoleLabel(plan), [
           field('状态', planStatusLabel(plan)),
           field('图片 ID', plan.imageId || '未生成'),
           field('文字行', `${plan.textLines.length} 行`),
-          field('原图', plan.sourceUrl),
+          field('原图', plan.sourceIndex === null ? '无原图（按封面文案生成）' : plan.sourceUrl),
         ]),
       ),
       { collapsible: true, defaultOpen: true },
@@ -701,14 +740,16 @@ export function buildBatchDetails(draft: LinkDraft, language: DetailLanguage): D
       'batch-plans',
       '画面计划',
       plans.map((plan) =>
-        entry(`第 ${plan.index + 1} 张`, [field('画面', truncate(plan.illustration, 140) || '未整理')], plan.textLines),
+        entry(
+          planRoleLabel(plan),
+          [field('画面', truncate(plan.illustration, 140) || '未整理')],
+          [...planStructureLines(plan.structure), ...plan.textLines],
+        ),
       ),
       { collapsible: true, defaultOpen: false },
     ),
     missing.length > 0
-      ? section('batch-missing', '缺失', [
-          entry(undefined, [field('序号', missing.map((index) => `第 ${index} 张`).join('、'))]),
-        ])
+      ? section('batch-missing', '缺失', [entry(undefined, [field('序号', missing.join('、'))])])
       : null,
   )
 }
