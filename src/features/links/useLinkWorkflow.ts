@@ -41,11 +41,13 @@ import {
   generateLinkImage,
   type ImagePlanDraft,
   type LinkImageLanguage,
+  optimizeLinkImagePrompt,
 } from '@/lib/link/generate'
 import { analyzeLinkText, isLinkLlmConfigured } from '@/lib/link/llm'
 import { coverStructureOf } from '@/lib/link/page-structure'
 import { coverPlanOf, layoutPlansForCoverMode, type PlanSeed, pagePlansOf, planRoleLabel } from '@/lib/link/plan-layout'
 import { isPlanComplete, resetPlanOutputs, selectPlanImageRecords } from '@/lib/link/plan-state'
+import { generateWithPolicyRetry, type LinkPromptOverrides } from '@/lib/link/policy-retry'
 import {
   type LinkProjectTarget,
   linkProjectKey,
@@ -54,6 +56,7 @@ import {
   projectKeyOfRecord,
   resolveLinkProjectTarget,
 } from '@/lib/link/project-key'
+import { cleanLinkSource, stripHashtags } from '@/lib/link/publish-spec'
 import { translateLinkContent } from '@/lib/link/translate'
 import {
   DEFAULT_GENERATION_CONFIG,
@@ -819,7 +822,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     }
   }
 
-  /** 生成一张图并校验署名；命中第三方署名时自动重试一次，第二次不带参考图。 */
+  /** 生成一张图并校验署名；内容政策 400 自动 AI 优化提示词重试，署名/文字校验失败自动重试并去掉参考图。 */
   const generateCheckedImage = async (input: {
     source: LinkSource
     plan: LinkImagePlan
@@ -838,22 +841,52 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     warning: string | null
   }> => {
     const terms = input.authorTerms ?? []
+    const language = input.language ?? 'zh'
+    const variant = input.variant ?? 'page'
+    const setRetryStatus = (message: string) => {
+      set(language === 'en' ? { enStatusMessage: message } : { statusMessage: message })
+    }
     let warning: string | null = null
     let attempt = 0
+    let promptOverrides: LinkPromptOverrides | undefined
     for (;;) {
-      const result = await generateLinkImage({
-        source: input.source,
-        plan: input.plan,
-        config: input.config,
-        language: input.language,
-        title: input.title,
-        authorTerms: terms,
-        variant: input.variant,
-        useReference: input.useReference,
-        // 重试时去掉参考图，避免继续复刻原图上的署名和水印。
-        referenceDataUrl: attempt === 0 ? input.referenceDataUrl : undefined,
+      const referenceEnabled =
+        attempt === 0 && (input.useReference ?? input.config.useReference) && Boolean(input.referenceDataUrl)
+      const result = await generateWithPolicyRetry({
+        hasReference: referenceEnabled,
+        initialOverrides: promptOverrides,
         signal: input.signal,
-        onPartial: input.onPartial,
+        onOptimized: (overrides) => {
+          promptOverrides = overrides
+        },
+        onStatus: setRetryStatus,
+        optimize: () =>
+          optimizeLinkImagePrompt({
+            sourceTitle: input.source.title,
+            planRole: input.plan.role,
+            language,
+            topic: input.title?.trim() || input.source.title || '',
+            illustration: input.plan.illustration,
+            styleNote: input.config.styleNote,
+            textLines: input.plan.textLines,
+            signal: input.signal,
+          }),
+        generate: (overrides, useReference) =>
+          generateLinkImage({
+            source: input.source,
+            plan: input.plan,
+            config: input.config,
+            language: input.language,
+            title: input.title,
+            authorTerms: terms,
+            variant,
+            useReference,
+            // 重试时去掉参考图，避免继续复刻原图上的署名和水印。
+            referenceDataUrl: attempt === 0 && useReference ? input.referenceDataUrl : undefined,
+            promptOverrides: overrides,
+            signal: input.signal,
+            onPartial: input.onPartial,
+          }),
       })
       const checked = await checkGeneratedImage({
         dataUrl: result.dataUrl,
@@ -875,7 +908,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         continue
       }
       // 封面不允许插画内出现标签/标注/漂浮数字；重试一次（第二次不带参考图）仍存在就失败。
-      const cover = (input.variant ?? 'page') === 'cover'
+      const cover = variant === 'cover'
       if (cover && checked.unexpected.length > 0) {
         if (attempt >= 1) {
           throw new AppError({
@@ -1128,11 +1161,16 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         authorId: source.authorId,
         texts: [source.title, source.caption, ...source.tags],
       })
-      const cleanSource: LinkSource = {
-        ...source,
+      const cleanedSource = cleanLinkSource({
         title: scrubAuthorText(source.title, initialTerms),
         caption: scrubAuthorText(source.caption, initialTerms),
         tags: source.tags.map((tag) => scrubAuthorText(tag, initialTerms)).filter(Boolean),
+      })
+      const cleanSource: LinkSource = {
+        ...source,
+        title: cleanedSource.title,
+        caption: cleanedSource.caption,
+        tags: cleanedSource.tags,
       }
       set((state) => ({
         draft: {
@@ -1637,8 +1675,16 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       // 已经解析过内容时不再去重 imageUrls，避免打乱 noteContent / imagePlan 的 index。
       const hasDerived = Boolean(current.noteContent) || current.imagePlan.length > 0 || current.enImagePlan.length > 0
       const imageUrls = hasDerived ? current.source.imageUrls.slice() : [...new Set(current.source.imageUrls)]
+      const cleaned = cleanLinkSource({
+        title: current.source.title,
+        caption: current.source.caption,
+        tags: current.source.tags,
+      })
       const source = {
         ...current.source,
+        title: cleaned.title,
+        caption: cleaned.caption,
+        tags: cleaned.tags,
         imageUrls,
         coverUrl: current.source.coverUrl || imageUrls[0] || '',
       }
@@ -2141,13 +2187,14 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       const mode = coverModeOf(current)
       const originalCoverPlan = coverPlanOf(current.imagePlan)
       const hasOriginalCover = mode === 'first-image-cover' || hasExternalCover(current.source)
-      let sourceLines = current.coverSource?.lines.length
+      const rawSourceLines = current.coverSource?.lines.length
         ? current.coverSource.lines
         : mode === 'first-image-cover'
           ? originalCoverPlan?.textLines.length
             ? originalCoverPlan.textLines
             : (current.noteContent?.images[0]?.textBlocks.map((block) => block.text) ?? [])
           : []
+      let sourceLines = rawSourceLines.map((line) => stripHashtags(line)).filter(Boolean)
       let sourceDescription =
         current.coverSource?.illustration ||
         (mode === 'first-image-cover'
@@ -2302,8 +2349,16 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       const selectedTitle = index === null ? null : Math.min(Math.max(0, Math.trunc(index)), brief.titles.length - 1)
       const title =
         selectedTitle === null
-          ? (current.source?.title ?? '').trim().slice(0, 40)
-          : (brief.titles[selectedTitle] ?? brief.titles[0] ?? '')
+          ? Array.from(
+              cleanLinkSource({
+                title: current.source?.title ?? '',
+                caption: current.source?.caption ?? '',
+                tags: current.source?.tags,
+              }).title,
+            )
+              .slice(0, 20)
+              .join('')
+          : stripHashtags(brief.titles[selectedTitle] ?? brief.titles[0] ?? '').trim()
       const lines = brief.coverLines.slice()
       const titleIndex = lines.findIndex((line) => line.role === 'title')
       const currentTitleLine = titleIndex >= 0 ? lines[titleIndex] : undefined
@@ -2621,12 +2676,14 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           ? [{ role: 'title' as const, text: title, fromSource: false }, ...brief.coverLines]
           : brief.coverLines
       const textLines = lines
-        .map((line) => line.text.trim())
+        .map((line) => stripHashtags(line.text).trim())
         .filter((line) => line && !isNoiseCoverLine(line))
         .slice(0, 4)
       if (textLines.length === 0) {
-        const fallback = brief.coverLine && !isNoiseCoverLine(brief.coverLine) ? brief.coverLine : title
-        if (fallback) textLines.push(fallback)
+        const fallback = stripHashtags(
+          brief.coverLine && !isNoiseCoverLine(brief.coverLine) ? brief.coverLine : title,
+        ).trim()
+        if (fallback && !isNoiseCoverLine(fallback)) textLines.push(fallback)
       }
       const mode = coverModeOf(current)
       const basePlans = current.imagePlan.length > 0 ? current.imagePlan : plansFromNoteContent(current)

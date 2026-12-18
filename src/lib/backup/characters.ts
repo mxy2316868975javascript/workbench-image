@@ -7,6 +7,7 @@ import {
   remapCharacterAssetImages,
   sanitizeCard,
 } from '@/lib/characters'
+import { localDateIso } from '@/lib/date-time'
 import { getDB } from '@/lib/db/core'
 import { buildZip, downloadBlob, type ZipEntry } from '@/lib/zip'
 
@@ -73,7 +74,7 @@ export async function exportCharacterLibrary(): Promise<void> {
     cards: manifestCards,
   }
   entries.push({ path: 'manifest.json', data: JSON.stringify(manifest, null, 2) })
-  downloadBlob(buildZip(entries), `characters-${new Date().toISOString().slice(0, 10)}.zip`)
+  downloadBlob(buildZip(entries), `characters-${localDateIso()}.zip`)
 }
 
 export async function importCharacterLibrary(file: Blob): Promise<number> {

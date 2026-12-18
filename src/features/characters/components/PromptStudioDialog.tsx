@@ -13,6 +13,7 @@ import {
   SHOT_NEGATIVE_MAX_LENGTH,
   SHOT_PROMPT_MAX_LENGTH,
 } from '@/lib/characters'
+import { localDateIso } from '@/lib/date-time'
 import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
 import { messageOf } from '@/lib/errors'
 import { blobToDataUrl } from '@/lib/image-data'
@@ -56,7 +57,7 @@ function parseSeed(value: string): number | null {
 
 function downloadName(result: ShotResult): string {
   const ext = result.prepared.mime.includes('png') ? 'png' : result.prepared.mime.includes('jpeg') ? 'jpg' : 'webp'
-  return `ip-avatar-${new Date().toISOString().slice(0, 10)}.${ext}`
+  return `ip-avatar-${localDateIso()}.${ext}`
 }
 
 export function PromptStudioDialog({ onClose, onSave, onSaved }: PromptStudioDialogProps) {

@@ -109,6 +109,7 @@ test('旧计划缺少角色字段时按首张封面补齐角色与原图下标',
     },
   })
   assert.ok(record)
+  assert.equal(record.draft.generationConfig.size, '1080x1440')
   assert.deepEqual(
     record.draft.imagePlan.map((plan) => [plan.index, plan.role, plan.sourceIndex]),
     [
@@ -116,4 +117,84 @@ test('旧计划缺少角色字段时按首张封面补齐角色与原图下标',
       [1, 'page', 1],
     ],
   )
+})
+
+test('旧默认 1024x1536 尺寸迁移到小红书 3:4，并清空旧样图状态', () => {
+  const migrated = sanitizeLinkProject({
+    id: 'p4',
+    draft: {
+      id: 'p4',
+      generationConfig: { size: '1024x1536' },
+      sampleVersion: 'old-v1',
+      confirmedSampleVersion: 'old-v1',
+      imagePlan: [{ index: 0, role: 'cover', sourceIndex: 0, status: 'sample', imageId: 'old-img' }],
+    },
+  })
+  assert.equal(migrated?.draft.generationConfig.size, '1080x1440')
+  assert.equal(migrated?.draft.sampleVersion, '')
+  assert.equal(migrated?.draft.confirmedSampleVersion, '')
+  assert.equal(migrated?.draft.imagePlan[0].status, 'idle')
+  assert.equal(migrated?.draft.imagePlan[0].imageId, null)
+  assert.ok(migrated?.draft.warnings.some((item) => item.includes('小红书 3:4')))
+  const custom = sanitizeLinkProject({
+    id: 'p5',
+    draft: { id: 'p5', generationConfig: { size: '1536x1024' } },
+  })
+  assert.equal(custom?.draft.generationConfig.size, '1536x1024')
+})
+
+test('旧草稿的标题与正文话题会清洗并合并进标签', () => {
+  const record = sanitizeLinkProject({
+    id: 'p6',
+    schemaVersion: 2,
+    draft: {
+      id: 'p6',
+      source: {
+        platform: 'xhs',
+        url: 'https://xhslink.com/o/1',
+        resolvedUrl: 'https://www.xiaohongshu.com/explore/1',
+        contentId: '1',
+        title: '第4集 | 500个生活冷知识第四集。#冷知识 #冷知识科普 #科普 #图解万物',
+        author: '作者',
+        authorId: '',
+        publishedAt: '',
+        stats: { likes: null, collects: null, comments: null, shares: null },
+        tags: ['#冷知识', '冷知识科普'],
+        caption: '正文第一段 #科普\n第二段',
+        imageUrls: ['https://img/1.webp'],
+        coverUrl: '',
+        videoUrl: '',
+      },
+      coverBrief: {
+        titles: ['第4集 | 500个生活冷知识第四集。#冷知识 #冷知识科普 #科普 #图解万物'],
+        coverLine: '标题 #科普',
+        coverLines: [
+          { role: 'title', text: '标题 #科普', fromSource: false },
+          { role: 'badge', text: '#冷知识', fromSource: false },
+        ],
+        coverVisual: '画面',
+        hook: '开头 #冷知识',
+        caption: ['正文 #科普', '第二段'],
+        cta: '关注 #图解万物',
+        tags: ['#冷知识', '冷知识科普'],
+        selectedTitle: 0,
+      },
+    },
+  })
+  assert.ok(record)
+  assert.equal(record.draft.source?.title, '第4集 | 500个生活冷知识第四集。')
+  assert.equal(record.draft.source?.caption, '正文第一段\n第二段')
+  assert.deepEqual(record.draft.source?.tags, ['冷知识', '冷知识科普', '科普', '图解万物'])
+  const brief = record.draft.coverBrief
+  assert.ok(brief)
+  assert.deepEqual(brief.titles, ['第4集 | 500个生活冷知识第四集。'])
+  assert.equal(brief.coverLine, '标题')
+  assert.deepEqual(
+    brief.coverLines.map((line) => line.text),
+    ['标题'],
+  )
+  assert.equal(brief.hook, '开头')
+  assert.deepEqual(brief.caption, ['正文', '第二段'])
+  assert.equal(brief.cta, '关注')
+  assert.deepEqual(brief.tags, ['冷知识', '冷知识科普', '科普', '图解万物'])
 })

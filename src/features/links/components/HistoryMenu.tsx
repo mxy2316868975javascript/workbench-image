@@ -1,6 +1,7 @@
 import { Check, History, Pencil, Trash2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, EmptyState, IconButton, Input, Modal } from '@/components/ui'
+import { formatShortDateTime } from '@/lib/date-time'
 import type { LinkProjectRecord } from '@/lib/db/types'
 import { platformLabel } from '@/lib/link/types'
 import { useAppStore } from '@/store/appStore'
@@ -155,12 +156,7 @@ export function HistoryMenu({
 
           {history.map((record) => {
             const images = record.draft.source?.imageUrls.length ?? 0
-            const updated = new Date(record.updatedAt).toLocaleString('zh-CN', {
-              month: '2-digit',
-              day: '2-digit',
-              hour: '2-digit',
-              minute: '2-digit',
-            })
+            const updated = formatShortDateTime(record.updatedAt)
             const isEditing = editingId === record.id
             const isPendingDelete = pendingDeleteId === record.id
             return (

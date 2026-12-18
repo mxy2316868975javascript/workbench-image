@@ -51,7 +51,7 @@ test('空库直接返回全部表，且不创建空事务', () => {
   assert.equal(gaps.includes('settings'), true)
   assert.equal(gaps.includes('linkProjects'), true)
   assert.equal(gaps.includes('drawGenerations'), false)
-  assert.equal(gaps.length, 8)
+  assert.equal(gaps.length, 6)
 })
 
 test('识别下线模块遗留的对象表', () => {
@@ -82,6 +82,11 @@ test('识别 v12 下线的漫画与创作表', () => {
 test('识别 v13 下线的生成历史表', () => {
   const { db } = fakeDb({ generationHistory: ['by-project'], characters: [] })
   assert.deepEqual(listRemovedStores(db), ['generationHistory'])
+})
+
+test('识别 v15 下线的内容增长表', () => {
+  const { db } = fakeDb({ growthProjects: ['by-updated'], growthImages: ['by-project'], characters: [] })
+  assert.deepEqual(listRemovedStores(db), ['growthProjects', 'growthImages'])
 })
 
 test('识别已下线的旧索引', () => {

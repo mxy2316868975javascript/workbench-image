@@ -112,12 +112,72 @@ test('rejects a brief without titles', () => {
   assert.throws(() => parseCoverBrief(JSON.stringify({ titles: [] })), /封面标题/)
 })
 
+test('rejects overlong title candidates and keeps up to 10 tags', () => {
+  const base = {
+    titles: ['一二三四五六七八九十一二三四五六七八九十超出'],
+    coverLines: [{ role: 'title', text: '标题' }],
+    coverVisual: '画面',
+    hook: '钩子',
+    caption: ['正文'],
+    cta: '结尾',
+    tags: Array.from({ length: 12 }, (_, index) => `标签${index}`),
+  }
+  assert.throws(() => parseCoverBrief(JSON.stringify(base)), /超过 20/)
+  const parsed = parseCoverBrief(JSON.stringify({ ...base, titles: ['正常标题'] }))
+  assert.equal(parsed.tags.length, 10)
+})
+
+test('editing title line clamps to 20 characters', () => {
+  const brief = parseCoverBrief(
+    JSON.stringify({
+      titles: ['正常标题'],
+      coverLines: [{ role: 'title', text: '正常标题' }],
+      coverVisual: '画面',
+      hook: '钩子',
+      caption: ['正文'],
+      cta: '结尾',
+      tags: ['标签'],
+    }),
+  )
+  const edited = editCoverLine(brief, 0, '一二三四五六七八九十一二三四五六七八九十超出')
+  assert.equal(Array.from(edited.coverLines[0].text).length, 20)
+  assert.equal(Array.from(edited.titles[0]).length, 20)
+})
+
 test('rejects a truncated brief so the model call can retry', () => {
   const partial = JSON.stringify({
     titles: ['标题一', '标题二'],
     coverLines: [{ role: 'title', text: '标题一' }],
   })
   assert.throws(() => parseCoverBrief(partial), /封面建议不完整/)
+})
+
+test('strips hashtags from cover titles and moves them into tags', () => {
+  const brief = parseCoverBrief(
+    JSON.stringify({
+      titles: ['第4集 | 500个生活冷知识第四集。#冷知识 #冷知识科普 #科普 #图解万物'],
+      coverLine: '#冷知识',
+      coverLines: [
+        { role: 'title', text: '第4集 | 500个生活冷知识第四集。 #冷知识' },
+        { role: 'series', text: '500个生活冷知识 #科普' },
+      ],
+      coverVisual: '画面',
+      hook: '开头 #冷知识',
+      caption: ['正文 #科普', '第二段'],
+      cta: '关注 #图解万物',
+      tags: ['#冷知识', '冷知识科普'],
+    }),
+  )
+  assert.deepEqual(brief.titles, ['第4集 | 500个生活冷知识第四集。'])
+  assert.ok(!brief.hook.includes('#'))
+  assert.deepEqual(brief.caption, ['正文', '第二段'])
+  assert.ok(!brief.cta.includes('#'))
+  assert.deepEqual(brief.tags, ['冷知识', '冷知识科普', '科普', '图解万物'])
+  assert.deepEqual(
+    brief.coverLines.map((line) => line.text),
+    ['500个生活冷知识'],
+  )
+  assert.equal(coverLineTitleOf(null, '第4集 | 500个生活冷知识第四集。#冷知识'), '第4集 | 500个生活冷知识第四集。')
 })
 
 test('drops hashtag metadata lines and repeated title lines from cover text', () => {

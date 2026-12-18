@@ -4,6 +4,7 @@ import { useImageViewer } from '@/components/image-viewer'
 import { Button, EmptyState, Modal } from '@/components/ui'
 import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/cn'
+import { formatDateOnly } from '@/lib/date-time'
 import { messageOf } from '@/lib/errors'
 import type { LinkImageLanguage } from '@/lib/link/generate'
 import { buildDelivery, buildJsonFromDelivery, buildMarkdownFromDelivery } from '@/lib/link/preview'
@@ -113,18 +114,21 @@ export function ResultPreviewModal({
         .map((plan): LinkImageItem | null => {
           const src = currentGenerated[plan.index]
           const label = previewGeneratedLabel(plan, language)
+          const deliveryImage = delivery.images.find((item) => item.index === plan.index)
           return src
             ? {
                 id: `preview-generated-${plan.index}`,
                 src,
                 label,
                 alt: label,
-                downloadName: `${language === 'en' ? 'generated-en' : 'generated'}-${plan.index + 1}.png`,
+                downloadName:
+                  deliveryImage?.generated ??
+                  `${language === 'en' ? 'generated-en' : 'generated'}-${plan.index + 1}.png`,
               }
             : null
         })
         .filter((item): item is LinkImageItem => item !== null),
-    [currentPlans, currentGenerated, language],
+    [currentPlans, currentGenerated, delivery.images, language],
   )
 
   const openSource = (planIndex: number) => {
@@ -241,8 +245,9 @@ export function ResultPreviewModal({
             导出 ZIP
           </Button>
           <span className="text-[10px] text-ink-3">
-            {delivery.paragraphs.length} 段正文 · {delivery.images.length} 张输出 ·{' '}
-            {Object.keys(currentGenerated).length} 张{language === 'en' ? '英文图' : '生成图'}
+            {delivery.paragraphs.length} 段正文 · 标题 {delivery.publish.counts.title}/20 · 正文{' '}
+            {delivery.publish.counts.bodyWithTags}/1000 · 标签 {delivery.publish.counts.tags}/10 · 图片{' '}
+            {delivery.publish.counts.images}/18
           </span>
         </div>
 
@@ -265,15 +270,17 @@ export function ResultPreviewModal({
         {tab === 'delivery' ? (
           <div className="space-y-3">
             <div className="rounded-lg border border-line bg-subtle/25 px-3 py-2">
-              <h3 className="text-[13px] font-semibold text-ink">{delivery.title || '未命名内容'}</h3>
+              <h3 className="text-[13px] font-semibold text-ink">{delivery.publish.title || '未命名内容'}</h3>
               <p className="mt-1 text-[10px] text-ink-3">
                 {delivery.platform}
                 {delivery.author ? ` · ${delivery.author}` : ''}
-                {delivery.publishedAt ? ` · ${new Date(delivery.publishedAt).toLocaleDateString('zh-CN')}` : ''}
+                {delivery.publishedAt ? ` · ${formatDateOnly(delivery.publishedAt)}` : ''}
+                {' · '}
+                标题 {delivery.publish.counts.title}/20 字
               </p>
-              {delivery.tags.length > 0 ? (
+              {delivery.publish.tagsLine ? (
                 <div className="mt-1.5 flex flex-wrap gap-1">
-                  {delivery.tags.map((tag) => (
+                  {delivery.publish.tags.map((tag) => (
                     <span key={tag} className="rounded-md bg-subtle/70 px-1.5 py-0.5 text-[9px] text-ink-2">
                       #{tag}
                     </span>
@@ -293,24 +300,37 @@ export function ResultPreviewModal({
               </div>
             ) : null}
 
-            {delivery.hook || delivery.paragraphs.length > 0 ? (
+            {delivery.publish.bodyWithTags ? (
               <section className="space-y-1.5">
-                <h4 className="text-[11px] font-semibold text-ink">正文</h4>
-                {delivery.hook ? (
-                  <p className="whitespace-pre-wrap text-[11px] font-medium leading-5 text-ink">{delivery.hook}</p>
-                ) : null}
-                {delivery.paragraphs.map((paragraph) => (
-                  <p key={paragraph} className="whitespace-pre-wrap text-[11px] leading-5 text-ink-2">
-                    {paragraph}
-                  </p>
-                ))}
-                {delivery.cta ? (
-                  <p className="whitespace-pre-wrap text-[11px] leading-5 text-ink-3">{delivery.cta}</p>
-                ) : null}
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-[11px] font-semibold text-ink">发布正文（含话题）</h4>
+                  <span
+                    className={cn(
+                      'text-[9px] tabular-nums',
+                      delivery.publish.counts.bodyWithTags > 1000 ? 'text-warn' : 'text-ink-3',
+                    )}
+                  >
+                    {delivery.publish.counts.bodyWithTags}/1000 字
+                  </span>
+                </div>
+                <p className="whitespace-pre-wrap rounded-md border border-line bg-panel px-2.5 py-2 text-[11px] leading-5 text-ink-2">
+                  {delivery.publish.bodyWithTags}
+                </p>
               </section>
             ) : null}
 
             {language === 'zh' && draft.analysis ? <AnalysisPanels analysis={draft.analysis} /> : null}
+
+            {delivery.publish.warnings.length > 0 || delivery.publish.errors.length > 0 ? (
+              <div className="space-y-1 rounded-lg border border-warn/30 bg-warn-soft/50 px-2.5 py-2 text-[10px] leading-4 text-warn">
+                {delivery.publish.errors.map((error) => (
+                  <p key={error}>错误：{error}</p>
+                ))}
+                {delivery.publish.warnings.map((warning) => (
+                  <p key={warning}>提示：{warning}</p>
+                ))}
+              </div>
+            ) : null}
 
             {delivery.warnings.length > 0 ? (
               <div className="rounded-lg border border-warn/30 bg-warn-soft/50 px-2.5 py-2 text-[10px] leading-4 text-warn">
@@ -320,25 +340,49 @@ export function ResultPreviewModal({
               </div>
             ) : null}
 
-            <div className="flex justify-end gap-1.5">
+            <div className="flex flex-wrap justify-end gap-1.5">
               <Button
                 size="sm"
                 variant="secondary"
                 leftIcon={copyIcon('title')}
-                onClick={() => void copy('title', delivery.title, '标题')}
+                onClick={() => void copy('title', delivery.publish.title, '标题')}
               >
                 {copied === 'title' ? '已复制标题' : '复制标题'}
               </Button>
-              {delivery.tags.length > 0 ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={copyIcon('body')}
+                disabled={!delivery.publish.bodyWithTags}
+                onClick={() => void copy('body', delivery.publish.bodyWithTags, '正文')}
+              >
+                {copied === 'body' ? '已复制正文' : '复制正文'}
+              </Button>
+              {delivery.publish.tagsLine ? (
                 <Button
                   size="sm"
                   variant="secondary"
                   leftIcon={copyIcon('tags')}
-                  onClick={() => void copy('tags', delivery.tags.map((tag) => `#${tag}`).join(' '), '标签')}
+                  onClick={() => void copy('tags', delivery.publish.tagsLine, '标签')}
                 >
                   {copied === 'tags' ? '已复制标签' : '复制标签'}
                 </Button>
               ) : null}
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={copyIcon('publish')}
+                disabled={!delivery.publish.title && !delivery.publish.bodyWithTags}
+                onClick={() =>
+                  void copy(
+                    'publish',
+                    [delivery.publish.title, delivery.publish.bodyWithTags].filter(Boolean).join('\n\n'),
+                    '发布文案',
+                  )
+                }
+              >
+                {copied === 'publish' ? '已复制发布文案' : '复制发布文案'}
+              </Button>
               <Button
                 size="sm"
                 variant="secondary"
@@ -417,7 +461,10 @@ export function ResultPreviewModal({
                               <span>{generatedLabel}</span>
                               <a
                                 href={currentGenerated[plan.index]}
-                                download={`${language === 'en' ? 'generated-en' : 'link'}-${draft.id}-${plan.index + 1}.png`}
+                                download={
+                                  delivery.images.find((item) => item.index === plan.index)?.generated ??
+                                  `${language === 'en' ? 'generated-en' : 'link'}-${draft.id}-${plan.index + 1}.png`
+                                }
                                 className="text-accent hover:underline"
                               >
                                 下载

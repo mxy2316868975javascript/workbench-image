@@ -1,4 +1,5 @@
 import { AppError, messageOf } from './errors'
+import { cleanLinkSource } from './link/publish-spec'
 
 export interface XhsNote {
   url: string
@@ -29,14 +30,21 @@ function parseNote(payload: unknown): XhsNote {
     ? payload.images.filter((item): item is string => typeof item === 'string' && item.startsWith('data:image/'))
     : []
 
+  const rawTags = Array.isArray(payload.tags)
+    ? payload.tags.filter((item): item is string => typeof item === 'string').slice(0, 12)
+    : []
+  const cleaned = cleanLinkSource({
+    title: readString(payload.title, 200),
+    caption: readString(payload.desc, 3000),
+    tags: rawTags,
+  })
+
   const note: XhsNote = {
     url: readString(payload.url, 800),
-    title: readString(payload.title, 200),
-    desc: readString(payload.desc, 3000),
+    title: cleaned.title,
+    desc: cleaned.caption,
     author: readString(payload.author, 80),
-    tags: Array.isArray(payload.tags)
-      ? payload.tags.filter((item): item is string => typeof item === 'string').slice(0, 12)
-      : [],
+    tags: cleaned.tags,
     images: images.slice(0, 18),
   }
 

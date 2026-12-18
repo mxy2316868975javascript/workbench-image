@@ -6,8 +6,10 @@ import { Elapsed } from '@/components/workflow/Elapsed'
 import { SubstepTimeline } from '@/components/workflow/SubstepTimeline'
 import { WorkflowInspectorHeader } from '@/components/workflow/WorkflowInspectorHeader'
 import { WorkflowInspectorSection } from '@/components/workflow/WorkflowInspectorSection'
+import { formatDateTime } from '@/lib/date-time'
 import type { LinkImageLanguage } from '@/lib/link/generate'
 import { coverPlanOf, planRoleLabel } from '@/lib/link/plan-layout'
+import { LINK_STYLE_PRESETS, stylePresetOf } from '@/lib/link/style-presets'
 import type { GenerationConfig, LinkCoverMode, LinkDraft, LinkHealth } from '@/lib/link/types'
 import { platformLabel } from '@/lib/link/types'
 import { AnalysisPanels } from '../components/AnalysisPanels'
@@ -135,6 +137,7 @@ export const LinkInspector = memo(function LinkInspector({
   const generatedPartialEn = useLinkWorkflow((state) => state.generatedPartialEn)
   const hasImageCache = images.some(Boolean)
   const node = nodes.find((item) => item.id === nodeId) ?? nodes[0]
+  const activeStyleId = stylePresetOf(generationConfig.styleNote)?.id ?? null
   const language: LinkImageLanguage =
     nodeId === 'en-sample' || nodeId === 'en-batch' || nodeId === 'en-preview' || nodeId === 'translate' ? 'en' : 'zh'
   const english = language === 'en'
@@ -604,10 +607,16 @@ export const LinkInspector = memo(function LinkInspector({
                     <span className="w-12 shrink-0 text-[9px] text-ink-3">{lineLabels[line.role] ?? '其他'}</span>
                     <input
                       value={line.text}
+                      maxLength={line.role === 'title' ? 20 : 40}
                       onChange={(event) => onUpdateCoverLine(index, event.target.value)}
                       placeholder="这一行要画的文字"
                       className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
                     />
+                    {line.role === 'title' ? (
+                      <span className="w-10 shrink-0 text-right text-[9px] tabular-nums text-ink-3">
+                        {Array.from(line.text).length}/20
+                      </span>
+                    ) : null}
                     {line.role === 'title' ? null : (
                       <button
                         type="button"
@@ -705,6 +714,9 @@ export const LinkInspector = memo(function LinkInspector({
         return (
           <div className="space-y-4">
             <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
+              <p className="text-[9px] leading-4 text-ink-3">
+                发布规格：小红书 3:4（1080×1440），生成图会自动裁切规范；旧规格图片需要重新生成。
+              </p>
               <label className="flex items-center gap-2 text-[10px] text-ink-2">
                 <input
                   type="checkbox"
@@ -721,12 +733,38 @@ export const LinkInspector = memo(function LinkInspector({
                 />
                 封面参考原图（只参考主体，重新构图）
               </label>
+              <div className="space-y-1">
+                <p className="text-[9px] leading-4 text-ink-3">画风预设（写入下方画风补充，可继续修改）</p>
+                <div className="flex flex-wrap gap-1">
+                  {LINK_STYLE_PRESETS.map((preset) => {
+                    const active = activeStyleId === preset.id
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onUpdateConfig({ styleNote: preset.styleNote })}
+                        className={
+                          active
+                            ? 'rounded-md border border-accent/60 bg-accent-soft/40 px-2 py-0.5 text-[10px] text-ink'
+                            : 'rounded-md border border-line bg-panel-soft px-2 py-0.5 text-[10px] text-ink-2 hover:border-accent/40'
+                        }
+                      >
+                        {preset.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
               <input
                 value={generationConfig.styleNote}
                 onChange={(event) => onUpdateConfig({ styleNote: event.target.value })}
-                placeholder="画风补充，例如：手绘插画、牛皮纸底色"
+                placeholder="画风补充，可直接选择上方预设或自定义"
                 className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
               />
+              <p className="text-[9px] leading-4 text-ink-3">
+                画风以此处为准；原图画风影响明显时，可关闭“参考原图”。修改后会重置样图确认。
+              </p>
               <input
                 value={generationConfig.signature}
                 onChange={(event) => onUpdateConfig({ signature: event.target.value })}
@@ -1008,7 +1046,7 @@ export const LinkInspector = memo(function LinkInspector({
             {(english ? draft.enPreviewedAt : draft.previewedAt) ? (
               <p className="text-[9px] text-ink-3">
                 上次打开：
-                {new Date(english ? draft.enPreviewedAt : draft.previewedAt).toLocaleString('zh-CN')}
+                {formatDateTime(english ? draft.enPreviewedAt : draft.previewedAt)}
               </p>
             ) : null}
             <DetailSections sections={sections} />

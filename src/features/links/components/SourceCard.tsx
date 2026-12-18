@@ -1,6 +1,8 @@
 import { ExternalLink, Play } from 'lucide-react'
 import { useImageViewer } from '@/components/image-viewer'
 import { Badge } from '@/components/ui'
+import { formatDateOnly } from '@/lib/date-time'
+import { cleanLinkSource } from '@/lib/link/publish-spec'
 import type { LinkSource } from '@/lib/link/types'
 import { platformLabel } from '@/lib/link/types'
 
@@ -8,15 +10,12 @@ function displayNumber(value: number | null): string {
   return value === null ? '—' : new Intl.NumberFormat('zh-CN').format(value)
 }
 
-function displayDate(value: string): string {
-  if (!value) return ''
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
-}
-
 export function SourceCard({ source }: { source: LinkSource }) {
   const viewer = useImageViewer()
+  const cleaned = cleanLinkSource({ title: source.title, caption: source.caption, tags: source.tags })
+  const title = cleaned.title
+  const caption = cleaned.caption
+  const tags = cleaned.tags
   const stats = [
     { label: '赞', value: source.stats.likes },
     { label: '收藏', value: source.stats.collects },
@@ -30,10 +29,10 @@ export function SourceCard({ source }: { source: LinkSource }) {
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge tone="accent">{platformLabel(source.platform)}</Badge>
           {source.publishedAt ? (
-            <span className="text-[10px] text-ink-3">{displayDate(source.publishedAt)}</span>
+            <span className="text-[10px] text-ink-3">{formatDateOnly(source.publishedAt)}</span>
           ) : null}
         </div>
-        <h3 className="text-[15px] font-semibold leading-5 text-ink">{source.title || '未命名内容'}</h3>
+        <h3 className="text-[15px] font-semibold leading-5 text-ink">{title || '未命名内容'}</h3>
         <p className="text-[11px] text-ink-2">{source.author || '未知作者'}</p>
       </div>
 
@@ -46,9 +45,9 @@ export function SourceCard({ source }: { source: LinkSource }) {
         ))}
       </div>
 
-      {source.tags.length > 0 ? (
+      {tags.length > 0 ? (
         <div className="flex flex-wrap gap-1">
-          {source.tags.map((tag) => (
+          {tags.map((tag) => (
             <span key={tag} className="rounded-md bg-subtle/70 px-1.5 py-0.5 text-[10px] text-ink-3">
               #{tag}
             </span>
@@ -56,9 +55,7 @@ export function SourceCard({ source }: { source: LinkSource }) {
         </div>
       ) : null}
 
-      {source.caption ? (
-        <p className="line-clamp-6 whitespace-pre-wrap text-[11px] leading-5 text-ink-2">{source.caption}</p>
-      ) : null}
+      {caption ? <p className="line-clamp-6 whitespace-pre-wrap text-[11px] leading-5 text-ink-2">{caption}</p> : null}
 
       {source.imageUrls.length > 0 ? (
         <div className="grid grid-cols-3 gap-1.5">

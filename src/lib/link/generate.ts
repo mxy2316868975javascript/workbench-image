@@ -1,49 +1,27 @@
 /** 链接拆解再生成：把逐图 OCR 整理成画面描述，再调用图片模型逐图生成。 */
 import { ENDPOINTS } from '../endpoints.ts'
 import { AppError } from '../errors.ts'
+import { normalizeImageDataUrlToSize } from '../image-data.ts'
 import type { NoteImageContent } from '../noteContent.ts'
 import type { ChatContentPart, ChatMessage } from '../openai'
 import { extractJson } from '../openai/extract-json.ts'
 import { imageToDataUrl, streamImage } from '../openai/images.ts'
 import { type ChatJsonProgress, chatJson } from '../openai/json.ts'
-import { stripAuthorLines } from './author-filter.ts'
-import { isNoiseCoverLine, parseCoverBrief } from './cover-brief.ts'
-import { formatStructureLock, parsePageContent } from './page-structure.ts'
+import { parseCoverBrief } from './cover-brief.ts'
+import { buildLinkImagePrompt, type LinkImageLanguage, surfaceVariationHint } from './image-prompt.ts'
+import { parsePageContent } from './page-structure.ts'
+import { type LinkPromptOverrides, type OptimizedLinkPrompt, parseOptimizedLinkPrompt } from './policy-retry.ts'
+import { cleanLinkSource, stripHashtags, XHS_PUBLISH_SPEC } from './publish-spec.ts'
 import type { GenerationConfig, LinkCoverBrief, LinkImagePlan, LinkPageStructure, LinkSource } from './types'
 
-export type LinkImageLanguage = 'zh' | 'en'
+export type { LinkImageLanguage } from './image-prompt.ts'
+export { drawableImageLines } from './image-prompt.ts'
 
 export interface ImagePlanDraft {
   index: number
   illustration: string
   textLines: string[]
   structure: LinkPageStructure
-}
-
-const COVER_VARIATION_HINTS = [
-  '近景构图：拉近主体，简化背景，换一个不同于原图的视角',
-  '中景构图：把主体放进新的生活化场景，增加新道具和前后景层次',
-  '斜俯视或广角构图：突出环境空间，主体用新动作和站位',
-  '低角度仰视构图：强化主体气势，换新背景和光影方向',
-  '对角线构图：主体偏一侧留出文字区，加入新的环境元素和小装饰',
-  '特写加局部场景构图：聚焦一个动作或细节，背景用新色块或新纹样',
-]
-
-const PAGE_SURFACE_HINTS = [
-  '背景细节：换一组与原图不同的环境元素和小道具，分格和文字位置不变',
-  '配色：换一套协调的主色、辅色和光影氛围，版式不动',
-  '材质：把纸张、笔触和纹理换成另一种质感，构图不动',
-  '角色细节：调整表情、小动作或配饰细节，保持每格位置和朝向不变',
-  '装饰：增加少量呼应主题的装饰纹样和前后景层次，不新增分格',
-  '光线：改变光源方向和冷暖氛围，保持文字区和主体分配不变',
-]
-
-function coverVariationHint(index: number): string {
-  return COVER_VARIATION_HINTS[index % COVER_VARIATION_HINTS.length] ?? ''
-}
-
-function surfaceVariationHint(index: number): string {
-  return PAGE_SURFACE_HINTS[index % PAGE_SURFACE_HINTS.length] ?? ''
 }
 
 function imageDigest(image: NoteImageContent): string {
@@ -187,21 +165,22 @@ const COVER_SYSTEM_PROMPT = `你在给小红书图文笔记做发布前的封面
   "hook": "正文第一句",
   "caption": ["正文第一段", "正文第二段"],
   "cta": "结尾引导",
-  "tags": ["五个发布标签"]
+  "tags": ["5-10 个发布标签"]
 }
 规则：
-- titles 每条不超过 20 个汉字，必须落在「真实素材」里的一条事实上：可以原样引用，也可以围绕该事实提问；不许引入素材没有的数字、人物、结论。
+- titles 每条不超过 20 个汉字，是小红书发布标题，必须落在「真实素材」里的一条事实上：可以原样引用，也可以围绕该事实提问；不许引入素材没有的数字、人物、结论。
 - 三条标题必须围绕同一个核心事实或主张，只换说法、语气或切入点；不要分别写三条互不相关的事实，否则选中任意一条都会和正文、封面脱节。素材不足时直接用该事实原句，不要硬凑清单或编造数字。
 - titles 里的数字只能来自素材或「本期条数」；没给就不要写「N个/N条/第N条」。
-- coverLines 是真正画进封面的行，2-4 行，每行不超过 24 字，顺序就是从上到下的版式顺序。
+- coverLines 是真正画进封面的行，2-4 行，每行不超过 24 字，顺序就是从上到下的版式顺序；role=title 的主标题行不超过 20 字并与候选标题保持同一主张。
 - coverLines 里 title 只放与候选标题同一主张的主标题，**不要写「N条」**；badge 只写期数（第X集/第X期），**不要写本期条数**，条数由系统从正文统计后补充。
 - 原封面已有的系列名、期数、副标题必须原样保留，只允许重写 role 为 title 的那一行；不许删掉原封面上的信息。
 - 系列名只写一行，不要中英文各写一遍；英文副标放 subtitle。
 - coverVisual 是封面插画的新画面方案，不是原封面复述：保留原封面的 3-6 个核心主体（角色或物品），但必须重新设计构图、镜头、场景、背景、配色和装饰元素，不能沿用原封面的分镜、版式或背景；要明确写出新的画面安排，必须给出且不能为空，不要只写一个主体，不要写文字。
 - hook 是一句让人继续往下看的话，不超过 30 字。
-- caption 是 2-4 段可直接发布的正文：第一段承接标题的同一核心主张、不要重复 hook，中间段先把标题引用的事实展开讲清楚，再补充 1-2 条最反常识的相关事实，最后一段留一个可讨论的问题；总字数不超过 300 字，不编造原文没有的事实。
+- caption 是 2-4 段可直接发布的小红书正文：第一段承接标题的同一核心主张、不要重复 hook，中间段先把标题引用的事实展开讲清楚，再补充 1-2 条最反常识的相关事实，最后一段留一个可讨论的问题；总字数目标 500-800 字，连同 hook、cta 和话题标签合计不超过 1000 字，不编造原文没有的事实。
 - cta 是一句引导互动或看合集的话，不超过 20 字。
-- tags 共 5 个，按固定顺序输出：第 1 个是系列词（形如「50个反常识冷知识」，不带 #），第 2 个是泛词，第 3-5 个是长尾或场景词；不要重复、不要品牌名、不要蹭无关热词。
+- tags 共 5-10 个，按固定顺序输出：第 1 个是系列词（形如「50个反常识冷知识」，不带 #），第 2 个是泛词，其余是长尾或场景词；不要重复、不要品牌名、不要蹭无关热词。
+- titles、coverLines、hook、caption、cta 中绝对不能出现 # 或 ＃ 话题标签，标签只能放在 tags 字段；标题和封面行只保留正文标题文字，不要把话题拼在标题末尾。
 - 不要出现作者名、账号名、平台名，不要编造数据或事实。
 - 只输出 JSON，不要 Markdown 代码块或解释。`
 
@@ -228,18 +207,28 @@ export async function buildCoverBrief(input: {
     {
       type: 'text',
       text: [
-        `原标题：${input.source.title || '未提供'}`,
-        `标签：${input.source.tags.length > 0 ? input.source.tags.join('、') : '无'}`,
+        `原标题：${cleanLinkSource({ title: input.source.title, caption: input.source.caption, tags: input.source.tags }).title || '未提供'}`,
+        `标签：${cleanLinkSource({ title: input.source.title, caption: input.source.caption, tags: input.source.tags }).tags.join('、') || '无'}`,
         `摘要：${input.summary?.trim() || '无'}`,
         '原封面文字：',
-        (input.coverText ?? []).filter(Boolean).slice(0, 12).join('\n') || '无',
+        (input.coverText ?? [])
+          .map((line) => stripHashtags(line))
+          .filter(Boolean)
+          .slice(0, 12)
+          .join('\n') || '无',
         '原封面画面（仅供理解题材，不要照抄构图）：',
         input.coverDescription?.trim() || '无',
         `本期条数：${input.episodeCount ? `${input.episodeCount} 条（已从正文编号统计）` : '未统计，不要写具体条数或第N条'}`,
         '真实素材（标题只能基于这些事实）：',
-        (input.facts ?? []).length > 0 ? (input.facts ?? []).map((fact) => `- ${fact}`).join('\n') : '无',
+        (input.facts ?? []).length > 0
+          ? (input.facts ?? []).map((fact) => `- ${stripHashtags(fact)}`).join('\n')
+          : '无',
         '正文片段：',
-        (input.paragraphs ?? []).filter(Boolean).slice(0, 8).join('\n') || '无',
+        (input.paragraphs ?? [])
+          .map((line) => stripHashtags(line))
+          .filter(Boolean)
+          .slice(0, 8)
+          .join('\n') || '无',
       ].join('\n'),
     },
   ]
@@ -269,90 +258,73 @@ export async function buildCoverBrief(input: {
   return result.data
 }
 
-/** 旧草稿的计划里可能还残留话题标签/栏目行，生成和校对前统一剔除。 */
-export function drawableImageLines(lines: string[]): string[] {
-  return lines.filter((line) => line.trim() && !isNoiseCoverLine(line))
-}
+const OPTIMIZE_IMAGE_PROMPT_SYSTEM = `你是小红书图文生图提示词的安全改写助手。
+输入是当前生图模板中可能触发上游图片内容审核的字段。请在不改变原意、主体、构图、画风和语言的前提下，把措辞改成中性、客观、非血腥、非暴露、非惊悚、非医疗暗示的表达。
+硬性规则：
+- 只改写提供的 topic、illustration、styleNote 三个字段，输出 JSON：{"topic":"...","illustration":"...","styleNote":"..."}。
+- 保持输入语言，不要翻译成别的语言。
+- 不新增事实、人物、数字、品牌、平台名或作者名，不写 # 或 ＃ 话题标签。
+- 不要重写或输出图上必须出现的文字行；这些文字只用于理解题材，生成时仍会由程序逐字保留。
+- 如果内容本身明确违规、无法在不改变事实的前提下安全改写，就把对应字段清空。
+- 只输出 JSON，不要 Markdown 代码块或解释。`
 
-/** 拼单张图的生图提示词：画风 + 画面 + 要绘制的文字 + 署名。 */
-function buildLinkImagePrompt(
-  source: LinkSource,
-  plan: LinkImagePlan,
-  config: GenerationConfig,
-  language: LinkImageLanguage = 'zh',
-  title?: string,
-  authorTerms: string[] = [],
-  variant: 'page' | 'cover' = 'page',
-  referenceUsed = config.useReference,
-): string {
-  const lines = drawableImageLines(stripAuthorLines(plan.textLines, source.author, authorTerms))
-  const quoted = lines.map((line) => `「${line}」`).join('\n')
-  const english = language === 'en'
-  const topic = title?.trim() || source.title || (english ? 'illustrated note' : '生活科普')
-  const signature = config.signature.trim()
-  const signatureKey = signature.replace(/^@/, '').replace(/\s+/g, '').toLowerCase()
-  // 署名本身允许出现，其余账号和署名都进负面约束。
-  const banned = authorTerms
-    .map((term) => term.trim())
-    .filter((term) => term && term.replace(/^@/, '').replace(/\s+/g, '').toLowerCase() !== signatureKey)
-  const bannedLine =
-    banned.length > 0 ? `不要出现这些账号或署名：${banned.map((term) => `「${term}」`).join('、')}。` : ''
-  const signatureLine = signature
-    ? `署名：画面右下角固定绘制「${signature}」，字号小于正文，颜色低调；除这一行外不要出现任何账号、水印、logo、二维码。`
-    : '署名：不要绘制任何账号、作者署名、水印、logo、二维码。'
-  const cover = variant === 'cover'
-  const structureLock = cover ? '' : formatStructureLock(plan.structure)
-  const hasStructure = Boolean(structureLock)
-  return [
-    english
-      ? `竖版英文图文笔记${cover ? '封面' : '内容页'}，尺寸 ${config.size}，主题：${topic}。`
-      : `竖版中文图文笔记${cover ? '封面' : '内容页'}，尺寸 ${config.size}，主题：${topic}。`,
-    config.styleNote.trim() ? `画风：${config.styleNote.trim()}。` : '画风：干净的手绘插画，柔和配色，纸张质感。',
-    `画面：${plan.illustration ? plan.illustration.replace(/[。.]$/, '') : '根据下方文字内容绘制相关场景'}。`,
-    cover
-      ? '封面要求：保留原封面的 3-6 个核心主体，但必须重新组织画面——更换构图、镜头视角、场景背景、配色和装饰元素；主体 3-6 个，排布有层次，不要只画一个，也不能复刻原封面的版式或分镜。'
-      : '',
-    structureLock,
-    `画面上必须出现的文字共 ${lines.length} 行，逐行如下，每一行都必须出现且与给定内容完全一致：`,
-    quoted || '（本页无文字，只绘制插画）',
-    `文字规则：`,
-    english ? '- 全部使用英文，字形清晰完整。' : '- 全部使用简体中文，字形清晰完整。',
-    cover
-      ? `- 上面列出的 ${lines.length} 行文字必须全部画出，一行都不能少；按从上到下排成 ${lines.length} 行：第 1 行主标题最大，第 2 行副标题/系列次之，其余行（条数/期数）最小；单行过长时缩小字号，不要换行挤掉后面的行。`
-      : hasStructure
-        ? `- 上面列出的 ${lines.length} 行文字必须全部画出，一行都不能少；严格按版式结构锁指定的分格和文字位置排布，不要移动文字区、不要改变阅读顺序。`
-        : `- 上面列出的 ${lines.length} 行文字必须全部画出，一行都不能少；按给定顺序从上到下各占一行，第一行字号稍大，其余各行字号一致；单行过长时缩小字号，不要换行或合并。`,
-    '- 每一行必须逐字匹配，不要增加、删除、替换任何字，不要改写或缩写，不要把相邻两行合并成一行。',
-    '- 字体与配色要和插画风格统一：优先使用有设计感的手写体、圆体或柔和宋体标题字，不要生硬的默认纯黑粗黑体。',
-    '- 文字颜色从画面配色里取深棕、墨绿、深蓝或炭灰等协调深色，副标题和角标用同色系较浅色；避免纯黑，保持足够对比度，可加轻微描边、底纹或小色块让文字融进画面，不要厚重投影。',
-    cover
-      ? '- 画面里只允许出现上面列出的文字和指定署名，禁止额外页眉、页脚、顶部栏目条、集数条、话题标签（#）、边框文字或装饰小字。'
-      : '- 画面里只允许出现上面列出的文字和指定署名，禁止额外标签、图示小字或装饰文字。',
-    cover
-      ? '- 插画内不要写任何字：瓶身/包装/屏幕/报纸/招牌/图示标注/编号/漂浮数字都用图形、颜色或图标表达，只有上面列出的标题行和署名可以有文字。'
-      : '',
-    '负面约束：不要出现引号、水印、logo、二维码、账号名、标签、图示标注、额外说明文字。',
-    bannedLine,
-    signatureLine,
-    referenceUsed
-      ? cover
-        ? '参考图只用于识别主体/角色外观和主题信息；必须重新设计构图、镜头、场景、背景、配色和装饰，不能照抄参考图的版式、分镜或背景，不能画成原图的换色版；参考图上原有的文字、标签、标注、栏目条、署名和水印一律忽略，只画上面指定的文字行。'
-        : '参考图只用于识别主体外观、每格主体分配和版式骨架；必须严格保持版式结构锁里的分格数量、分割方式、文字区和阅读顺序，只在每格内部重绘背景、配色、道具、装饰、材质和角色表情；不能改变结构，也不能画成原图的换色版；参考图上的文字、标签、栏目条、署名和水印一律忽略，只画上面指定的文字行。'
-      : '',
-    referenceUsed
-      ? '重要：参考图上可能带有页眉、顶部栏目条、集数条、话题标签（以 # 开头）或其他多余文字，这些都必须删除，绝不能保留到新图里；新图里只能出现上面列出的文字行和指定署名。'
-      : '',
-    cover
-      ? `构图变化方向：${coverVariationHint(plan.index)}；画面必须与参考图明显不同，禁止描摹或简单换色。`
-      : `表面变化方向：${surfaceVariationHint(plan.index)}；保持结构锁和文字位置不变，只重绘画面细节。`,
-    cover
-      ? '版式：顶部标题区、中部插画区、右下角署名；留足安全边距，文字与插画分区，不要遮挡主体。'
-      : hasStructure
-        ? '版式：严格按版式结构锁执行，文字区和插画区不要互相侵占。'
-        : '版式：文字清晰可读，与插画分区排布，不要遮挡主体。',
+/** 让文本模型改写可能触发图片内容审核的主题、画面和画风描述。 */
+export async function optimizeLinkImagePrompt(input: {
+  planRole: LinkImagePlan['role']
+  language: LinkImageLanguage
+  sourceTitle?: string
+  topic: string
+  illustration: string
+  styleNote: string
+  textLines: string[]
+  signal?: AbortSignal
+}): Promise<OptimizedLinkPrompt> {
+  if (!ENDPOINTS.text.baseUrl || !ENDPOINTS.text.model) {
+    throw new AppError({ kind: 'validation', message: '未配置文本模型，无法 AI 优化提示词' })
+  }
+  const content: ChatContentPart[] = [
+    {
+      type: 'text',
+      text: [
+        `图片类型：${input.planRole === 'cover' ? '封面' : '内容页'}`,
+        `语言：${input.language === 'en' ? 'English（英文）' : '简体中文'}`,
+        `原标题：${input.sourceTitle?.trim() || '无'}`,
+        `当前主题：${input.topic.trim() || '无'}`,
+        `当前画面描述：${input.illustration.trim() || '无'}`,
+        `当前画风说明：${input.styleNote.trim() || '无'}`,
+        '图上必须出现的文字（只用于理解题材，不要改写也不要回显）：',
+        input.textLines.length > 0
+          ? input.textLines
+              .filter((line) => line.trim())
+              .slice(0, 20)
+              .map((line) => `- ${line}`)
+              .join('\n')
+          : '无',
+      ].join('\n'),
+    },
   ]
-    .filter(Boolean)
-    .join('\n')
+  const result = await chatJson(
+    { baseUrl: ENDPOINTS.text.baseUrl },
+    {
+      model: ENDPOINTS.text.model,
+      messages: [
+        { role: 'system', content: OPTIMIZE_IMAGE_PROMPT_SYSTEM },
+        { role: 'user', content },
+      ],
+      temperature: 0.3,
+      maxTokens: 1_200,
+    },
+    {
+      baseMaxTokens: 1_200,
+      maxMaxTokens: 2_400,
+      parse: parseOptimizedLinkPrompt,
+      signal: input.signal,
+      connectTimeoutMs: 60_000,
+      idleTimeoutMs: 120_000,
+      logLabel: '链接拆解·AI 优化提示词',
+    },
+  )
+  return result.data
 }
 
 export interface GenerateImageResult {
@@ -374,6 +346,8 @@ export async function generateLinkImage(input: {
   /** 覆盖配置里的参考图开关，封面用它默认打开原图参考 */
   useReference?: boolean
   referenceDataUrl?: string
+  /** 内容政策拦截后由文本模型优化出的主题/画面/画风覆盖，仅用于当次生成 */
+  promptOverrides?: LinkPromptOverrides
   signal?: AbortSignal
   onPartial?: (dataUrl: string) => void
 }): Promise<GenerateImageResult> {
@@ -390,6 +364,7 @@ export async function generateLinkImage(input: {
     input.authorTerms ?? [],
     input.variant ?? 'page',
     useReference,
+    input.promptOverrides,
   )
   const referenceImages = useReference
     ? [{ dataUrl: input.referenceDataUrl as string, name: `source-${input.plan.index + 1}.webp` }]
@@ -401,7 +376,7 @@ export async function generateLinkImage(input: {
       model: ENDPOINTS.image.model,
       prompt,
       n: 1,
-      size: input.config.size,
+      size: XHS_PUBLISH_SPEC.requestSize,
       partialImages: 3,
       referenceImages,
       referenceMode: ENDPOINTS.image.refMode,
@@ -426,7 +401,12 @@ export async function generateLinkImage(input: {
       continue
     }
     seed = event.image.seed
-    return { dataUrl, prompt, seed }
+    const normalized = await normalizeImageDataUrlToSize(
+      dataUrl,
+      XHS_PUBLISH_SPEC.outputWidth,
+      XHS_PUBLISH_SPEC.outputHeight,
+    )
+    return { dataUrl: normalized, prompt, seed }
   }
   throw new AppError({ kind: 'network', message: '图片模型没有返回图片' })
 }

@@ -1,9 +1,11 @@
 /** 检查器详情数据：把 draft / run 派生成可渲染的 section，保持纯函数便于测试。 */
 
+import { formatDateTime, formatVersionStamp } from '../../../lib/date-time.ts'
 import { coverPlanOf, planRoleLabel, sortPlansByOutputOrder } from '../../../lib/link/plan-layout.ts'
 import { isPlanComplete } from '../../../lib/link/plan-state.ts'
 import { buildDelivery } from '../../../lib/link/preview.ts'
 import { normalizeLinkUrl } from '../../../lib/link/project-key.ts'
+import { cleanLinkSource, normalizeXhsTags, stripHashtags } from '../../../lib/link/publish-spec.ts'
 import type { LinkDraft, LinkHealth, LinkImagePlan, LinkSource } from '../../../lib/link/types.ts'
 import { platformLabel } from '../../../lib/link/types.ts'
 import {
@@ -116,12 +118,6 @@ function truncate(value: string, maxLength: number): string {
   return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text
 }
 
-function formatDate(value: string): string {
-  if (!value) return ''
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
-}
-
 function formatNumber(value: number | null): string {
   return value === null ? '—' : new Intl.NumberFormat('zh-CN').format(value)
 }
@@ -162,6 +158,7 @@ function sourceLinkFields(source: LinkSource): Array<DetailField | null> {
 
 export function buildLinkDetails(draft: LinkDraft, historyCount: number): DetailSection[] {
   const source = draft.source
+  const sourceTitle = source ? stripHashtags(source.title) : ''
   return sections(
     section('link-recognized', '识别结果', [
       entry(undefined, [
@@ -170,7 +167,7 @@ export function buildLinkDetails(draft: LinkDraft, historyCount: number): Detail
         field('标准化', draft.url ? normalizeLinkUrl(draft.url) : ''),
         field('内容 ID', source?.contentId),
         field('解析链接', source?.resolvedUrl),
-        field('已抓取', source ? `${source.title || '未命名'} · ${source.author || '未知作者'}` : '否'),
+        field('已抓取', source ? `${sourceTitle || '未命名'} · ${source.author || '未知作者'}` : '否'),
       ]),
     ]),
     section(
@@ -178,11 +175,11 @@ export function buildLinkDetails(draft: LinkDraft, historyCount: number): Detail
       '项目',
       [
         entry(undefined, [
-          field('项目名', draft.projectName || source?.title || '未命名项目'),
-          field('创建时间', formatDate(draft.createdAt)),
-          field('最近更新', formatDate(draft.updatedAt)),
+          field('项目名', draft.projectName || sourceTitle || '未命名项目'),
+          field('创建时间', formatDateTime(draft.createdAt)),
+          field('最近更新', formatDateTime(draft.updatedAt)),
           field('历史记录', `${historyCount} 条`),
-          field('内容版本', draft.contentVersion),
+          field('内容版本', formatVersionStamp(draft.contentVersion)),
         ]),
       ],
       { collapsible: true, defaultOpen: true },
@@ -242,6 +239,8 @@ export function buildContentDetails(draft: LinkDraft): DetailSection[] {
 export function buildCleanDetails(draft: LinkDraft): DetailSection[] {
   const source = draft.source
   if (!source) return []
+  const cleaned = cleanLinkSource({ title: source.title, caption: source.caption, tags: source.tags })
+  const tags = cleaned.tags
   return sections(
     section('clean-stats', '互动数据', [
       entry(undefined, [
@@ -254,18 +253,18 @@ export function buildCleanDetails(draft: LinkDraft): DetailSection[] {
     section('clean-archive', '归档结果', [
       entry(undefined, [
         field('配图', `${source.imageUrls.length} 张`),
-        field('标签', `${source.tags.length} 个`),
+        field('标签', `${tags.length} 个`),
         field('封面', source.coverUrl ? '已设置' : '未设置'),
-        field('正文', source.caption ? `${source.caption.length} 字` : '无'),
+        field('正文', cleaned.caption ? `${cleaned.caption.length} 字` : '无'),
         field('视频', source.videoUrl ? '有' : '无'),
       ]),
     ]),
-    source.tags.length > 0
+    tags.length > 0
       ? section('clean-tags', '标签', [
           entry(
             undefined,
             [],
-            source.tags.map((tag) => `#${tag}`),
+            tags.map((tag) => `#${tag}`),
           ),
         ])
       : null,
@@ -301,7 +300,7 @@ export function buildVisionDetails(draft: LinkDraft): DetailSection[] {
         field('句子', quality.sentences),
         field('OCR 覆盖', formatPercent(quality.ocrCoverage)),
         field('可用性', quality.usable ? '可用' : '偏少'),
-        field('OCR 版本', draft.noteVisionVersion),
+        field('OCR 版本', formatVersionStamp(draft.noteVisionVersion)),
       ]),
     ]),
     section(
@@ -391,9 +390,9 @@ export function buildAnalyzeDetails(draft: LinkDraft): DetailSection[] {
           entry(undefined, [
             field('来源', analysis.source === 'llm' ? '模型分析' : '规则分析'),
             field('模型', analysis.model),
-            field('时间', formatDate(analysis.createdAt)),
-            field('分析版本', draft.analysisVersion),
-            field('内容版本', draft.contentVersion),
+            field('时间', formatDateTime(analysis.createdAt)),
+            field('分析版本', formatVersionStamp(draft.analysisVersion)),
+            field('内容版本', formatVersionStamp(draft.contentVersion)),
             field('状态', hasStaleAnalysis(draft) ? '已过期' : '与内容一致'),
           ]),
         ])
@@ -444,6 +443,13 @@ export function buildCoverDetails(draft: LinkDraft): DetailSection[] {
   const brief = draft.coverBrief
   const detection = draft.coverDetection
   const mode = detection?.mode ?? 'extra-cover'
+  const sourceTitle = stripHashtags(draft.source?.title ?? '')
+  const briefTags = normalizeXhsTags(brief?.tags ?? [])
+  const coverLine = stripHashtags(brief?.coverLine ?? '')
+  const coverLines = (brief?.coverLines ?? [])
+    .map((line) => ({ ...line, text: stripHashtags(line.text) }))
+    .filter((line) => line.text)
+  const briefCaption = (brief?.caption ?? []).map(stripHashtags).filter(Boolean)
   return sections(
     section('cover-status', '封面状态', [
       entry(undefined, [
@@ -468,21 +474,25 @@ export function buildCoverDetails(draft: LinkDraft): DetailSection[] {
     brief
       ? section('cover-titles', '标题候选', [
           ...brief.titles.map((title, index) =>
-            entry(index === brief.selectedTitle ? `候选 ${index + 1}（已选）` : `候选 ${index + 1}`, [], [title]),
+            entry(
+              index === brief.selectedTitle ? `候选 ${index + 1}（已选）` : `候选 ${index + 1}`,
+              [],
+              [stripHashtags(title)],
+            ),
           ),
           entry(
             brief.selectedTitle === null ? '不选标题（已选）' : '不选标题',
             [],
-            [draft.source?.title ? `沿用原标题：${draft.source.title}` : '沿用原标题'],
+            [sourceTitle ? `沿用原标题：${sourceTitle}` : '沿用原标题'],
           ),
         ])
       : null,
     brief
       ? section('cover-copy', '封面文案', [
           entry(undefined, [
-            field('封面主文案', truncate(brief.coverLine, 60)),
+            field('封面主文案', truncate(coverLine, 60)),
             field('主视觉', truncate(brief.coverVisual, 120)),
-            field('正文字数', brief.caption.join('').length),
+            field('正文字数', briefCaption.join('').length),
             field('原封面行', `${draft.coverSource?.lines.length ?? 0} 行`),
             field(
               '封面识别',
@@ -500,17 +510,17 @@ export function buildCoverDetails(draft: LinkDraft): DetailSection[] {
           entry(
             '封面文字（从上到下）',
             [],
-            brief.coverLines.length > 0
-              ? brief.coverLines.map(
+            coverLines.length > 0
+              ? coverLines.map(
                   (line) => `${line.role === 'title' ? '主' : line.role === 'badge' ? '期' : '副'}｜${line.text}`,
                 )
               : ['无'],
           ),
           entry('原封面文字（已备份）', [], draft.coverSource?.lines.length ? draft.coverSource.lines : ['无']),
-          entry('正文首句', [], [brief.hook || '无']),
-          entry('自动正文', [], brief.caption.length > 0 ? brief.caption : ['无']),
-          entry('结尾引导', [], [brief.cta || '无']),
-          entry('发布标签', [], brief.tags.length > 0 ? brief.tags : ['无']),
+          entry('正文首句', [], [stripHashtags(brief.hook) || '无']),
+          entry('自动正文', [], briefCaption.length > 0 ? briefCaption : ['无']),
+          entry('结尾引导', [], [stripHashtags(brief.cta) || '无']),
+          entry('发布标签', [], briefTags.length > 0 ? briefTags.map((tag) => `#${tag}`) : ['无']),
         ])
       : null,
   )
@@ -557,9 +567,9 @@ export function buildReviewDetails(draft: LinkDraft): DetailSection[] {
       : null,
     section('review-version', '确认状态', [
       entry(undefined, [
-        field('确认版本', draft.confirmedVersion || '未确认'),
-        field('分析版本', draft.analysisVersion),
-        field('内容版本', draft.contentVersion),
+        field('确认版本', formatVersionStamp(draft.confirmedVersion) || '未确认'),
+        field('分析版本', formatVersionStamp(draft.analysisVersion)),
+        field('内容版本', formatVersionStamp(draft.contentVersion)),
         field('状态', draft.confirmedVersion ? (hasStaleAnalysis(draft) ? '已过期' : '已确认') : '待确认'),
       ]),
     ]),
@@ -611,7 +621,8 @@ export function buildPlanDetails(draft: LinkDraft, language: DetailLanguage): De
       '生成配置',
       [
         entry(undefined, [
-          field('尺寸', draft.generationConfig.size),
+          field('发布规格', '小红书 3:4（1080×1440）'),
+          field('生成尺寸', draft.generationConfig.size),
           field('样图版本', language === 'en' ? draft.enSampleVersion : draft.sampleVersion),
           field(
             '已确认',
@@ -669,8 +680,8 @@ export function buildTranslationDetails(draft: LinkDraft): DetailSection[] {
         field('观察', `${translation.insights.length} 条`),
         field('逐图文字', `${Object.keys(translation.imageLines).length} 张`),
         field('逐图画面', `${Object.keys(translation.imageIllustrations ?? {}).length} 张`),
-        field('翻译版本', draft.translationVersion),
-        field('内容版本', draft.contentVersion),
+        field('翻译版本', formatVersionStamp(draft.translationVersion)),
+        field('内容版本', formatVersionStamp(draft.contentVersion)),
         field('状态', hasStaleTranslation(draft) ? '已过期' : '与内容一致'),
       ]),
     ]),
@@ -761,7 +772,18 @@ export function buildDeliveryDetails(draft: LinkDraft, language: DetailLanguage)
   return sections(
     section('preview-summary', '交付概览', [
       entry(undefined, [
-        field('标题', delivery.title),
+        field('标题', delivery.publish.title || delivery.title),
+        field('标题字数', `${delivery.publish.counts.title}/20`),
+        field('正文字数', `${delivery.publish.counts.bodyWithTags}/1000`),
+        field('话题标签', `${delivery.publish.counts.tags}/10`),
+        field(
+          '发布校验',
+          delivery.publish.errors.length > 0
+            ? `错误 ${delivery.publish.errors.length} 项`
+            : delivery.publish.warnings.length > 0
+              ? `${delivery.publish.warnings.length} 条提示`
+              : '通过',
+        ),
         field('作者', delivery.author),
         field('平台', delivery.platform),
         field('段落', `${delivery.paragraphs.length} 段`),
@@ -776,20 +798,17 @@ export function buildDeliveryDetails(draft: LinkDraft, language: DetailLanguage)
       'preview-images',
       '图片清单',
       delivery.images.map((image) =>
-        entry(`第 ${image.index + 1} 张`, [
-          field('原图', image.sourceUrl || '无'),
-          field('生成图', image.generated || '未生成'),
-        ]),
+        entry(image.label, [field('原图', image.sourceUrl || '无'), field('生成图', image.generated || '未生成')]),
       ),
       { collapsible: true, defaultOpen: false },
     ),
     section('preview-version', '版本', [
       entry(undefined, [
-        field('预览时间', formatDate(language === 'en' ? draft.enPreviewedAt : draft.previewedAt)),
-        field('内容版本', draft.contentVersion),
-        field('分析版本', draft.analysisVersion),
-        field('翻译版本', language === 'en' ? draft.translationVersion : ''),
-        field('确认版本', draft.confirmedVersion),
+        field('预览时间', formatDateTime(language === 'en' ? draft.enPreviewedAt : draft.previewedAt)),
+        field('内容版本', formatVersionStamp(draft.contentVersion)),
+        field('分析版本', formatVersionStamp(draft.analysisVersion)),
+        field('翻译版本', formatVersionStamp(language === 'en' ? draft.translationVersion : '')),
+        field('确认版本', formatVersionStamp(draft.confirmedVersion)),
       ]),
     ]),
     delivery.warnings.length > 0

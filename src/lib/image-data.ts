@@ -34,6 +34,62 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
   })
 }
 
+/** 计算把源图裁成目标宽高比时的源区域：保持完整宽度或高度，居中裁切。 */
+export function aspectCropRect(
+  sourceWidth: number,
+  sourceHeight: number,
+  targetWidth: number,
+  targetHeight: number,
+): { x: number; y: number; width: number; height: number } {
+  if (sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0 || targetHeight <= 0) {
+    return { x: 0, y: 0, width: Math.max(1, sourceWidth), height: Math.max(1, sourceHeight) }
+  }
+  const targetAspect = targetWidth / targetHeight
+  const sourceAspect = sourceWidth / sourceHeight
+  if (sourceAspect > targetAspect) {
+    const width = Math.max(1, Math.round(sourceHeight * targetAspect))
+    return {
+      x: Math.max(0, Math.floor((sourceWidth - width) / 2)),
+      y: 0,
+      width: Math.min(width, sourceWidth),
+      height: sourceHeight,
+    }
+  }
+  const height = Math.max(1, Math.round(sourceWidth / targetAspect))
+  return {
+    x: 0,
+    y: Math.max(0, Math.floor((sourceHeight - height) / 2)),
+    width: sourceWidth,
+    height: Math.min(height, sourceHeight),
+  }
+}
+
+/** 把生成图居中裁切并缩放到指定宽高，输出 PNG data URL（浏览器侧使用）。 */
+export async function normalizeImageDataUrlToSize(src: string, width: number, height: number): Promise<string> {
+  try {
+    const response = await fetch(src)
+    const blob = await response.blob()
+    if (!blob.type.startsWith('image/')) return src
+    const bitmap = await createImageBitmap(blob)
+    try {
+      const crop = aspectCropRect(bitmap.width, bitmap.height, width, height)
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const context = canvas.getContext('2d')
+      if (!context) return src
+      context.imageSmoothingEnabled = true
+      context.imageSmoothingQuality = 'high'
+      context.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, width, height)
+      return canvas.toDataURL('image/png')
+    } finally {
+      bitmap.close()
+    }
+  } catch {
+    return src
+  }
+}
+
 /** 一致性评分前把图缩小，控制视觉模型 token；失败时退回原图。 */
 export async function resizeDataUrl(src: string, maxEdge = 640, quality = 0.8): Promise<string> {
   try {

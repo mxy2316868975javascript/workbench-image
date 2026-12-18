@@ -65,6 +65,62 @@ function decodeHtmlEntities(value) {
     .replace(/&amp;/g, '&')
 }
 
+const HASHTAG_TOKEN_PATTERN =
+  /[#＃]([^#＃\s[\]【】，。！？、；：,.!?;:）)】\]」』]+)(?:[\[【][^\]】]*[\]】][#＃]?)?/gu
+
+function cleanTagText(raw) {
+  let tag = String(raw ?? '').trim().replace(/^[#＃]+/, '').replace(/\s+/g, '')
+  tag = tag.replace(/[\[【][^\]】]*[\]】][#＃]?$/u, '')
+  tag = tag.replace(/^[（(【\[「『"'“‘]+/u, '')
+  tag = tag.replace(/[，。！？、；：,.!?;:）)】\]」』"'”’]+$/u, '')
+  return tag
+}
+
+function extractHashtags(text) {
+  const seen = new Set()
+  const tags = []
+  for (const match of String(text ?? '').matchAll(HASHTAG_TOKEN_PATTERN)) {
+    const tag = cleanTagText(match[1] ?? '')
+    if (!tag) continue
+    const key = tag.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    tags.push(tag)
+  }
+  return tags
+}
+
+function stripHashtags(text) {
+  return String(text ?? '')
+    .replace(HASHTAG_TOKEN_PATTERN, '')
+    .replace(/[ \t\u3000]{2,}/g, ' ')
+    .replace(/[ \t\u3000]+\n/g, '\n')
+    .replace(/\n[ \t\u3000]+/g, '\n')
+    .trim()
+    .replace(/^[|｜·•\-—:：,，、]+/u, '')
+    .replace(/[|｜·•\-—:：,，、]+$/u, '')
+    .trim()
+}
+
+function splitTextAndTags(text) {
+  return { text: stripHashtags(text), tags: extractHashtags(text) }
+}
+
+function normalizeTags(tags) {
+  const seen = new Set()
+  const out = []
+  for (const raw of tags) {
+    const tag = cleanTagText(raw).slice(0, 20)
+    if (!tag) continue
+    const key = tag.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(tag)
+    if (out.length >= 10) break
+  }
+  return out
+}
+
 /** 从分享页 HTML 里提取标题、正文、作者、标签和配图 URL。 */
 export function parseXhsHtml(html) {
   const text = html
@@ -80,7 +136,7 @@ export function parseXhsHtml(html) {
   const htmlTitle = /<title>([^<]*)<\/title>/i.exec(html)
   const metaDesc = /<meta[^>]+name="description"[^>]+content="([^"]*)"/i.exec(html)
 
-  const title = titleMatch
+  const rawTitle = titleMatch
     ? decodeJsonString(titleMatch[1]).trim()
     : decodeHtmlEntities(htmlTitle?.[1] ?? '')
         .trim()
@@ -98,7 +154,7 @@ export function parseXhsHtml(html) {
           (a, b) => Math.abs(a.index - titleIndex) - Math.abs(b.index - titleIndex),
         )[0]
       : [...descCandidates].sort((a, b) => b.value.length - a.value.length)[0]
-  const desc =
+  const rawDesc =
     nearestDesc?.value ??
     descMatches
       .map((match) => decodeJsonString(match[1]).trim())
@@ -106,15 +162,16 @@ export function parseXhsHtml(html) {
     decodeHtmlEntities(metaDesc?.[1] ?? '').trim()
   const author = authorMatch ? decodeJsonString(authorMatch[1]).trim() : ''
 
-  const tags = []
-  const seenTags = new Set()
+  const titleParts = splitTextAndTags(rawTitle)
+  const descParts = splitTextAndTags(rawDesc)
+  const title = titleParts.text
+  const desc = descParts.text
+  const topicTags = []
   for (const match of text.matchAll(/"name":"([^"]{1,24})","type":"topic"/g)) {
-    const tag = match[1].trim()
-    if (!tag || seenTags.has(tag)) continue
-    seenTags.add(tag)
-    tags.push(tag)
-    if (tags.length >= 12) break
+    const tag = cleanTagText(match[1])
+    if (tag) topicTags.push(tag)
   }
+  const tags = normalizeTags([...topicTags, ...titleParts.tags, ...descParts.tags])
 
   // 图片 URL 有两种路径：老笔记带 notes_pre_post，新笔记直接用 fileId。
   // 统一从 imageList 窗口里取 h5 预览图，避免把推荐流和头像算进来。

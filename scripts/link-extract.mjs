@@ -99,6 +99,77 @@ function cleanText(value, maxLength = 2_000) {
     .slice(0, maxLength)
 }
 
+const HASHTAG_TOKEN_PATTERN =
+  /[#＃]([^#＃\s[\]【】，。！？、；：,.!?;:）)】\]」』]+)(?:[\[【][^\]】]*[\]】][#＃]?)?/gu
+
+function cleanTagText(raw) {
+  let tag = String(raw ?? '')
+    .trim()
+    .replace(/^[#＃]+/, '')
+    .replace(/\s+/g, '')
+  tag = tag.replace(/[\[【][^\]】]*[\]】][#＃]?$/u, '')
+  tag = tag.replace(/^[（(【\[「『"'“‘]+/u, '')
+  tag = tag.replace(/[，。！？、；：,.!?;:）)】\]」』"'”’]+$/u, '')
+  return tag
+}
+
+function extractHashtags(text) {
+  const seen = new Set()
+  const tags = []
+  for (const match of String(text ?? '').matchAll(HASHTAG_TOKEN_PATTERN)) {
+    const tag = cleanTagText(match[1])
+    if (!tag) continue
+    const key = tag.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    tags.push(tag)
+  }
+  return tags
+}
+
+function stripHashtags(text) {
+  return String(text ?? '')
+    .replace(HASHTAG_TOKEN_PATTERN, '')
+    .replace(/[ \t\u3000]{2,}/g, ' ')
+    .replace(/[ \t\u3000]+\n/g, '\n')
+    .replace(/\n[ \t\u3000]+/g, '\n')
+    .trim()
+    .replace(/^[|｜·•\-—:：,，、]+/u, '')
+    .replace(/[|｜·•\-—:：,，、]+$/u, '')
+    .trim()
+}
+
+function splitTextAndTags(text) {
+  return { text: stripHashtags(text), tags: extractHashtags(text) }
+}
+
+function normalizeSourceTags(tags) {
+  const seen = new Set()
+  const out = []
+  for (const raw of Array.isArray(tags) ? tags : []) {
+    const tag = cleanTagText(cleanText(raw, 40)).slice(0, 20)
+    if (!tag) continue
+    const key = tag.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(tag)
+    if (out.length >= 10) break
+  }
+  return out
+}
+
+function cleanSourceTitle(parts, fallback = '') {
+  return (
+    parts.text ||
+    fallback
+      .split(/[\n。！？!?]/)
+      .map((line) => line.trim())
+      .find(Boolean)
+      ?.slice(0, 120) ||
+    ''
+  )
+}
+
 export function normalizeXhsSource(job, raw) {
   const url = String(raw?.url ?? job.url)
   const idMatch = url.match(/\/(?:explore|discovery\/item)\/([0-9a-f]+)/i)
@@ -107,12 +178,14 @@ export function normalizeXhsSource(job, raw) {
     const source = raw.source
     const stats = source.stats ?? {}
     const imageUrls = Array.isArray(source.imageUrls) ? source.imageUrls.filter(Boolean) : []
+    const titleParts = splitTextAndTags(cleanText(source.title, 200))
+    const captionParts = splitTextAndTags(cleanText(source.desc, 3_000))
     return {
       platform: 'xhs',
       url: job.url,
       resolvedUrl: url,
       contentId: idMatch ? idMatch[1] : '',
-      title: cleanText(source.title, 200),
+      title: cleanSourceTitle(titleParts, captionParts.text),
       author: cleanText(source.author, 80),
       authorId: '',
       publishedAt: cleanText(source.publishedAt, 40),
@@ -122,10 +195,8 @@ export function normalizeXhsSource(job, raw) {
         comments: readStat(stats.comments),
         shares: readStat(stats.shares),
       },
-      tags: Array.isArray(source.tags)
-        ? source.tags.map((tag) => cleanText(tag, 40)).filter(Boolean).slice(0, 12)
-        : [],
-      caption: cleanText(source.desc, 3_000),
+      tags: normalizeSourceTags([...(Array.isArray(source.tags) ? source.tags : []), ...titleParts.tags, ...captionParts.tags]),
+      caption: captionParts.text,
       imageUrls,
       coverUrl: imageUrls[0] ?? '',
       videoUrl: '',
@@ -133,18 +204,20 @@ export function normalizeXhsSource(job, raw) {
   }
 
   const imageUrls = Array.isArray(raw?.imageUrls) ? raw.imageUrls.filter(Boolean) : []
+  const titleParts = splitTextAndTags(cleanText(raw?.title, 200))
+  const captionParts = splitTextAndTags(cleanText(raw?.desc, 3_000))
   return {
     platform: 'xhs',
     url: job.url,
     resolvedUrl: url,
     contentId: idMatch ? idMatch[1] : '',
-    title: cleanText(raw?.title, 200),
+    title: cleanSourceTitle(titleParts, captionParts.text),
     author: cleanText(raw?.author, 80),
     authorId: '',
     publishedAt: '',
     stats: { likes: null, collects: null, comments: null, shares: null },
-    tags: Array.isArray(raw?.tags) ? raw.tags.slice(0, 12) : [],
-    caption: cleanText(raw?.desc, 3_000),
+    tags: normalizeSourceTags([...(Array.isArray(raw?.tags) ? raw.tags : []), ...titleParts.tags, ...captionParts.tags]),
+    caption: captionParts.text,
     imageUrls,
     coverUrl: imageUrls[0] ?? '',
     videoUrl: '',
@@ -183,9 +256,10 @@ export function normalizeDouyinSource(job, raw) {
   const desc = cleanText(aweme?.desc ?? '', 3_000)
   const domTitle = cleanText(dom?.title ?? '', 200)
   const extraTags = Array.isArray(aweme?.text_extra)
-    ? aweme.text_extra.map((item) => cleanText(item?.hashtag_name ?? '', 40)).filter(Boolean)
+    ? aweme.text_extra.map((item) => cleanTagText(cleanText(item?.hashtag_name ?? '', 40))).filter(Boolean)
     : []
-  const captionTags = [...(desc || domTitle).matchAll(/#([^\s#]+)/g)].map((match) => match[1])
+  const descParts = splitTextAndTags(desc)
+  const domTitleParts = splitTextAndTags(domTitle)
   const awemeImages = Array.isArray(aweme?.images)
     ? aweme.images.map((item) => item?.url_list?.[0]).filter(Boolean)
     : []
@@ -197,14 +271,15 @@ export function normalizeDouyinSource(job, raw) {
   const url = String(raw?.url ?? job.url)
   const idMatch = url.match(/\/(?:video|note)\/(\d+)/)
   const contentId = String(aweme?.aweme_id ?? aweme?.awemeId ?? (idMatch ? idMatch[1] : ''))
-  const bodyText = cleanText(raw?.bodyText ?? '', 3_000)
+  const bodyText = splitTextAndTags(cleanText(raw?.bodyText ?? '', 3_000))
+  const titleText = descParts.text || domTitleParts.text || bodyText.text
 
   return {
     platform: 'douyin',
     url: job.url,
     resolvedUrl: url,
     contentId,
-    title: desc.split('\n')[0].slice(0, 120) || domTitle.slice(0, 120) || bodyText.slice(0, 120) || '抖音内容',
+    title: titleText.slice(0, 120) || '抖音内容',
     author: cleanText(aweme?.author?.nickname ?? '', 80) || cleanText(dom?.author ?? '', 80),
     authorId: String(aweme?.author?.uid ?? ''),
     publishedAt: createTime > 0 ? new Date(createTime * 1_000).toISOString() : parsePublished(dom?.publishedAt),
@@ -221,8 +296,13 @@ export function normalizeDouyinSource(job, raw) {
           comments: readStat(domStats.comments),
           shares: readStat(domStats.shares),
         },
-    tags: [...new Set([...extraTags, ...captionTags])].slice(0, 12),
-    caption: desc || domTitle || bodyText,
+    tags: normalizeSourceTags([
+      ...extraTags,
+      ...descParts.tags,
+      ...domTitleParts.tags,
+      ...bodyText.tags,
+    ]),
+    caption: descParts.text || domTitleParts.text || bodyText.text,
     imageUrls: [...new Set(images.filter(Boolean))],
     coverUrl: cover,
     videoUrl: play,

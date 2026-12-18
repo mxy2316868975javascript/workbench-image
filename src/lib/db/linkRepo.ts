@@ -1,6 +1,13 @@
 /** 链接拆解仓储：草稿整条存，作品信息和分析都在 draft 里；读取时做一次清洗。 */
 
 import { isNoiseCoverLine } from '../link/cover-brief.ts'
+import {
+  cleanLinkSource,
+  extractHashtags,
+  mergeXhsTags,
+  splitTitleAndTags,
+  stripHashtags,
+} from '../link/publish-spec.ts'
 import type { TextVerifyResult } from '../link/text-compare.ts'
 import {
   DEFAULT_GENERATION_CONFIG,
@@ -38,12 +45,17 @@ function sanitizeSource(value: unknown): LinkSource | null {
   if (!isRecord(value)) return null
   if (value.platform !== 'xhs' && value.platform !== 'douyin') return null
   const stats = isRecord(value.stats) ? value.stats : {}
+  const cleaned = cleanLinkSource({
+    title: readString(value.title),
+    caption: readString(value.caption).slice(0, 5_000),
+    tags: readStringArray(value.tags),
+  })
   return {
     platform: value.platform,
     url: readString(value.url),
     resolvedUrl: readString(value.resolvedUrl),
     contentId: readString(value.contentId),
-    title: readString(value.title),
+    title: cleaned.title,
     author: readString(value.author),
     authorId: readString(value.authorId),
     publishedAt: readString(value.publishedAt),
@@ -53,8 +65,8 @@ function sanitizeSource(value: unknown): LinkSource | null {
       comments: typeof stats.comments === 'number' ? stats.comments : null,
       shares: typeof stats.shares === 'number' ? stats.shares : null,
     },
-    tags: readStringArray(value.tags).slice(0, 12),
-    caption: readString(value.caption).slice(0, 5_000),
+    tags: cleaned.tags,
+    caption: cleaned.caption,
     imageUrls: readStringArray(value.imageUrls),
     coverUrl: readString(value.coverUrl),
     videoUrl: readString(value.videoUrl),
@@ -174,12 +186,15 @@ function sanitizeCoverDetection(value: unknown): LinkCoverDetection | null {
 
 function sanitizeTranslation(value: unknown): LinkTranslation | null {
   if (!isRecord(value)) return null
-  const paragraphs = Array.isArray(value.paragraphs)
+  const rawParagraphs = Array.isArray(value.paragraphs)
     ? value.paragraphs
         .filter(isRecord)
         .map((item) => ({ id: readString(item.id), text: readString(item.text) }))
         .filter((item) => item.id && item.text)
     : []
+  const paragraphs = rawParagraphs
+    .map((item) => ({ ...item, text: stripHashtags(item.text) }))
+    .filter((item) => item.text)
   const imageLines: Record<number, string[]> = {}
   if (isRecord(value.imageLines)) {
     for (const [key, lines] of Object.entries(value.imageLines)) {
@@ -197,10 +212,16 @@ function sanitizeTranslation(value: unknown): LinkTranslation | null {
       if (illustration) imageIllustrations[index] = illustration
     }
   }
+  const title = stripHashtags(readString(value.title)).slice(0, 200)
+  const tags = mergeXhsTags(
+    readStringArray(value.tags),
+    extractHashtags(readString(value.title)),
+    rawParagraphs.flatMap((item) => extractHashtags(item.text)),
+  ).tags
   return {
-    title: readString(value.title),
+    title,
     paragraphs,
-    tags: readStringArray(value.tags).slice(0, 12),
+    tags,
     summary: readString(value.summary),
     insights: readStringArray(value.insights).slice(0, 8),
     imageLines,
@@ -227,22 +248,27 @@ function sanitizeSampleCheck(value: unknown): TextVerifyResult | null {
 
 function sanitizeGenerationConfig(value: unknown): GenerationConfig {
   if (!isRecord(value)) return { ...DEFAULT_GENERATION_CONFIG }
+  const rawSize = readString(value.size)
+  // 旧默认 2:3（1024x1536）迁移到小红书 3:4 发布规格；其他自定义尺寸保留并走交付警告。
+  const size = rawSize === '1024x1536' ? DEFAULT_GENERATION_CONFIG.size : rawSize || DEFAULT_GENERATION_CONFIG.size
   return {
     styleNote: readString(value.styleNote).slice(0, 200),
     useReference: value.useReference === true,
     coverUseReference: value.coverUseReference !== false,
-    size: readString(value.size) || DEFAULT_GENERATION_CONFIG.size,
+    size,
     signature: typeof value.signature === 'string' ? value.signature.slice(0, 40) : DEFAULT_GENERATION_CONFIG.signature,
   }
 }
 
-function sanitizeCoverLines(value: unknown): LinkCoverLine[] {
+function sanitizeCoverLines(value: unknown, tagsOut: string[] = []): LinkCoverLine[] {
   if (!Array.isArray(value)) return []
   const roles: LinkCoverLineRole[] = ['title', 'subtitle', 'series', 'badge', 'other']
   const lines: LinkCoverLine[] = []
   for (const item of value) {
     if (!isRecord(item)) continue
-    const text = readString(item.text).trim().slice(0, 40)
+    const raw = readString(item.text).trim()
+    tagsOut.push(...extractHashtags(raw))
+    const text = stripHashtags(raw).slice(0, 40)
     if (!text || isNoiseCoverLine(text)) continue
     const role = roles.includes(item.role as LinkCoverLineRole) ? (item.role as LinkCoverLineRole) : 'other'
     lines.push({ role, text, fromSource: item.fromSource === true })
@@ -263,10 +289,16 @@ function sanitizeCoverSource(value: unknown): LinkDraft['coverSource'] {
 
 function sanitizeCoverBrief(value: unknown): LinkCoverBrief | null {
   if (!isRecord(value)) return null
-  const titles = readStringArray(value.titles)
-    .map((title) => title.trim())
-    .filter(Boolean)
-    .slice(0, 3)
+  const extractedTags: string[] = []
+  const titles: string[] = []
+  for (const raw of readStringArray(value.titles)) {
+    const split = splitTitleAndTags(raw)
+    extractedTags.push(...split.tags)
+    if (!split.title) continue
+    if (titles.includes(split.title)) continue
+    titles.push(split.title.slice(0, 20))
+    if (titles.length >= 3) break
+  }
   if (titles.length === 0) return null
   const rawSelected = value.selectedTitle
   let selectedTitle: number | null = 0
@@ -276,15 +308,32 @@ function sanitizeCoverBrief(value: unknown): LinkCoverBrief | null {
     const selected = Number(rawSelected)
     if (Number.isFinite(selected)) selectedTitle = Math.min(Math.max(0, Math.trunc(selected)), titles.length - 1)
   }
+  const coverLines = sanitizeCoverLines(value.coverLines, extractedTags)
+  const rawCoverLine = readString(value.coverLine)
+  extractedTags.push(...extractHashtags(rawCoverLine))
+  const coverLine = stripHashtags(rawCoverLine).slice(0, 40)
+  const rawHook = readString(value.hook)
+  extractedTags.push(...extractHashtags(rawHook))
+  const hook = stripHashtags(rawHook).slice(0, 200)
+  const caption = readStringArray(value.caption)
+    .map((item) => {
+      extractedTags.push(...extractHashtags(item))
+      return stripHashtags(item).slice(0, 200)
+    })
+    .filter(Boolean)
+    .slice(0, 4)
+  const rawCta = readString(value.cta)
+  extractedTags.push(...extractHashtags(rawCta))
+  const cta = stripHashtags(rawCta).slice(0, 200)
   return {
     titles,
-    coverLine: readString(value.coverLine).slice(0, 40),
-    coverLines: sanitizeCoverLines(value.coverLines),
+    coverLine: coverLine || coverLines[0]?.text || '',
+    coverLines,
     coverVisual: readString(value.coverVisual).slice(0, 400),
-    hook: readString(value.hook).slice(0, 200),
-    caption: readStringArray(value.caption).slice(0, 4),
-    cta: readString(value.cta).slice(0, 200),
-    tags: readStringArray(value.tags).slice(0, 8),
+    hook,
+    caption,
+    cta,
+    tags: mergeXhsTags(readStringArray(value.tags), extractedTags).tags,
     selectedTitle,
   }
 }
@@ -295,6 +344,19 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
   if (!id) return null
   const platform = value.platform === 'xhs' || value.platform === 'douyin' ? value.platform : null
   const source = sanitizeSource(value.source)
+  const rawGenerationConfig = isRecord(value.generationConfig) ? value.generationConfig : null
+  const legacyImageSpec = rawGenerationConfig !== null && readString(rawGenerationConfig.size) === '1024x1536'
+  const rawImagePlan = sanitizeImagePlan(value.imagePlan)
+  const rawEnImagePlan = sanitizeImagePlan(value.enImagePlan)
+  const resetPlan = <T extends LinkImagePlan>(plan: T): T => ({
+    ...plan,
+    imageId: null,
+    status: 'idle' as const,
+  })
+  const warnings = readStringArray(value.warnings)
+  if (legacyImageSpec) {
+    warnings.unshift('已切换为小红书 3:4 发布规格，请重新生成样图和内容页')
+  }
   return {
     id,
     projectName: readString(value.projectName).slice(0, 80),
@@ -311,22 +373,22 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
     coverSource: sanitizeCoverSource(value.coverSource),
     coverDetection: sanitizeCoverDetection(value.coverDetection),
     noteVisionVersion: readString(value.noteVisionVersion),
-    imagePlan: sanitizeImagePlan(value.imagePlan),
-    enImagePlan: sanitizeImagePlan(value.enImagePlan),
+    imagePlan: legacyImageSpec ? rawImagePlan.map(resetPlan) : rawImagePlan,
+    enImagePlan: legacyImageSpec ? rawEnImagePlan.map(resetPlan) : rawEnImagePlan,
     translation: sanitizeTranslation(value.translation),
     translationVersion: readString(value.translationVersion),
-    sampleVersion: readString(value.sampleVersion),
-    confirmedSampleVersion: readString(value.confirmedSampleVersion),
-    enSampleVersion: readString(value.enSampleVersion),
-    confirmedEnSampleVersion: readString(value.confirmedEnSampleVersion),
-    sampleCheck: sanitizeSampleCheck(value.sampleCheck),
-    enSampleCheck: sanitizeSampleCheck(value.enSampleCheck),
-    warnings: readStringArray(value.warnings).slice(0, 20),
+    sampleVersion: legacyImageSpec ? '' : readString(value.sampleVersion),
+    confirmedSampleVersion: legacyImageSpec ? '' : readString(value.confirmedSampleVersion),
+    enSampleVersion: legacyImageSpec ? '' : readString(value.enSampleVersion),
+    confirmedEnSampleVersion: legacyImageSpec ? '' : readString(value.confirmedEnSampleVersion),
+    sampleCheck: legacyImageSpec ? null : sanitizeSampleCheck(value.sampleCheck),
+    enSampleCheck: legacyImageSpec ? null : sanitizeSampleCheck(value.enSampleCheck),
+    warnings: [...new Set(warnings)].slice(0, 20),
     contentVersion: readString(value.contentVersion),
     analysisVersion: readString(value.analysisVersion),
     confirmedVersion: readString(value.confirmedVersion),
-    previewedAt: readString(value.previewedAt),
-    enPreviewedAt: readString(value.enPreviewedAt),
+    previewedAt: legacyImageSpec ? '' : readString(value.previewedAt),
+    enPreviewedAt: legacyImageSpec ? '' : readString(value.enPreviewedAt),
     createdAt: readString(value.createdAt) || new Date().toISOString(),
     updatedAt: readString(value.updatedAt) || new Date().toISOString(),
   }

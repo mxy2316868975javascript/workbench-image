@@ -2,6 +2,14 @@
 import { AppError } from '../errors.ts'
 import { extractJson } from '../openai/extract-json.ts'
 import { stripAuthorLines } from './author-filter.ts'
+import {
+  extractHashtags,
+  mergeXhsTags,
+  normalizeXhsTags,
+  splitTitleAndTags,
+  stripHashtags,
+  XHS_PUBLISH_SPEC,
+} from './publish-spec.ts'
 import type { LinkCoverBrief, LinkCoverLine, LinkCoverLineRole } from './types'
 
 const COVER_LINE_ROLES: LinkCoverLineRole[] = ['title', 'subtitle', 'series', 'badge', 'other']
@@ -15,27 +23,19 @@ function readRole(value: unknown): LinkCoverLineRole {
   return COVER_LINE_ROLES.includes(value as LinkCoverLineRole) ? (value as LinkCoverLineRole) : 'other'
 }
 
-/** 标签去重、去 #、限 5 个；顺序保持模型给出的「系列 / 泛词 / 长尾」。 */
+/** 标签去重、去 #、限 10 个；顺序保持模型给出的「系列 / 泛词 / 长尾」。 */
 function normalizeTags(value: unknown): string[] {
-  const seen = new Set<string>()
-  const tags: string[] = []
-  for (const item of Array.isArray(value) ? value : []) {
-    const tag = readText(item, 20).replace(/^#/, '').trim()
-    if (!tag) continue
-    const key = tag.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    tags.push(tag)
-    if (tags.length >= 5) break
-  }
-  return tags
+  return normalizeXhsTags(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [])
 }
 
-function parseCoverLines(value: unknown): LinkCoverLine[] {
+function parseCoverLines(value: unknown, tagsOut: string[] = []): LinkCoverLine[] {
   const lines: LinkCoverLine[] = []
   for (const item of Array.isArray(value) ? value : []) {
     const record = typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : null
-    const text = readText(record ? record.text : item, 40)
+    const raw = readText(record ? record.text : item, 60)
+    if (!raw) continue
+    tagsOut.push(...extractHashtags(raw))
+    const text = stripHashtags(raw).slice(0, 40)
     if (!text || isNoiseCoverLine(text)) continue
     lines.push({ role: record ? readRole(record.role) : 'other', text, fromSource: record?.fromSource === true })
     if (lines.length >= 6) break
@@ -77,30 +77,41 @@ function lineKey(text: string): string {
 /** 当前交付标题：选中的候选标题；显式不选时返回空串，由交付层回退原标题。 */
 export function coverTitleOf(brief: LinkCoverBrief | null | undefined): string {
   if (!brief || brief.selectedTitle === null) return ''
-  const candidate = (brief.titles[brief.selectedTitle] ?? brief.titles[0] ?? '').trim()
+  const candidate = splitTitleAndTags(brief.titles[brief.selectedTitle] ?? brief.titles[0] ?? '').title
   if (candidate) return candidate
-  return brief.coverLines?.find((line) => line.role === 'title')?.text.trim() ?? ''
+  const lineTitle = brief.coverLines?.find((line) => line.role === 'title')?.text ?? ''
+  return stripHashtags(lineTitle).trim()
 }
 
 /** 封面图上主标题行应显示的文字：不选候选标题时沿用原标题（限制在行宽内）。 */
 export function coverLineTitleOf(brief: LinkCoverBrief | null | undefined, sourceTitle: string): string {
-  if (!brief) return sourceTitle.trim().slice(0, 40)
-  if (brief.selectedTitle === null) return sourceTitle.trim().slice(0, 40)
+  const cleanSourceTitle = splitTitleAndTags(sourceTitle).title
+  if (!brief) return Array.from(cleanSourceTitle).slice(0, XHS_PUBLISH_SPEC.titleMax).join('')
+  if (brief.selectedTitle === null) {
+    return Array.from(cleanSourceTitle).slice(0, XHS_PUBLISH_SPEC.titleMax).join('')
+  }
   const title = coverTitleOf(brief)
   if (title) return title
-  return brief.coverLines?.find((line) => line.role === 'title')?.text.trim() || sourceTitle.trim().slice(0, 40)
+  return (
+    stripHashtags(brief.coverLines?.find((line) => line.role === 'title')?.text ?? '').trim() ||
+    Array.from(cleanSourceTitle).slice(0, XHS_PUBLISH_SPEC.titleMax).join('')
+  )
 }
 
 /** 编辑封面某一行；改到主标题行时同步候选标题，保证交付标题与封面文字一致。 */
 export function editCoverLine(brief: LinkCoverBrief, index: number, text: string): LinkCoverBrief {
-  const lines = brief.coverLines.map((line, itemIndex) =>
-    itemIndex === index ? { ...line, text: text.slice(0, 40), fromSource: false } : line,
-  )
+  const cleanText = stripHashtags(text)
+  const lines = brief.coverLines.map((line, itemIndex) => {
+    if (itemIndex !== index) return line
+    const limit = line.role === 'title' ? XHS_PUBLISH_SPEC.titleMax : 40
+    return { ...line, text: Array.from(cleanText).slice(0, limit).join(''), fromSource: false }
+  })
   const titleText = lines.find((line) => line.role === 'title')?.text.trim() ?? ''
   const titles = titleText
     ? brief.titles.map((item, itemIndex) => (itemIndex === brief.selectedTitle ? titleText : item))
     : brief.titles
-  return { ...brief, titles, coverLines: lines, coverLine: lines[0]?.text ?? brief.coverLine }
+  const tags = mergeXhsTags(brief.tags, extractHashtags(text)).tags
+  return { ...brief, titles, coverLines: lines, coverLine: lines[0]?.text ?? brief.coverLine, tags }
 }
 
 /** 同一角色只留一条：优先原封面行，避免中英文各写一遍。 */
@@ -177,7 +188,7 @@ export function sanitizeCandidateTitles(titles: string[], episodeCount: number |
   const out: string[] = []
   const seen = new Set<string>()
   for (const raw of titles) {
-    let text = raw.trim()
+    let text = stripHashtags(raw).trim()
     if (!text) continue
     const lead = text.match(/^(\d{1,3})\s*[个条]\s*/)
     if (lead) {
@@ -214,8 +225,9 @@ export function extractFacts(lines: string[]): string[] {
   const out: string[] = []
   const seen = new Set<string>()
   for (const raw of lines) {
-    const text = raw
-      .trim()
+    const cleaned = stripHashtags(raw).trim()
+    if (!cleaned || isNoiseCoverLine(cleaned)) continue
+    const text = cleaned
       .replace(/^\d{1,3}\s*[.、)）:：]\s*/, '')
       .replace(/\s+/g, ' ')
       .trim()
@@ -339,20 +351,48 @@ export function mergeCoverLines(
 export function parseCoverBrief(raw: string): LinkCoverBrief {
   const value = extractJson(raw)
   const record = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
-  const titles = (Array.isArray(record.titles) ? record.titles : [])
-    .map((item) => readText(item, 40))
+  const rawTitles = (Array.isArray(record.titles) ? record.titles : [])
+    .map((item) => readText(item, 80))
     .filter(Boolean)
-    .slice(0, 3)
+  const titleTags: string[] = []
+  const titles: string[] = []
+  for (const rawTitle of rawTitles) {
+    const split = splitTitleAndTags(rawTitle)
+    titleTags.push(...split.tags)
+    if (!split.title) continue
+    if (titles.includes(split.title)) continue
+    titles.push(split.title)
+    if (titles.length >= 3) break
+  }
   if (titles.length === 0) throw new AppError({ kind: 'validation', message: '模型没有返回可用的封面标题' })
-  const tags = normalizeTags(record.tags)
-  const coverLines = dedupeCoverLines(applyVerifiedCount(scopeTitleCount(parseCoverLines(record.coverLines)), null))
-  const caption = (Array.isArray(record.caption) ? record.caption : [])
-    .map((item) => readText(item, 200))
-    .filter(Boolean)
+  if (titles.some((title) => Array.from(title).length > XHS_PUBLISH_SPEC.titleMax)) {
+    throw new AppError({
+      kind: 'validation',
+      message: `封面标题超过 ${XHS_PUBLISH_SPEC.titleMax} 字，请缩短候选标题后重试`,
+    })
+  }
+  const coverLineTags: string[] = []
+  const coverLines = dedupeCoverLines(
+    applyVerifiedCount(scopeTitleCount(parseCoverLines(record.coverLines, coverLineTags)), null),
+  )
+  const hookSplit = splitTitleAndTags(readText(record.hook, 200))
+  const hook = hookSplit.title
+  const captionSplits = (Array.isArray(record.caption) ? record.caption : [])
+    .map((item) => splitTitleAndTags(readText(item, 200)))
+    .filter((item) => item.title)
     .slice(0, 4)
+  const caption = captionSplits.map((item) => item.title)
+  const ctaSplit = splitTitleAndTags(readText(record.cta, 200))
+  const cta = ctaSplit.title
+  const tags = mergeXhsTags(
+    normalizeTags(record.tags),
+    titleTags,
+    coverLineTags,
+    hookSplit.tags,
+    captionSplits.flatMap((item) => item.tags),
+    ctaSplit.tags,
+  ).tags
   const coverVisual = readText(record.coverVisual, 400)
-  const hook = readText(record.hook, 200)
-  const cta = readText(record.cta, 200)
   const missing: string[] = []
   if (coverLines.length === 0) missing.push('coverLines')
   if (!hook) missing.push('hook')
@@ -364,7 +404,7 @@ export function parseCoverBrief(raw: string): LinkCoverBrief {
   if (missing.length > 0) {
     throw new AppError({ kind: 'validation', message: `封面建议不完整，缺少：${missing.join('、')}` })
   }
-  const modelCoverLine = readText(record.coverLine, 40)
+  const modelCoverLine = splitTitleAndTags(readText(record.coverLine, 60)).title
   return {
     titles,
     coverLine: modelCoverLine && !isNoiseCoverLine(modelCoverLine) ? modelCoverLine : coverLines[0]?.text || '',

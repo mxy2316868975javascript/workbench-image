@@ -11,6 +11,7 @@ test('maps mime types to file extensions', () => {
 
 test('slugifies titles for filenames', () => {
   assert.equal(slugify('第1集 | 500个生活冷知识'), '第1集-500个生活冷知识')
+  assert.equal(slugify('标题 #冷知识 #科普'), '标题-冷知识-科普')
   assert.equal(slugify('  a/b:c*d?e  '), 'a-b-c-d-e')
   assert.equal(slugify(''), 'link')
 })
@@ -46,8 +47,14 @@ test('builds a manifest with the expected shape', () => {
     exportedAt: Date.parse('2026-12-12T01:00:00.000Z'),
   })
   assert.equal(manifest.format, 'workbench-link-package')
-  assert.equal(manifest.version, 1)
+  assert.equal(manifest.version, 2)
   assert.equal(manifest.title, '标题')
+  assert.equal(manifest.targetPlatform, 'xiaohongshu')
+  assert.equal(manifest.spec.aspectRatio, '3:4')
+  assert.equal(manifest.spec.titleMax, 20)
+  assert.equal(manifest.spec.bodyMax, 1000)
+  assert.equal(manifest.spec.tagsMax, 10)
+  assert.equal(manifest.spec.imageMax, 18)
   assert.deepEqual(manifest.images, ['generated-1.png'])
   assert.deepEqual(manifest.missing, [1])
   assert.equal(manifest.exportedAt, '2026-12-12T01:00:00.000Z')

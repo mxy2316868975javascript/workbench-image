@@ -2,6 +2,7 @@
 import { AppError } from '../errors.ts'
 import { extractJson } from '../openai/extract-json.ts'
 import { scrubAuthorText } from './author-filter.ts'
+import { extractHashtags, mergeXhsTags, splitTitleAndTags, stripHashtags, XHS_PUBLISH_SPEC } from './publish-spec.ts'
 import type { LinkTranslation } from './types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -27,12 +28,15 @@ export function parseTranslation(raw: string, expectedIndexes: number[], authorT
   const value = extractJson(raw, '翻译模型')
   const record = isRecord(value) ? value : {}
   const scrub = (text: string) => scrubAuthorText(text, authorTerms)
-  const paragraphs = Array.isArray(record.paragraphs)
+  const rawParagraphs = Array.isArray(record.paragraphs)
     ? record.paragraphs
         .filter(isRecord)
-        .map((item) => ({ id: readString(item.id, 80), text: scrub(readString(item.text, 1_200)) }))
+        .map((item) => ({ id: readString(item.id, 80), text: readString(item.text, 1_200) }))
         .filter((item) => item.id && item.text)
     : []
+  const paragraphs = rawParagraphs
+    .map((item) => ({ ...item, text: scrub(stripHashtags(item.text)) }))
+    .filter((item) => item.text)
   const imageLines: Record<number, string[]> = {}
   if (isRecord(record.imageLines)) {
     for (const [key, lines] of Object.entries(record.imageLines)) {
@@ -57,12 +61,25 @@ export function parseTranslation(raw: string, expectedIndexes: number[], authorT
       if (text) imageIllustrations[index] = text
     }
   }
-  const title = scrub(readString(record.title, 200))
+  const rawTitle = readString(record.title, 200)
+  const titleSplit = splitTitleAndTags(rawTitle)
+  const title = scrub(titleSplit.title)
   if (!title) throw new AppError({ kind: 'validation', message: '翻译结果缺少标题' })
+  if (Array.from(title).length > XHS_PUBLISH_SPEC.titleMax) {
+    throw new AppError({
+      kind: 'validation',
+      message: `英文标题超过 ${XHS_PUBLISH_SPEC.titleMax} 字，请缩短标题后重试`,
+    })
+  }
+  const tags = mergeXhsTags(
+    readStringArray(record.tags, 12).map(scrub),
+    titleSplit.tags,
+    rawParagraphs.flatMap((item) => extractHashtags(item.text)),
+  ).tags
   return {
     title,
     paragraphs,
-    tags: readStringArray(record.tags, 12).map(scrub).filter(Boolean),
+    tags,
     summary: scrub(readString(record.summary, 1_200)),
     insights: readStringArray(record.insights, 8).map(scrub).filter(Boolean),
     imageLines,

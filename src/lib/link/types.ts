@@ -59,7 +59,7 @@ export interface GenerationConfig {
   useReference: boolean
   /** 封面是否默认带原封面做参考图；内容页仍看 useReference */
   coverUseReference: boolean
-  /** 生图尺寸，默认竖版 */
+  /** 发布图尺寸：默认小红书 3:4（1080x1440），生成后按比例裁切规范 */
   size: string
   /** 图右下角固定绘制的署名；空字符串表示不署名 */
   signature: string
@@ -69,7 +69,7 @@ export const DEFAULT_GENERATION_CONFIG: GenerationConfig = {
   styleNote: '',
   useReference: false,
   coverUseReference: true,
-  size: '1024x1536',
+  size: '1080x1440',
   signature: '@嗨 momo',
 }
 

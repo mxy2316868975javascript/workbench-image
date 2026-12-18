@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { formatDateTime } from '../date-time.ts'
 import { buildDelivery, buildJson, buildJsonFromDelivery, buildMarkdown, buildMarkdownFromDelivery } from './preview.ts'
 
 function draft() {
@@ -114,6 +115,65 @@ test('delivery includes title, selected segments, tags and images', () => {
   assert.equal(delivery.images[1].generated, null)
   assert.equal(delivery.platform, '小红书')
   assert.equal(delivery.platformCode, 'xhs')
+  assert.equal(delivery.publish.platform, 'xiaohongshu')
+  assert.equal(delivery.publish.title, '一代人有一代人的笑点')
+  assert.equal(delivery.publish.counts.title, 10)
+  assert.equal(delivery.publish.counts.images, 2)
+  assert.equal(delivery.publish.counts.tags, 1)
+  assert.match(delivery.publish.bodyWithTags, /第一段正文/)
+  assert.match(delivery.publish.tagsLine, /^#谐音梗$/)
+})
+
+test('uses explicit exported filenames in delivery and publish warnings', () => {
+  const delivery = buildDelivery(draft(), 'zh', {
+    generatedIndexes: new Set([0]),
+    generatedFiles: { 0: '01-cover.jpg' },
+  })
+  assert.equal(delivery.images[0].generated, '01-cover.jpg')
+  assert.ok(delivery.publish.warnings.some((item) => item.includes('1 张图片未生成')))
+})
+
+test('extra cover publishes correct image count and order', () => {
+  const extra = draft()
+  extra.imagePlan = [
+    {
+      index: 0,
+      role: 'cover',
+      sourceIndex: null,
+      sourceUrl: '',
+      illustration: '',
+      textLines: [],
+      imageId: 'img-c',
+      status: 'sample',
+    },
+    {
+      index: 1,
+      role: 'page',
+      sourceIndex: 0,
+      sourceUrl: 'https://example.com/1.webp',
+      illustration: '',
+      textLines: [],
+      imageId: 'img-1',
+      status: 'done',
+    },
+  ]
+  const delivery = buildDelivery(extra)
+  assert.equal(delivery.publish.counts.images, 2)
+  assert.equal(delivery.images[0].role, 'cover')
+  assert.equal(delivery.images[1].role, 'page')
+})
+
+test('warns when project still uses old non-XHS output size', () => {
+  const base = draft()
+  base.generationConfig = {
+    styleNote: '',
+    useReference: false,
+    coverUseReference: true,
+    size: '1024x1536',
+    signature: '',
+  }
+  const delivery = buildDelivery(base)
+  assert.ok(delivery.publish.warnings.some((item) => item.includes('不是小红书 3:4')))
 })
 
 test('extra cover has no source image and appears in delivery, markdown and JSON', () => {
@@ -196,6 +256,34 @@ test('markdown includes title, paragraphs, tags, images and summary', () => {
   assert.ok(!markdown.includes('source-1.png'))
 })
 
+test('moves source title tags into tags and publish body without duplication', () => {
+  const d = draft()
+  d.source = {
+    ...d.source,
+    title: '第4集 | 500个生活冷知识第四集。#冷知识 #冷知识科普 #科普 #图解万物',
+    caption: '正文第一段 #科普。\n正文第二段',
+    tags: ['#冷知识', '冷知识科普'],
+  }
+  d.noteContent = null
+  d.coverBrief = null
+  const delivery = buildDelivery(d)
+  assert.equal(delivery.title, '第4集 | 500个生活冷知识第四集。')
+  assert.equal(delivery.publish.title, '第4集 | 500个生活冷知识第四集。')
+  assert.ok(!delivery.title.includes('#'))
+  assert.ok(!delivery.paragraphs.some((line) => line.includes('#')))
+  assert.deepEqual(delivery.tags, ['冷知识', '冷知识科普', '科普', '图解万物'])
+  assert.equal(delivery.images.length, 2)
+  const bodyOccurrences = delivery.publish.bodyWithTags.match(/#冷知识 #冷知识科普 #科普 #图解万物/g) ?? []
+  assert.equal(bodyOccurrences.length, 1)
+  const markdown = buildMarkdownFromDelivery(delivery)
+  assert.equal(markdown.split('\n')[0], '# 第4集 | 500个生活冷知识第四集。')
+  assert.ok(!markdown.split('\n')[0].includes('#冷知识'))
+  const json = JSON.parse(buildJsonFromDelivery(delivery))
+  assert.equal(json.title, '第4集 | 500个生活冷知识第四集。')
+  assert.deepEqual(json.tags, ['冷知识', '冷知识科普', '科普', '图解万物'])
+  assert.equal(json.publish.bodyWithTags, delivery.publish.bodyWithTags)
+})
+
 test('json delivery has stable shape without joke fields', () => {
   const parsed = JSON.parse(buildJson(draft()))
   assert.equal(parsed.title, '一代人有一代人的笑点')
@@ -239,7 +327,7 @@ test('english delivery and markdown use the translation', () => {
   assert.ok(markdown.includes('# A generation, a punchline'))
   assert.ok(!markdown.includes('- Author: 豚个自在'))
   assert.ok(markdown.includes('- URL: https://xhslink.com/o/1'))
-  assert.ok(markdown.includes('- Published: 2026-10-14T13:19:18.000Z'))
+  assert.ok(markdown.includes(`- Published: ${formatDateTime('2026-10-14T13:19:18.000Z')}`))
   assert.ok(markdown.includes('Tags: pun'))
   assert.ok(markdown.includes('## Content'))
   assert.ok(markdown.includes('## Summary'))

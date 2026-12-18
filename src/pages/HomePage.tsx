@@ -2,6 +2,7 @@ import { ArrowRight, Link2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { listCharacters } from '@/lib/characters'
+import { formatShortDateTime } from '@/lib/date-time'
 import { listLinkImages } from '@/lib/db/linkImages'
 import { listLinkProjects } from '@/lib/db/linkRepo'
 import type { LinkProjectRecord } from '@/lib/db/types'
@@ -9,10 +10,6 @@ import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
 import { messageOf } from '@/lib/errors'
 import { platformLabel } from '@/lib/link/types'
 import './darkroom.css'
-
-function formatDate(timestamp: number): string {
-  return new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' }).format(new Date(timestamp))
-}
 
 function projectName(project: LinkProjectRecord): string {
   return project.draft.projectName || project.title || '未命名链接拆解'
@@ -88,7 +85,7 @@ function ProjectCard({ project }: { project: LinkProjectRecord }) {
       <span className="min-w-0 flex-1">
         <span className="block truncate text-xs font-semibold text-ink">{projectName(project)}</span>
         <span className="mt-0.5 block text-[10px] text-ink-3">
-          {platformLabel(project.platform)} · 更新于 {formatDate(project.updatedAt)}
+          {platformLabel(project.platform)} · 更新于 {formatShortDateTime(project.updatedAt)}
         </span>
       </span>
     </Link>

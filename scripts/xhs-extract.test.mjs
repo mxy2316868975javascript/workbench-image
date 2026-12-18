@@ -27,3 +27,17 @@ test('falls back to the longest non-author desc when the title is missing', () =
   const note = parseXhsHtml(html)
   assert.equal(note.desc, '这是一段更长的笔记正文。')
 })
+
+test('strips title and desc hashtags and merges topic tags', () => {
+  const html = `
+    <script>
+      "title":"第4集 | 500个生活冷知识第四集。#冷知识 #冷知识科普 #科普 #图解万物",
+      "desc":"正文第一段 #科普",
+      "name":"冷知识","type":"topic"
+    </script>
+  `
+  const note = parseXhsHtml(html)
+  assert.equal(note.title, '第4集 | 500个生活冷知识第四集。')
+  assert.ok(!note.desc.includes('#'))
+  assert.deepEqual(note.tags, ['冷知识', '冷知识科普', '科普', '图解万物'])
+})

@@ -4,7 +4,7 @@ import { assertTranslationComplete, parseTranslation } from './translate-parse.t
 
 test('parses a plain JSON translation', () => {
   const raw = JSON.stringify({
-    title: 'A generation, a punchline',
+    title: 'A pun, a punchline',
     paragraphs: [
       { id: 's1', text: 'First paragraph' },
       { id: 's2', text: 'Second paragraph' },
@@ -16,7 +16,7 @@ test('parses a plain JSON translation', () => {
     imageIllustrations: { 0: 'A chicken in the rain' },
   })
   const result = parseTranslation(raw, [0, 1])
-  assert.equal(result.title, 'A generation, a punchline')
+  assert.equal(result.title, 'A pun, a punchline')
   assert.deepEqual(result.paragraphs, [
     { id: 's1', text: 'First paragraph' },
     { id: 's2', text: 'Second paragraph' },
@@ -52,6 +52,38 @@ test('drops empty paragraph text and invalid lines', () => {
 
 test('throws when the title is missing', () => {
   assert.throws(() => parseTranslation(JSON.stringify({ paragraphs: [] }), []), /翻译结果缺少标题/)
+})
+
+test('rejects an english title over 20 characters and limits tags to 10', () => {
+  assert.throws(
+    () => parseTranslation(JSON.stringify({ title: 'A generation, a punchline' }), []),
+    /英文标题超过 20 字/,
+  )
+  const parsed = parseTranslation(
+    JSON.stringify({
+      title: 'Title',
+      tags: Array.from({ length: 12 }, (_, index) => `tag${index}`),
+    }),
+    [],
+  )
+  assert.equal(parsed.tags.length, 10)
+})
+
+test('strips hashtags from translated title and paragraphs into tags', () => {
+  const parsed = parseTranslation(
+    JSON.stringify({
+      title: 'Title #ready',
+      paragraphs: [
+        { id: 's1', text: 'Body #knowledge' },
+        { id: 's2', text: 'Second paragraph' },
+      ],
+      tags: ['#ready', 'tips'],
+    }),
+    [],
+  )
+  assert.equal(parsed.title, 'Title')
+  assert.deepEqual(parsed.paragraphs[0], { id: 's1', text: 'Body' })
+  assert.deepEqual(parsed.tags, ['ready', 'tips', 'knowledge'])
 })
 
 test('accepts a complete translation', () => {

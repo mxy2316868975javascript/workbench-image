@@ -1,6 +1,7 @@
 import { ChevronDown, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { cn } from '@/lib/cn'
+import { formatTimeOnly } from '@/lib/date-time'
 import type { UsageDailyRecord } from '@/lib/db/types'
 import { getUsage } from '@/lib/db/usage'
 import { type ActivityTone, describeActivity } from '@/lib/model-activity'
@@ -12,10 +13,6 @@ export const TONE_DOT: Record<ActivityTone, string> = {
   success: 'bg-success',
   danger: 'bg-danger',
   warn: 'bg-warn',
-}
-
-function formatTime(timestamp: number): string {
-  return new Date(timestamp).toLocaleTimeString('zh-CN', { hour12: false })
 }
 
 /** footer 上方的调用记录面板。高度固定，展开时才占位，避免主区反复跳动。 */
@@ -102,7 +99,7 @@ export function ActivityPanel() {
                   className="flex items-start gap-2.5 border-b border-line/40 py-1.5 text-[11px] leading-5 last:border-b-0"
                 >
                   <span className={cn('mt-2 h-1.5 w-1.5 shrink-0 rounded-full', TONE_DOT[tone])} />
-                  <span className="shrink-0 font-mono tabular-nums text-ink-3">{formatTime(entry.at)}</span>
+                  <span className="shrink-0 font-mono tabular-nums text-ink-3">{formatTimeOnly(entry.at)}</span>
                   <span className={cn('line-clamp-2 min-w-0 flex-1', tone === 'danger' ? 'text-danger' : 'text-ink-2')}>
                     {text}
                   </span>

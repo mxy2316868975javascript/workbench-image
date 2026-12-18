@@ -1,6 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { IconButton } from '@/components/ui'
+import { formatDateTime } from '@/lib/date-time'
 import { imageSourceToBlob } from '../extensions/source'
 import { filenameFor, formatBytes, formatImageType } from '../normalize'
 import type { ViewerI18n, ViewerImage } from '../types'
@@ -37,7 +38,7 @@ export function InfoPanel({ image, naturalSize, i18n, onClose }: InfoPanelProps)
   const height = naturalSize?.height ?? image.height
   const dimensions = width && height ? `${width} × ${height}` : '—'
   const size = formatBytes(image.byteSize)
-  const createdAt = image.createdAt ? new Date(image.createdAt).toLocaleString('zh-CN') : null
+  const createdAt = image.createdAt ? formatDateTime(image.createdAt) : null
   const metaEntries = Object.entries(image.meta ?? {})
   const [exif, setExif] = useState<Array<[string, string]>>([])
   const [exifState, setExifState] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -73,7 +74,7 @@ export function InfoPanel({ image, naturalSize, i18n, onClose }: InfoPanelProps)
         push(
           '拍摄时间',
           record.DateTimeOriginal instanceof Date
-            ? record.DateTimeOriginal.toLocaleString('zh-CN')
+            ? formatDateTime(record.DateTimeOriginal)
             : textValue(record.DateTimeOriginal),
         )
 

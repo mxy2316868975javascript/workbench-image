@@ -91,3 +91,40 @@ test('xhs source parses counts from strings', () => {
   assert.equal(source.stats.comments, 3)
   assert.equal(source.contentId, 'abc123')
 })
+
+test('strips title and caption hashtags on xhs/douyin and merges tags', () => {
+  const xhs = normalizeXhsSource(
+    { url: 'https://xhslink.com/o/1' },
+    {
+      url: 'https://www.xiaohongshu.com/explore/abc123',
+      source: {
+        title: '第4集 | 500个生活冷知识第四集。#冷知识 #冷知识科普 #科普 #图解万物',
+        desc: '正文第一段 #科普。 正文第二段',
+        author: '作者',
+        tags: ['#冷知识', '冷知识科普'],
+        imageUrls: ['https://img/1.webp'],
+        stats: {},
+      },
+    },
+  )
+  assert.equal(xhs.title, '第4集 | 500个生活冷知识第四集。')
+  assert.ok(!xhs.caption.includes('#'))
+  assert.deepEqual(xhs.tags, ['冷知识', '冷知识科普', '科普', '图解万物'])
+
+  const douyin = normalizeDouyinSource(
+    { url: 'https://v.douyin.com/x/' },
+    {
+      url: 'https://www.douyin.com/note/1',
+      aweme: {
+        aweme_id: '1',
+        desc: '标题 #冷知识#科普',
+        text_extra: [{ hashtag_name: '#冷知识' }, { hashtag_name: '图解万物' }],
+        images: [],
+        statistics: {},
+      },
+    },
+  )
+  assert.equal(douyin.title, '标题')
+  assert.ok(!douyin.caption.includes('#'))
+  assert.deepEqual(douyin.tags, ['冷知识', '图解万物', '科普'])
+})

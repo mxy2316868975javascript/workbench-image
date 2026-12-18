@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { formatDateTime } from '../../../lib/date-time.ts'
 import {
+  buildAnalyzeDetails,
   buildBatchDetails,
+  buildCleanDetails,
   buildContentDetails,
+  buildCoverDetails,
   buildDeliveryDetails,
   buildLinkDetails,
   buildPlanDetails,
@@ -245,6 +249,53 @@ test('delivery details mark generated and missing images', () => {
   assert.ok(images.entries[2].fields.some((field) => field.label === '生成图' && field.value === '未生成'))
 })
 
+test('delivery details use clean title and normalized tags', () => {
+  const dirty = draft({
+    source: source({
+      title: '第4集 | 500个生活冷知识第四集。#冷知识 #冷知识科普 #科普 #图解万物',
+      caption: '正文第一段 #科普',
+      tags: ['#冷知识', '冷知识科普'],
+    }),
+    noteContent: null,
+  })
+  const sections = buildDeliveryDetails(dirty, 'zh')
+  const summary = sections.find((item) => item.id === 'preview-summary')
+  const title = summary.entries[0].fields.find((field) => field.label === '标题')
+  assert.equal(title.value, '第4集 | 500个生活冷知识第四集。')
+  assert.ok(!title.value.includes('#'))
+  assert.ok(summary.entries[0].fields.some((field) => field.label === '标签' && field.value === '4 个'))
+  assert.ok(summary.entries[0].fields.some((field) => field.label === '话题标签' && field.value === '4/10'))
+
+  const clean = buildCleanDetails(dirty)
+  const tags = clean.find((item) => item.id === 'clean-tags')
+  assert.deepEqual(tags.entries[0].lines, ['#冷知识', '#冷知识科普', '#科普', '#图解万物'])
+  const linkSections = buildLinkDetails(dirty, 1)
+  const recognized = linkSections.find((item) => item.id === 'link-recognized')
+  const fetched = recognized.entries[0].fields.find((field) => field.label === '已抓取')
+  assert.ok(!fetched.value.includes('#'))
+
+  const withCover = buildCoverDetails({
+    ...dirty,
+    coverBrief: {
+      titles: ['第4集 | 500个生活冷知识第四集。#冷知识'],
+      coverLine: '标题 #科普',
+      coverLines: [{ role: 'title', text: '标题 #科普', fromSource: false }],
+      coverVisual: '画面',
+      hook: '开头 #冷知识',
+      caption: ['正文 #科普'],
+      cta: '关注 #图解万物',
+      tags: ['#冷知识', '冷知识科普'],
+      selectedTitle: 0,
+    },
+  })
+  const titles = withCover.find((item) => item.id === 'cover-titles')
+  assert.deepEqual(titles.entries[0].lines, ['第4集 | 500个生活冷知识第四集。'])
+  const copy = withCover.find((item) => item.id === 'cover-copy')
+  assert.ok(!JSON.stringify(copy).includes('##'))
+  assert.ok(copy.entries.some((item) => item.lines?.includes('主｜标题')))
+  assert.ok(copy.entries.some((item) => item.lines?.includes('#冷知识')))
+})
+
 test('link details show normalized url and project history', () => {
   const sections = buildLinkDetails(draft(), 6)
   const recognized = sections.find((item) => item.id === 'link-recognized')
@@ -253,4 +304,51 @@ test('link details show normalized url and project history', () => {
   )
   const project = sections.find((item) => item.id === 'link-project')
   assert.ok(project.entries[0].fields.some((field) => field.label === '历史记录' && field.value === '6 条'))
+})
+
+test('formats ISO version timestamps while preserving hash versions and invalid time fallback', () => {
+  const iso = '2026-12-18T00:44:59.967Z'
+  const fields = (sections) =>
+    sections.flatMap((section) =>
+      section.entries.flatMap((entry) => entry.fields.map((field) => [field.label, field.value])),
+    )
+  const d = draft({
+    contentVersion: iso,
+    analysisVersion: iso,
+    confirmedVersion: iso,
+    noteVisionVersion: iso,
+    translationVersion: iso,
+    previewedAt: iso,
+    coverVersion: 'c1-x430js',
+    confirmedCoverVersion: 'c1-x430js',
+    sampleVersion: 'v1-2pml5i',
+    confirmedSampleVersion: 'v1-2pml5i',
+    analysis: {
+      summary: '摘要',
+      insights: ['观察一'],
+      source: 'llm',
+      model: 'test-model',
+      createdAt: iso,
+    },
+  })
+  const analyze = fields(buildAnalyzeDetails(d))
+  assert.ok(analyze.some(([label, value]) => label === '时间' && value === formatDateTime(iso)))
+  assert.ok(analyze.some(([label, value]) => label === '分析版本' && value === formatDateTime(iso)))
+  assert.ok(analyze.some(([label, value]) => label === '内容版本' && value === formatDateTime(iso)))
+  assert.ok(!analyze.some(([, value]) => value === iso))
+
+  const delivery = fields(buildDeliveryDetails(d, 'zh'))
+  assert.ok(delivery.some(([label, value]) => label === '预览时间' && value === formatDateTime(iso)))
+  assert.ok(delivery.some(([label, value]) => label === '内容版本' && value === formatDateTime(iso)))
+  assert.ok(delivery.some(([label, value]) => label === '确认版本' && value === formatDateTime(iso)))
+
+  const cover = fields(buildCoverDetails(d))
+  assert.ok(cover.some(([label, value]) => label === '建议版本' && value === 'c1-x430js'))
+  assert.ok(cover.some(([label, value]) => label === '确认版本' && value === 'c1-x430js'))
+  const plan = fields(buildPlanDetails(d, 'zh'))
+  assert.ok(plan.some(([label, value]) => label === '样图版本' && value === 'v1-2pml5i'))
+
+  const invalid = fields(buildDeliveryDetails(draft({ previewedAt: 'v1' }), 'zh'))
+  assert.ok(invalid.some(([label, value]) => label === '预览时间' && value === '—'))
+  assert.ok(!invalid.some(([, value]) => typeof value === 'string' && value.includes('Invalid Date')))
 })
