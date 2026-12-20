@@ -128,3 +128,34 @@ test('strips title and caption hashtags on xhs/douyin and merges tags', () => {
   assert.ok(!douyin.caption.includes('#'))
   assert.deepEqual(douyin.tags, ['冷知识', '图解万物', '科普'])
 })
+
+test('douyin accepts script-extracted urlList image arrays and keeps long signed URLs', () => {
+  const long = `https://p3-pc-sign.douyinpic.com/tos-cn-i-0813/o${'a'.repeat(360)}~tplv-dy-aweme-images:q75.webp?biz_tag=aweme_images&x-signature=abc`
+  const source = normalizeDouyinSource(
+    { url: 'https://v.douyin.com/x/' },
+    {
+      url: 'https://www.douyin.com/note/2',
+      dom: {
+        title: '标题',
+        author: '作者',
+        publishedAt: '2026-10-14 13:19:18',
+        stats: { likes: '1.2万', collects: 2, comments: 3, shares: 4 },
+        images: [long, 'https://p9-pc-sign.douyinpic.com/tos-cn-i-0813/o2~tplv-dy-aweme-images:q75.webp'],
+      },
+      aweme: {
+        aweme_id: '2',
+        desc: '正文',
+        images: [{ urlList: ['https://p3-pc-sign.douyinpic.com/tos-cn-i-0813/o1~tplv-dy-aweme-images:q75.webp'] }],
+        statistics: {},
+      },
+    },
+  )
+  assert.deepEqual(source.imageUrls, [
+    'https://p3-pc-sign.douyinpic.com/tos-cn-i-0813/o1~tplv-dy-aweme-images:q75.webp',
+    long,
+    'https://p9-pc-sign.douyinpic.com/tos-cn-i-0813/o2~tplv-dy-aweme-images:q75.webp',
+  ])
+  assert.equal(source.imageUrls[1].length > 400, true)
+  assert.equal(source.stats.likes, null)
+  assert.equal(source.stats.collects, null)
+})

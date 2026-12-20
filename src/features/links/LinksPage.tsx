@@ -1,16 +1,24 @@
 import '@xyflow/react/style.css'
-import { Eye, History, Link2, Play, Plus, SkipForward, Square } from 'lucide-react'
+import { Eye, History, Link2, Play, Plus, RefreshCw, Square } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Badge, Button, Input, PageHeader, Spinner } from '@/components/ui'
 import { cn } from '@/lib/cn'
+import { resolveLinkProjectTarget } from '@/lib/link/project-key'
 import { platformLabel } from '@/lib/link/types'
+import { parseLinkInput } from '@/lib/link/url'
 import { HistoryMenu } from './components/HistoryMenu'
 import { ResultPreviewModal } from './components/ResultPreviewModal'
 import { currentLinkDraftId, useLinkWorkflow } from './useLinkWorkflow'
 import { LinkInspector } from './workflow/LinkInspector'
 import { LinkWorkflowCanvas } from './workflow/LinkWorkflowCanvas'
-import { deriveLinkNodes, nextLinkStep, previewDisabledFor } from './workflow/model'
+import {
+  canContinueGeneration,
+  canRegenerateSelection,
+  deriveLinkNodes,
+  nextAutoLinkStep,
+  previewDisabledFor,
+} from './workflow/model'
 import './workflow/workflow.css'
 
 export function LinksPage() {
@@ -18,23 +26,18 @@ export function LinksPage() {
   const run = useLinkWorkflow((state) => state.run)
   const selected = useLinkWorkflow((state) => state.selected)
   const runningZh = useLinkWorkflow((state) => state.runningZh)
-  const runningEn = useLinkWorkflow((state) => state.runningEn)
+  const autoRunning = useLinkWorkflow((state) => state.autoRunning)
   const pipelineRunning = useLinkWorkflow((state) => state.pipelineRunning)
   const restoring = useLinkWorkflow((state) => state.restoring)
-  const pipelineBusy = runningZh || runningEn || pipelineRunning || restoring
-  const imageBusy =
-    draft.imagePlan.some((plan) => plan.status === 'generating') ||
-    draft.enImagePlan.some((plan) => plan.status === 'generating')
+  const pipelineBusy = runningZh || autoRunning || pipelineRunning || restoring
+  const imageBusy = draft.imagePlan.some((plan) => plan.status === 'generating')
   const running = pipelineBusy || imageBusy
   const statusMessage = useLinkWorkflow((state) => state.statusMessage)
-  const enStatusMessage = useLinkWorkflow((state) => state.enStatusMessage)
   const error = useLinkWorkflow((state) => state.error)
-  const enError = useLinkWorkflow((state) => state.enError)
   const history = useLinkWorkflow((state) => state.history)
   const health = useLinkWorkflow((state) => state.health)
   const images = useLinkWorkflow((state) => state.images)
   const generated = useLinkWorkflow((state) => state.generated)
-  const generatedEn = useLinkWorkflow((state) => state.generatedEn)
   const setUrl = useLinkWorkflow((state) => state.setUrl)
   const select = useLinkWorkflow((state) => state.select)
   const start = useLinkWorkflow((state) => state.start)
@@ -44,7 +47,7 @@ export function LinksPage() {
   const retry = useLinkWorkflow((state) => state.retry)
   const regenerateImage = useLinkWorkflow((state) => state.regenerateImage)
   const generateSample = useLinkWorkflow((state) => state.generateSample)
-  const runBatch = useLinkWorkflow((state) => state.runBatch)
+  const regenerateSelected = useLinkWorkflow((state) => state.regenerateSelected)
   const confirmAnalysis = useLinkWorkflow((state) => state.confirmAnalysis)
   const runCover = useLinkWorkflow((state) => state.runCover)
   const selectCoverTitle = useLinkWorkflow((state) => state.selectCoverTitle)
@@ -54,11 +57,13 @@ export function LinksPage() {
   const resetCoverLinesFromSource = useLinkWorkflow((state) => state.resetCoverLinesFromSource)
   const restoreOriginalCover = useLinkWorkflow((state) => state.restoreOriginalCover)
   const applyCoverMode = useLinkWorkflow((state) => state.applyCoverMode)
+  const rebuildCardPlans = useLinkWorkflow((state) => state.rebuildCardPlans)
+  const setCoverLayout = useLinkWorkflow((state) => state.setCoverLayout)
+  const setCardDeliverySelected = useLinkWorkflow((state) => state.setCardDeliverySelected)
   const confirmCover = useLinkWorkflow((state) => state.confirmCover)
   const confirmSample = useLinkWorkflow((state) => state.confirmSample)
   const updateGenerationConfig = useLinkWorkflow((state) => state.updateGenerationConfig)
   const previewOpen = useLinkWorkflow((state) => state.previewOpen)
-  const previewLanguage = useLinkWorkflow((state) => state.previewLanguage)
   const openPreview = useLinkWorkflow((state) => state.openPreview)
   const closePreview = useLinkWorkflow((state) => state.closePreview)
   const dedupeProjects = useLinkWorkflow((state) => state.dedupeProjects)
@@ -75,24 +80,20 @@ export function LinksPage() {
   const requestedProject = searchParams.get('project')
   const bootstrapped = useRef(false)
   const nodes = useMemo(() => deriveLinkNodes({ draft, run }), [draft, run])
-  const targetLanguage =
-    selected === 'translate' || selected === 'en-sample' || selected === 'en-batch' || selected === 'en-preview'
-      ? 'en'
-      : 'zh'
-  const previewDisabled = previewDisabledFor(draft, targetLanguage)
-  const nextStep = useMemo(() => nextLinkStep(draft), [draft])
-  const nextStepLabel =
-    nextStep.kind === 'action'
-      ? {
-          vision: '解析图片',
-          analyze: '内容拆解',
-          cover: '生成封面标题',
-          sample: '生成样图',
-          batch: '批量生成',
-        }[nextStep.action]
-      : nextStep.kind === 'wait'
-        ? nextStep.message
-        : '所有步骤已完成'
+  const previewDisabled = previewDisabledFor(draft)
+  const nextStep = useMemo(() => nextAutoLinkStep(draft), [draft])
+  const parsedInput = useMemo(() => parseLinkInput(draft.url), [draft.url])
+  const target = useMemo(
+    () => (parsedInput.url ? resolveLinkProjectTarget({ draft, url: parsedInput.url, history }) : null),
+    [draft, history, parsedInput.url],
+  )
+  const resumable = Boolean(draft.source && target?.id === draft.id)
+  const canContinue = resumable && canContinueGeneration(draft)
+  const canRegenerate = resumable && canRegenerateSelection(draft)
+  const continueTitle = !canContinue ? (nextStep.kind === 'wait' ? nextStep.message : '没有待继续的步骤') : undefined
+  const regenerateTitle = canRegenerate
+    ? '重新生成封面样图和当前勾选且已生成/失败的内容卡片，未勾选和待生成卡片不动'
+    : '需要先确认文案和封面，并已有封面样图或已选的内容卡片'
 
   useEffect(() => {
     if (bootstrapped.current) return
@@ -149,7 +150,7 @@ export function LinksPage() {
                 variant="ghost"
                 leftIcon={<Eye className="h-3.5 w-3.5" />}
                 disabled={previewDisabled}
-                onClick={() => void openPreview(targetLanguage)}
+                onClick={() => void openPreview()}
               >
                 预览
               </Button>
@@ -181,7 +182,9 @@ export function LinksPage() {
             value={draft.url}
             onChange={(event) => setUrl(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !running && draft.url) void start()
+              if (event.key !== 'Enter' || running || !draft.url) return
+              if (!resumable) void start(parsedInput.url || draft.url)
+              else if (canContinue) void continueRun()
             }}
             placeholder="粘贴小红书 / 抖音链接或分享文案"
             className="h-7 min-w-[140px] flex-1 border-0 bg-transparent px-0 text-[12px] shadow-none focus:border-transparent focus:ring-0"
@@ -191,28 +194,44 @@ export function LinksPage() {
             <Badge tone={draft.platform === 'douyin' ? 'info' : 'accent'}>{platformLabel(draft.platform)}</Badge>
           ) : null}
           <span className="h-4 w-px shrink-0 bg-line" aria-hidden="true" />
-          <Button
-            size="sm"
-            variant="primary"
-            leftIcon={<Play className="h-3.5 w-3.5" />}
-            loading={running}
-            disabled={running || !draft.url}
-            onClick={() => void start()}
-            className="h-7 px-2.5"
-          >
-            开始
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 w-7 px-0"
-            aria-label={`继续：${nextStepLabel}`}
-            title={`继续：${nextStepLabel}`}
-            disabled={running || !draft.url}
-            onClick={() => void continueRun()}
-          >
-            <SkipForward className="h-3.5 w-3.5" />
-          </Button>
+          {resumable ? (
+            <>
+              <Button
+                size="sm"
+                variant={canContinue ? 'primary' : 'secondary'}
+                leftIcon={<Play className="h-3.5 w-3.5" />}
+                disabled={running || !draft.url || !canContinue}
+                title={continueTitle}
+                onClick={() => void continueRun()}
+                className="h-7 px-2.5"
+              >
+                继续生成
+              </Button>
+              <Button
+                size="sm"
+                variant={!canContinue ? 'primary' : 'secondary'}
+                leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                disabled={running || !draft.url || !canRegenerate}
+                title={regenerateTitle}
+                onClick={() => void regenerateSelected()}
+                className="h-7 px-2.5"
+              >
+                重新生成
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              variant="primary"
+              leftIcon={<Play className="h-3.5 w-3.5" />}
+              loading={running}
+              disabled={running || !draft.url}
+              onClick={() => void start(parsedInput.url || draft.url)}
+              className="h-7 px-2.5"
+            >
+              {running ? '生成中' : '一键生成'}
+            </Button>
+          )}
           {running ? (
             <Button
               size="sm"
@@ -228,20 +247,12 @@ export function LinksPage() {
         </div>
       </PageHeader>
 
-      {statusMessage || enStatusMessage || error || enError || (health && !health.ego) ? (
+      {statusMessage || error || (health && !health.ego) ? (
         <div className="shrink-0 space-y-1 border-b border-line bg-panel/60 px-4 py-1.5">
           {statusMessage ? (
             <p className="flex items-center gap-1.5 text-[10px] text-ink-3">
-              <Badge tone="accent">中</Badge>
-              {runningZh ? <Spinner className="h-3 w-3" /> : null}
+              {autoRunning || runningZh ? <Spinner className="h-3 w-3" /> : null}
               {statusMessage}
-            </p>
-          ) : null}
-          {enStatusMessage ? (
-            <p className="flex items-center gap-1.5 text-[10px] text-ink-3">
-              <Badge tone="info">英</Badge>
-              {runningEn ? <Spinner className="h-3 w-3" /> : null}
-              {enStatusMessage}
             </p>
           ) : null}
           {error ? (
@@ -258,23 +269,6 @@ export function LinksPage() {
                 onClick={() => {
                   if (nextStep.kind !== 'done') select(nextStep.node)
                 }}
-              >
-                去处理
-              </Button>
-            </p>
-          ) : null}
-          {enError ? (
-            <p
-              role="alert"
-              className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger-soft/60 px-2.5 py-1.5 text-[10px] text-danger"
-            >
-              <span className="flex-1">{enError}</span>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-5 shrink-0 px-1.5 text-[9px] text-danger hover:bg-danger/10"
-                disabled={runningEn}
-                onClick={() => select('translate')}
               >
                 去处理
               </Button>
@@ -301,20 +295,18 @@ export function LinksPage() {
             nodes={nodes}
             nodeId={selected}
             runningZh={runningZh}
-            runningEn={runningEn}
             busy={running}
             pipelineBusy={pipelineBusy}
             error={error}
-            enError={enError}
             health={health}
             historyCount={history.length}
             generationConfig={draft.generationConfig}
             onSetUrl={setUrl}
             onStart={() => void start()}
-            onStop={(language) => stop(language)}
-            onStopImage={(index, language) => stopImage(index, language)}
+            onStop={() => stop()}
+            onStopImage={(index) => stopImage(index)}
             onRetry={retry}
-            onRetryImage={(index, language) => void regenerateImage(index, language)}
+            onRetryImage={(index) => void regenerateImage(index)}
             onConfirm={() => void confirmAnalysis()}
             onRunCover={() => void runCover()}
             onSelectCoverTitle={(index) => selectCoverTitle(index)}
@@ -324,12 +316,16 @@ export function LinksPage() {
             onResetCoverLines={() => resetCoverLinesFromSource()}
             onRestoreOriginalCover={() => restoreOriginalCover()}
             onApplyCoverMode={(mode) => void applyCoverMode(mode)}
+            onSetCoverLayout={(layout) => setCoverLayout(layout)}
+            onRebuildCardPlans={() => void rebuildCardPlans()}
+            onSetDeliverySelected={(index, selected) => setCardDeliverySelected(index, selected)}
             onConfirmCover={() => confirmCover()}
-            onGenerateSample={(language) => void generateSample(language)}
-            onConfirmSample={(language) => confirmSample(language)}
-            onRunBatch={(language) => void runBatch(language)}
+            onGenerateSample={() => void generateSample()}
+            onConfirmSample={() => confirmSample()}
+            onContinueGeneration={() => void continueRun()}
+            onRegenerateSelected={() => void regenerateSelected()}
             onUpdateConfig={updateGenerationConfig}
-            onPreview={(language) => void openPreview(language)}
+            onPreview={() => void openPreview()}
             onNew={newDraft}
           />
         </aside>
@@ -344,8 +340,6 @@ export function LinksPage() {
         draft={draft}
         images={images}
         generated={generated}
-        generatedEn={generatedEn}
-        language={previewLanguage}
         onClose={closePreview}
       />
 

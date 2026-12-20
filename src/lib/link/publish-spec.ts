@@ -11,10 +11,16 @@ export const XHS_PUBLISH_SPEC = {
   aspectRatio: '3:4' as const,
   outputWidth: 1080,
   outputHeight: 1440,
-  /** 当前图片接口兼容的竖版请求尺寸，生成后按 3:4 裁切缩放到 outputWidth x outputHeight */
-  requestSize: '1024x1536',
+  /** 图片接口兼容的竖版 3:4 请求尺寸，与 outputWidth x outputHeight 同比例 */
+  requestSize: '1152x1536',
   outputSize: '1080x1440',
 }
+
+/** 单篇封面固定占 1 张，因此最多可选 17 张内容卡片参与交付。 */
+export const XHS_CONTENT_CARD_MAX = XHS_PUBLISH_SPEC.imageMax - 1
+
+/** 新计划默认只勾选前 3 张内容卡片参与交付，先快速看效果；用户可在批量节点勾选更多。 */
+export const XHS_DEFAULT_CONTENT_CARDS = 3
 
 export interface LinkPublishCounts {
   title: number

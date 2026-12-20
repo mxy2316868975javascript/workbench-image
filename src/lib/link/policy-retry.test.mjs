@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AppError } from '../errors.ts'
-import { buildLinkImagePrompt } from './image-prompt.ts'
+import { buildLinkImagePrompt, drawableImageLines } from './image-prompt.ts'
 import { formatStructureLock } from './page-structure.ts'
 import { generateWithPolicyRetry, isContentPolicyError, parseOptimizedLinkPrompt } from './policy-retry.ts'
 
@@ -259,6 +259,99 @@ test('reuses initial overrides without calling the optimizer again', async () =>
   assert.equal(optimizeCalls, 0)
 })
 
+test('parses panel illustrations and keeps optional shape for legacy prompts', () => {
+  const parsed = parseOptimizedLinkPrompt(
+    JSON.stringify({
+      topic: '安全主题',
+      illustration: '安全画面',
+      styleNote: '安全画风',
+      panelIllustrations: ['上格画面', '下格画面'],
+    }),
+  )
+  assert.deepEqual(parsed.panelIllustrations, ['上格画面', '下格画面'])
+  assert.equal('panelIllustrations' in parseOptimizedLinkPrompt(JSON.stringify(FALLBACK_OVERRIDES)), false)
+  assert.throws(
+    () => parseOptimizedLinkPrompt(JSON.stringify({ ...FALLBACK_OVERRIDES, panelIllustrations: ['上格画面', ''] })),
+    /存在空的分格画面描述/,
+  )
+})
+
+test('card prompt keeps per-panel lines and applies per-panel overrides', () => {
+  const source = {
+    platform: 'xhs',
+    url: 'https://xhslink.com/o/1',
+    resolvedUrl: 'https://www.xiaohongshu.com/explore/1',
+    contentId: '1',
+    title: '标题',
+    author: '作者',
+    authorId: '',
+    publishedAt: '',
+    stats: { likes: null, collects: null, comments: null, shares: null },
+    tags: [],
+    caption: '',
+    imageUrls: [],
+    coverUrl: '',
+    videoUrl: '',
+  }
+  const structure = {
+    layout: '上下双格',
+    panelCount: 2,
+    panels: [
+      {
+        position: '上格',
+        content: '原上格画面',
+        textLineIndexes: [0],
+        source: { imageIndexes: [0], segmentIds: [], factId: 'fact-1' },
+      },
+      {
+        position: '下格',
+        content: '原下格画面',
+        textLineIndexes: [1],
+        source: { imageIndexes: [1], segmentIds: [], factId: 'fact-2' },
+      },
+    ],
+    textPlacement: '先上后下',
+  }
+  const plan = {
+    index: 1,
+    role: 'page',
+    sourceIndex: 0,
+    sourceUrl: '',
+    illustration: '卡片画面',
+    textLines: ['上格事实', '下格事实'],
+    structure,
+    imageId: null,
+    status: 'idle',
+  }
+  const config = {
+    styleNote: '',
+    useReference: true,
+    coverUseReference: true,
+    size: '1080x1440',
+    signature: '@作者',
+  }
+  const prompt = buildLinkImagePrompt(
+    source,
+    plan,
+    config,
+    '主题',
+    [],
+    'page',
+    true,
+    {
+      panelIllustrations: ['安全上格', '安全下格'],
+    },
+    2,
+  )
+  assert.ok(prompt.includes('内容卡片固定上下双格'))
+  assert.ok(prompt.includes('上格（第 1 格）画面：安全上格'))
+  assert.ok(prompt.includes('下格（第 2 格）画面：安全下格'))
+  assert.ok(!prompt.includes('原上格画面'))
+  assert.ok(prompt.includes('「上格事实」'))
+  assert.ok(prompt.includes('「下格事实」'))
+  assert.ok(prompt.includes('第 1 张参考图对应上格来源，第 2 张参考图对应下格来源'))
+})
+
 test('prompt overrides only replace topic, illustration and style note', () => {
   const structure = {
     layout: '左右两格',
@@ -303,7 +396,7 @@ test('prompt overrides only replace topic, illustration and style note', () => {
     size: '1080x1440',
     signature: '@作者',
   }
-  const prompt = buildLinkImagePrompt(source, plan, config, 'zh', '原标题主题', ['坏账号'], 'page', true, {
+  const prompt = buildLinkImagePrompt(source, plan, config, '原标题主题', ['坏账号'], 'page', true, {
     topic: '安全主题',
     illustration: '柔和画面',
     styleNote: '安全画风',
@@ -316,8 +409,11 @@ test('prompt overrides only replace topic, illustration and style note', () => {
   assert.ok(!prompt.includes('原画风说明'))
   assert.ok(prompt.includes('「保留标题」\n「第二行」'))
   assert.ok(prompt.includes(formatStructureLock(structure)))
-  assert.ok(prompt.includes('@作者'))
-  assert.ok(prompt.includes('不要出现这些账号或署名：「坏账号」'))
+  assert.ok(prompt.includes('不要出现这些账号或署名：「坏账号」、「@作者」'))
+  assert.ok(prompt.includes('不要自行绘制任何署名'))
+  assert.ok(!prompt.includes('右下角固定绘制'))
+  assert.ok(prompt.includes('1152x1536'))
+  assert.ok(prompt.includes('不裁切内容'))
   assert.ok(prompt.includes('1080x1440'))
   assert.ok(prompt.includes('画风一致性：'))
 })
@@ -356,8 +452,232 @@ test('default prompt uses explicit style note and style consistency rule', () =>
     size: '1080x1440',
     signature: '',
   }
-  const prompt = buildLinkImagePrompt(source, plan, config, 'zh', '标题', [], 'cover', false)
+  const prompt = buildLinkImagePrompt(source, plan, config, '标题', [], 'cover', false)
   assert.match(prompt, /画风：干净的手绘插画/)
   assert.match(prompt, /不要水彩晕染/)
   assert.match(prompt, /画风一致性：/)
+})
+
+test('quote-card prompts render single-page and two-panel templates with shared footer', () => {
+  const source = {
+    platform: 'xhs',
+    url: 'https://xhslink.com/o/1',
+    resolvedUrl: 'https://www.xiaohongshu.com/explore/1',
+    contentId: '1',
+    title: '标题',
+    author: '作者',
+    authorId: '',
+    publishedAt: '',
+    stats: { likes: null, collects: null, comments: null, shares: null },
+    tags: [],
+    caption: '',
+    imageUrls: [],
+    coverUrl: '',
+    videoUrl: '',
+  }
+  const config = {
+    styleNote: '',
+    useReference: false,
+    coverUseReference: true,
+    size: '1080x1440',
+    signature: '@嗨 momo',
+  }
+  const singlePlan = {
+    index: 1,
+    role: 'page',
+    sourceIndex: 0,
+    sourceUrl: '',
+    illustration: '山野场景',
+    textLines: ['自给自足的光', '永远都不会暗'],
+    structure: {
+      layout: '金句整页',
+      panelCount: 1,
+      panels: [{ position: '整页', content: '山野场景', textLineIndexes: [0, 1] }],
+      textPlacement: '整页顶部大标题区，下方完整插画区',
+    },
+    imageId: null,
+    status: 'idle',
+  }
+  const singlePrompt = buildLinkImagePrompt(source, singlePlan, config, '主题', [], 'page', true, undefined, 2)
+  assert.ok(singlePrompt.includes('整页单格'))
+  assert.ok(singlePrompt.includes('「自给自足的光」\n「永远都不会暗」'))
+  assert.ok(!singlePrompt.includes('固定上下双格'))
+  assert.ok(!singlePrompt.includes('上下双格金句卡'))
+  assert.ok(singlePrompt.includes('实际生成画布为竖版 3:4（1152x1536）'))
+  assert.ok(singlePrompt.includes('左右不要留空白边'))
+  assert.ok(singlePrompt.includes('不会裁切标题文字'))
+  assert.ok(singlePrompt.includes('不要自行绘制外框、圆角边框'))
+  assert.ok(singlePrompt.includes('纯白或极浅暖白干净背景'))
+  assert.ok(singlePrompt.includes('毛笔行书'))
+  assert.ok(singlePrompt.includes('完整画出每格画面描述中的全部关键主体、动作和道具'))
+  assert.ok(singlePrompt.includes('不要拆开数字、量词和后面的名词'))
+  assert.ok(singlePrompt.includes('颜色限制只针对标题文字，插画中的物体颜色不受限制'))
+  assert.ok(singlePrompt.includes('画风描述只限制线条、配色、材质与笔触，不得据此减少画面主体'))
+  assert.ok(singlePrompt.includes('完整叙事构图，人物与关键道具齐全'))
+  assert.ok(singlePrompt.includes('所有标题文字统一使用同一种墨黑色'))
+  assert.ok(singlePrompt.includes('不做关键词变色强调'))
+  assert.ok(!singlePrompt.includes('关键词可用暗红色'))
+  assert.ok(!singlePrompt.includes('#7a1f24'))
+  assert.ok(!singlePrompt.includes('深蓝'))
+  assert.ok(singlePrompt.includes('最高优先级：标题文字必须完整清晰'))
+  assert.ok(singlePrompt.includes('标题区只允许纯色/极简浅色背景和标题文字'))
+  assert.ok(singlePrompt.includes('第一行标题顶端必须距整张画布顶部至少 12% 高度'))
+  assert.ok(singlePrompt.includes('绝不能从画布顶部或 4%-6% 位置开始'))
+  assert.ok(singlePrompt.includes('标题文字、始终位于画面最上层') || singlePrompt.includes('始终位于画面最上层'))
+  assert.ok(!singlePrompt.includes('标题不要压住人物脸部'))
+  assert.ok(!singlePrompt.includes('第 1 张参考图对应上格来源'))
+  assert.ok(singlePrompt.includes('按金句卡模板重新设计'))
+
+  const doublePlan = {
+    ...singlePlan,
+    textLines: ['情绪很贵', '要接触让你愉快的人'],
+    structure: {
+      layout: '金句上下双格',
+      panelCount: 2,
+      panels: [
+        { position: '上格', content: '上格独处场景', textLineIndexes: [0] },
+        { position: '下格', content: '下格朋友相聚', textLineIndexes: [1] },
+      ],
+      textPlacement: '先上后下',
+    },
+  }
+  const doublePrompt = buildLinkImagePrompt(source, doublePlan, config, '主题', [], 'page', true, undefined, 2)
+  assert.ok(doublePrompt.includes('上下双格金句卡'))
+  assert.ok(doublePrompt.includes('上格（第 1 格）画面：上格独处场景'))
+  assert.ok(doublePrompt.includes('下格（第 2 格）画面：下格朋友相聚'))
+  assert.ok(doublePrompt.includes('下格必画场景元素（必须全部出现在该格插画区，缺一不可'))
+  assert.ok(doublePrompt.includes('（1）下格朋友相聚'))
+  assert.ok(doublePrompt.includes('下格插画必须完整呈现：下格朋友相聚'))
+  assert.ok(doublePrompt.includes('插画复核：绘制前逐格核对必画场景元素清单'))
+  assert.ok(doublePrompt.includes('上下等分'))
+  assert.ok(doublePrompt.includes('分界线'))
+  assert.ok(doublePrompt.includes('标题块宽度不超过面板宽度的 85%'))
+  assert.ok(doublePrompt.includes('画面中不要出现列表编号'))
+  assert.ok(doublePrompt.includes('人物头部、头发、手、服饰、道具和装饰不得进入标题区或遮挡标题文字'))
+  assert.ok(doublePrompt.includes('负面约束补充：标题文字不得被人物'))
+  assert.ok(doublePrompt.includes('所有标题文字统一使用同一种墨黑色'))
+  assert.ok(doublePrompt.includes('不出现红色、暗红、酒红、赭红、棕色、蓝色或任何彩色高亮'))
+  assert.ok(doublePrompt.includes('下格第一行标题顶端距整张画布顶部至少 54% 高度'))
+  assert.ok(doublePrompt.includes('参考图说明：第 1 张参考图对应上格来源，第 2 张参考图对应下格来源'))
+
+  const propPrompt = buildLinkImagePrompt(
+    source,
+    {
+      ...singlePlan,
+      illustration: '下格：餐桌上一杯盐水、红辣椒和勺子，人物手拿水杯准备喝',
+      textLines: ['用盐水解辣'],
+      structure: {
+        ...singlePlan.structure,
+        panels: [
+          {
+            position: '下格',
+            content: '下格：餐桌上一杯盐水、红辣椒和勺子，人物手拿水杯准备喝',
+            textLineIndexes: [0],
+          },
+        ],
+      },
+    },
+    config,
+    '主题',
+    [],
+    'page',
+    false,
+    undefined,
+    3,
+  )
+  assert.ok(propPrompt.includes('画面：餐桌上一杯盐水、红辣椒和勺子，人物手拿水杯准备喝'))
+  assert.ok(
+    propPrompt.includes(
+      '必画场景元素（必须全部出现在该格插画区，缺一不可，禁止只画人物特写或省略关键道具）：（1）餐桌上一杯盐水（2）红辣椒（3）勺子（4）人物手拿水杯准备喝。',
+    ),
+  )
+  assert.ok(propPrompt.includes('每格画面最终核对（最高优先级）：下格插画区必须实际出现'))
+  assert.ok(propPrompt.includes('距离各自面板底边至少留出约 12% 高度的空白'))
+  assert.ok(propPrompt.includes('位于插画区中部偏上'))
+  assert.ok(propPrompt.includes('桌面、容器和关键道具必须完整露出，不能贴底边或被裁切'))
+
+  const coverPlan = {
+    index: 0,
+    role: 'cover',
+    sourceIndex: null,
+    sourceUrl: '',
+    illustration: '封面主视觉',
+    textLines: ['主标题', '副标题'],
+    structure: {
+      layout: '封面金句双格',
+      panelCount: 2,
+      panels: [
+        { position: '上格', content: '标题与小场景', textLineIndexes: [0, 1] },
+        { position: '下格', content: '封面主视觉', textLineIndexes: [] },
+      ],
+      textPlacement: '上格标题+小场景，下格主视觉',
+    },
+    imageId: null,
+    status: 'idle',
+  }
+  const coverPrompt = buildLinkImagePrompt(source, coverPlan, config, '主标题', [], 'cover', false, undefined, 0)
+  assert.ok(coverPrompt.includes('封面上下双格'))
+  assert.ok(coverPrompt.includes('「主标题」\n「副标题」'))
+  assert.ok(coverPrompt.includes('下格主视觉：封面主视觉'))
+  assert.ok(coverPrompt.includes('最高优先级：标题文字必须完整清晰'))
+  assert.ok(coverPrompt.includes('第一行标题顶端必须距整张画布顶部至少 12% 高度'))
+  assert.ok(coverPrompt.includes('封面上下双格：上格第一行标题顶端距整张画布顶部至少 12% 高度'))
+  assert.ok(coverPrompt.includes('所有标题文字统一使用同一种墨黑色'))
+  assert.ok(coverPrompt.includes('画面中不要出现列表编号'))
+  assert.ok(!coverPrompt.includes('关键词可用暗红色'))
+  assert.ok(!coverPrompt.includes('墨黑色为主、关键词暗红色'))
+  assert.ok(coverPrompt.includes('标题区只允许纯色/极简浅色背景和标题文字'))
+  assert.ok(coverPrompt.includes('底部落款带不要绘制署名'))
+})
+
+test('cover prompt never leaks the platform title when selected title is empty', () => {
+  const source = {
+    platform: 'douyin',
+    url: 'https://v.douyin.com/demo/',
+    resolvedUrl: 'https://www.douyin.com/video/demo',
+    contentId: 'demo',
+    title: '第4集 | 500个生活冷知识第四集。',
+    author: '图解万物',
+    authorId: '',
+    publishedAt: '',
+    stats: { likes: 0, collects: 0, comments: 0, shares: 0 },
+    tags: [],
+    caption: '',
+    imageUrls: [],
+    coverUrl: '',
+    videoUrl: '',
+  }
+  const config = {
+    styleNote: '',
+    useReference: false,
+    coverUseReference: false,
+    size: '1080x1440',
+    signature: '',
+  }
+  const plan = {
+    index: 0,
+    role: 'cover',
+    sourceIndex: 0,
+    sourceUrl: '',
+    illustration: '封面主视觉',
+    textLines: ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV', '本期50条'],
+    structure: {
+      layout: '封面金句整页',
+      panelCount: 1,
+      panels: [{ position: '整页', content: '封面主视觉', textLineIndexes: [0, 1, 2] }],
+      textPlacement: '整页顶部大标题区，下方主视觉插画',
+    },
+    imageId: null,
+    status: 'idle',
+  }
+  const prompt = buildLinkImagePrompt(source, plan, config, undefined, [], 'cover', false, undefined, 0)
+  assert.ok(!prompt.includes('第4集 | 500个生活冷知识第四集。'))
+  assert.ok(prompt.includes('主题：500个生活冷知识(第四集)'))
+  assert.ok(prompt.includes('禁止绘制平台原标题、主题元数据、参考图原文字、集数前缀或任何未列出的第一行标题'))
+})
+
+test('cover prompt keeps an episode-prefixed original title while content lines still filter noise', () => {
+  const lines = ['第4集 | 500个生活冷知识第四集。', '500 Life Trivia · Volume IV']
+  assert.deepEqual(drawableImageLines(lines, { preserveFirst: true }), lines)
+  assert.deepEqual(drawableImageLines(lines, { preserveFirst: false }), ['500 Life Trivia · Volume IV'])
 })

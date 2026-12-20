@@ -1,4 +1,5 @@
 /** 封面布局：把“原图内容页”投影成统一的输出槽位。封面固定 index 0。 */
+import { isCardStructure, quoteCardLayoutLabel } from './page-structure.ts'
 import type { LinkCoverMode, LinkImagePlan, LinkImagePlanStatus, LinkImageRole, LinkPageStructure } from './types.ts'
 
 export interface PlanSeed {
@@ -7,6 +8,7 @@ export interface PlanSeed {
   illustration: string
   textLines: string[]
   structure?: LinkPageStructure
+  deliverySelected?: boolean
   imageId?: string | null
   status?: LinkImagePlanStatus
 }
@@ -25,9 +27,15 @@ function toPlan(
     illustration: seed.illustration ?? '',
     textLines: seed.textLines ? seed.textLines.slice() : [],
     ...(seed.structure ? { structure: seed.structure } : {}),
+    ...(seed.deliverySelected !== undefined ? { deliverySelected: seed.deliverySelected } : {}),
     imageId: seed.imageId ?? null,
     status: seed.status ?? 'idle',
   }
+}
+
+/** 是否参与交付/导出；封面固定参与，旧计划未记录时默认参与。 */
+export function isDeliverySelected(plan: Pick<LinkImagePlan, 'role' | 'deliverySelected'>): boolean {
+  return plan.role === 'cover' || plan.deliverySelected !== false
 }
 
 export function sortPlansByOutputOrder<T extends { index: number }>(plans: T[]): T[] {
@@ -49,8 +57,20 @@ export function planForSourceIndex<T extends { sourceIndex?: number | null }>(
   return plans.find((plan) => plan.sourceIndex === sourceIndex)
 }
 
-export function planRoleLabel(plan: Pick<LinkImagePlan, 'role' | 'sourceIndex' | 'index'>): string {
+/** 一张卡片引用的原图下标：优先读每格来源，旧计划回退到单一 sourceIndex。 */
+export function planSourceIndexes(plan: Pick<LinkImagePlan, 'sourceIndex' | 'structure'>): number[] {
+  const fromPanels = (plan.structure?.panels ?? []).flatMap((panel) => panel.source?.imageIndexes ?? [])
+  const uniquePanels = [...new Set(fromPanels.filter((index) => Number.isInteger(index) && index >= 0))]
+  if (uniquePanels.length > 0) return uniquePanels
+  return plan.sourceIndex === null || plan.sourceIndex === undefined ? [] : [plan.sourceIndex]
+}
+
+export function planRoleLabel(plan: Pick<LinkImagePlan, 'role' | 'sourceIndex' | 'index' | 'structure'>): string {
   if (plan.role === 'cover') return '封面'
+  if (isCardStructure(plan.structure)) {
+    const layout = quoteCardLayoutLabel(plan.structure)
+    return layout ? `卡片 ${plan.index}（${layout}）` : `卡片 ${plan.index}`
+  }
   if (plan.sourceIndex !== null) return `内容页 ${plan.sourceIndex + 1}`
   return `第 ${plan.index + 1} 张`
 }
@@ -83,4 +103,16 @@ export function layoutPlansForCoverMode(input: {
   const cover = toPlan({ ...input.cover, sourceIndex: null }, 0, 'cover', null)
   const contentPlans = pages.map((page, position) => toPlan(page, position + 1, 'page', page.sourceIndex))
   return [cover, ...contentPlans]
+}
+
+/** 卡片计划：封面固定 0，内容卡片按传入顺序重排输出槽位；卡片数不再等于原图数。 */
+export function layoutCardPlans(input: {
+  mode: LinkCoverMode
+  cards: PlanSeed[]
+  cover?: Partial<PlanSeed> | null
+}): LinkImagePlan[] {
+  const coverSourceIndex = input.mode === 'first-image-cover' ? 0 : null
+  const cover = toPlan({ ...input.cover, sourceIndex: coverSourceIndex }, 0, 'cover', coverSourceIndex)
+  const cards = input.cards.map((card, position) => toPlan(card, position + 1, 'page', card.sourceIndex ?? null))
+  return [cover, ...cards]
 }

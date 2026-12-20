@@ -3,8 +3,7 @@ import { listLinkImages } from '@/lib/db/linkImages'
 import type { LinkImageRecord } from '@/lib/db/types'
 import { AppError } from '@/lib/errors'
 import { buildManifest, extensionFor, packageFilename, pickGenerated } from '@/lib/link/export-package'
-import type { LinkImageLanguage } from '@/lib/link/generate'
-import { sortPlansByOutputOrder } from '@/lib/link/plan-layout'
+import { isDeliverySelected, sortPlansByOutputOrder } from '@/lib/link/plan-layout'
 import {
   buildDelivery,
   buildJsonFromDelivery,
@@ -18,40 +17,36 @@ import { buildZip, downloadBlob, type ZipEntry } from '@/lib/zip'
 export interface ExportLinkResult {
   blob: Blob
   exported: number
-  exportedZh: number
-  exportedEn: number
   missing: number[]
-  missingEn: number[]
   exportedAt: number
 }
 
-async function createPackage(
-  draft: LinkDraft,
-  language: LinkImageLanguage,
-): Promise<{ result: ExportLinkResult; title: string }> {
+async function createPackage(draft: LinkDraft): Promise<{ result: ExportLinkResult; title: string }> {
   const records: LinkImageRecord[] = await listLinkImages(draft.id)
-  const english = language === 'en'
-  const plans = sortPlansByOutputOrder(english ? draft.enImagePlan : draft.imagePlan)
+  const plans = sortPlansByOutputOrder(draft.imagePlan).filter(isDeliverySelected)
   const indexes = plans.map((plan) => plan.index)
+  const deliveryOrder = new Map(plans.map((plan, position) => [plan.index, position]))
   const completedIndexes = new Set(
     plans.filter((plan) => plan.status === 'done' || plan.status === 'sample').map((plan) => plan.index),
   )
   const usableRecords = records.filter((record) => completedIndexes.has(record.index))
-  const picked = pickGenerated(usableRecords, indexes, language)
+  const picked = pickGenerated(usableRecords, indexes)
   if (picked.picked.length === 0) {
     throw new AppError({
       kind: 'validation',
-      message: english ? '还没有英文生成图，先生成再导出' : '还没有生成图，先批量生成再导出',
+      message: '还没有生成图，先批量生成再导出',
     })
   }
   const planByIndex = new Map(plans.map((plan) => [plan.index, plan]))
   const imageFiles = picked.picked.map(({ index, record }) => {
     const plan = planByIndex.get(index)
     const role = plan?.role ?? (index === 0 ? 'cover' : 'page')
+    const order = deliveryOrder.get(index) ?? 0
     return {
-      index,
+      index: order,
+      planIndex: index,
       role,
-      file: xhsImageFileName(index, role, extensionFor(record.mime)),
+      file: xhsImageFileName(order, role, extensionFor(record.mime)),
       record,
     }
   })
@@ -71,9 +66,10 @@ async function createPackage(
   }
 
   const exportedAt = Date.now()
-  const generatedIndexes = new Set(imageFiles.map((item) => item.index))
-  const generatedFiles = Object.fromEntries(imageFiles.map((item) => [item.index, item.file]))
-  const delivery = buildDelivery(draft, language, { generatedIndexes, generatedFiles })
+  // buildDelivery 使用原始 plan.index 查图，生成文件名使用交付连续序号（01-cover、02-page-01...）。
+  const deliveryIndexes = new Set(imageFiles.map((item) => item.planIndex))
+  const generatedFiles = Object.fromEntries(imageFiles.map((item) => [item.planIndex, item.file]))
+  const delivery = buildDelivery(draft, { generatedIndexes: deliveryIndexes, generatedFiles })
   if (delivery.publish.errors.length > 0) {
     throw new AppError({ kind: 'validation', message: delivery.publish.errors.join('；') })
   }
@@ -83,14 +79,14 @@ async function createPackage(
   entries.push({ path: 'publish/tags.txt', data: delivery.publish.tagsLine })
   entries.push({
     path: 'publish/publish.md',
-    data: buildPublishMarkdownFromDelivery(delivery, language),
+    data: buildPublishMarkdownFromDelivery(delivery),
   })
   entries.push({
-    path: english ? 'result-en.md' : 'result.md',
-    data: buildMarkdownFromDelivery(delivery, language),
+    path: 'result.md',
+    data: buildMarkdownFromDelivery(delivery),
   })
   entries.push({
-    path: english ? 'result-en.json' : 'result.json',
+    path: 'result.json',
     data: buildJsonFromDelivery(delivery),
   })
 
@@ -102,13 +98,22 @@ async function createPackage(
         title: delivery.publish.title || delivery.title,
         author: draft.source?.author ?? '',
         platform: draft.source?.platform ?? '',
-        language,
         url: draft.source?.url ?? '',
         tags: delivery.tags,
         coverLines: delivery.coverLines,
-        images: english ? [] : imageNames,
-        missing: english ? [] : picked.missing,
-        imageFiles: imageFiles.map(({ index, role, file }) => ({ index, role, file })),
+        images: imageNames,
+        missing: picked.missing.map((index) => deliveryOrder.get(index) ?? index),
+        imageFiles: imageFiles.map(({ index, planIndex, role, file }) => {
+          const deliveryImage = delivery.images.find((image) => image.index === planIndex)
+          return {
+            index,
+            role,
+            file,
+            ...(deliveryImage?.layout ? { layout: deliveryImage.layout } : {}),
+            ...(deliveryImage?.panels ? { panelCount: deliveryImage.panels.length, panels: deliveryImage.panels } : {}),
+            ...(deliveryImage?.sourceIndexes ? { sourceIndexes: deliveryImage.sourceIndexes } : {}),
+          }
+        }),
         publish: {
           title: delivery.publish.title,
           bodyWithTags: delivery.publish.bodyWithTags,
@@ -116,9 +121,6 @@ async function createPackage(
           warnings: delivery.publish.warnings,
           errors: delivery.publish.errors,
         },
-        imagesEn: english ? imageNames : undefined,
-        missingEn: english ? picked.missing : undefined,
-        languages: [language],
         exportedAt,
       }),
       null,
@@ -131,27 +133,18 @@ async function createPackage(
     result: {
       blob: buildZip(entries),
       exported: imageFiles.length,
-      exportedZh: english ? 0 : imageFiles.length,
-      exportedEn: english ? imageFiles.length : 0,
-      missing: english ? [] : picked.missing,
-      missingEn: english ? picked.missing : [],
+      missing: picked.missing.map((index) => deliveryOrder.get(index) ?? index),
       exportedAt,
     },
   }
 }
 
-export async function exportLinkPackage(
-  draft: LinkDraft,
-  language: LinkImageLanguage = 'zh',
-): Promise<ExportLinkResult> {
-  return (await createPackage(draft, language)).result
+export async function exportLinkPackage(draft: LinkDraft): Promise<ExportLinkResult> {
+  return (await createPackage(draft)).result
 }
 
-export async function downloadLinkPackage(
-  draft: LinkDraft,
-  language: LinkImageLanguage = 'zh',
-): Promise<ExportLinkResult> {
-  const { result, title } = await createPackage(draft, language)
-  downloadBlob(result.blob, packageFilename(title, new Date(), language))
+export async function downloadLinkPackage(draft: LinkDraft): Promise<ExportLinkResult> {
+  const { result, title } = await createPackage(draft)
+  downloadBlob(result.blob, packageFilename(title, new Date()))
   return result
 }

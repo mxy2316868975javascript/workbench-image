@@ -50,8 +50,19 @@ export async function listLinkImages(draftId: string): Promise<LinkImageRecord[]
 }
 
 export async function deleteLinkImagesByKinds(draftId: string, kinds: LinkImageKind[]): Promise<void> {
-  const allowed = new Set(kinds)
+  const allowed = new Set<string>(kinds)
   if (allowed.size === 0) return
+  await deleteLinkImageRows(draftId, allowed)
+}
+
+const LEGACY_ENGLISH_KINDS = new Set(['sample-en', 'generated-en'])
+
+/** 删除旧版本遗留下来的英文样图/批量图 Blob，避免升级后永久占用 IndexedDB。 */
+export async function deleteLegacyEnglishLinkImages(draftId: string): Promise<void> {
+  await deleteLinkImageRows(draftId, LEGACY_ENGLISH_KINDS)
+}
+
+async function deleteLinkImageRows(draftId: string, allowed: Set<string>): Promise<void> {
   const db = await getDB()
   const rows = await db.getAllFromIndex('linkImages', 'by-draft', draftId)
   const targets = rows.filter((row) => allowed.has(row.kind))

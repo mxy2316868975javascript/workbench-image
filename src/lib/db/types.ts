@@ -31,7 +31,7 @@ export interface LinkProjectRecord {
   draft: LinkDraft
 }
 
-export type LinkImageKind = 'source' | 'sample' | 'generated' | 'sample-en' | 'generated-en'
+export type LinkImageKind = 'source' | 'sample' | 'generated'
 
 /** 链接拆解重新生成图：source 按原图序号，sample/generated 按计划输出槽位（封面固定 0）。 */
 export interface LinkImageRecord {

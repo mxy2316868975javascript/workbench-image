@@ -26,13 +26,13 @@ export function LinkImageGrid({
           key={item.id}
           type="button"
           onClick={() => onOpen(index)}
-          className="group relative cursor-pointer overflow-hidden rounded-lg border border-line bg-subtle/30 text-left"
+          className="group relative cursor-pointer overflow-hidden rounded-lg border border-line bg-subtle/40 text-left"
         >
           <img
             src={item.src}
             alt={item.alt}
             loading="lazy"
-            className="aspect-[3/4] w-full object-cover transition-transform group-hover:scale-[1.02]"
+            className="aspect-[3/4] w-full bg-subtle/40 object-contain"
           />
           <span className="absolute bottom-1 left-1 rounded bg-black/55 px-1 py-0.5 text-[9px] text-white">
             {item.label}

@@ -36,20 +36,6 @@ export interface LinkAnalysis {
   createdAt: string
 }
 
-/** 英文翻译结果：文案与每图文字行。 */
-export interface LinkTranslation {
-  title: string
-  /** segment.id → 英文段落 */
-  paragraphs: Array<{ id: string; text: string }>
-  tags: string[]
-  summary: string
-  insights: string[]
-  /** plan.index → 英文文字行 */
-  imageLines: Record<number, string[]>
-  /** plan.index → 英文画面描述 */
-  imageIllustrations: Record<number, string>
-}
-
 export type LinkImagePlanStatus = 'idle' | 'sample' | 'generating' | 'done' | 'error'
 
 export interface GenerationConfig {
@@ -59,9 +45,9 @@ export interface GenerationConfig {
   useReference: boolean
   /** 封面是否默认带原封面做参考图；内容页仍看 useReference */
   coverUseReference: boolean
-  /** 发布图尺寸：默认小红书 3:4（1080x1440），生成后按比例裁切规范 */
+  /** 交付图尺寸：默认小红书 3:4（1080x1440），生成后完整适配不裁切 */
   size: string
-  /** 图右下角固定绘制的署名；空字符串表示不署名 */
+  /** 全局落款账号；成图右下角显示为「原创作者：{signature}」，空字符串不显示 */
   signature: string
 }
 
@@ -74,6 +60,12 @@ export const DEFAULT_GENERATION_CONFIG: GenerationConfig = {
 }
 
 /** 内容页版式骨架：生成时必须保持分格、文字位置和阅读顺序不变。 */
+export interface LinkPanelSource {
+  imageIndexes: number[]
+  segmentIds: string[]
+  factId?: string
+}
+
 export interface LinkPageStructure {
   layout: string
   panelCount: number
@@ -81,9 +73,14 @@ export interface LinkPageStructure {
     position: string
     content: string
     textLineIndexes: number[]
+    source?: LinkPanelSource
   }>
   textPlacement: string
 }
+
+export type LinkCoverLayout = 'independent' | 'two-panel'
+
+export const DEFAULT_COVER_LAYOUT: LinkCoverLayout = 'independent'
 
 export type LinkImageRole = 'cover' | 'page'
 
@@ -113,6 +110,8 @@ export interface LinkImagePlan {
   textLines: string[]
   /** 内容页必须保持的版式结构；旧计划可能没有 */
   structure?: LinkPageStructure
+  /** 是否参与最终交付/导出；undefined 按 true 处理，封面始终参与 */
+  deliverySelected?: boolean
   /** 生成结果，linkImages.id */
   imageId: string | null
   status: LinkImagePlanStatus
@@ -181,32 +180,25 @@ export interface LinkDraft {
   noteVisionVersion: string
   /** 封面自动/手动判定结果；旧项目为 null，会按新规则补判定 */
   coverDetection: LinkCoverDetection | null
+  /** 封面内部版式：默认独立封面，可选上下双格；与首图/额外封面来源模式正交 */
+  coverLayout?: LinkCoverLayout
+  /** 封面生图提示词版本；升级后仅让旧封面样图失效并按需重置封面计划 */
+  coverPromptRevision?: string
+  /** 计划格式版本：1=旧版一原图一页，2=旧版上下双格事实卡，3=旧版金句卡，4=清洗后一格一标题金句卡 */
+  planVersion?: number
   /** 逐图生成计划，按输出槽位排序，封面固定 index 0 */
   imagePlan: LinkImagePlan[]
-  /** 英文生成计划，与 imagePlan 并行的一套 */
-  enImagePlan: LinkImagePlan[]
-  /** 英文翻译结果 */
-  translation: LinkTranslation | null
-  /** 翻译完成时对应的 contentVersion */
-  translationVersion: string
   /** 样图生成配置版本，配置变化会让确认失效 */
   sampleVersion: string
   confirmedSampleVersion: string
-  /** 英文样图版本链 */
-  enSampleVersion: string
-  confirmedEnSampleVersion: string
   /** 样图的文字校对结果 */
   sampleCheck: TextVerifyResult | null
-  /** 英文样图的文字校对结果 */
-  enSampleCheck: TextVerifyResult | null
   warnings: string[]
   contentVersion: string
   analysisVersion: string
   confirmedVersion: string
   /** 最近一次打开结果预览的时间；重新分析/换内容时清空 */
   previewedAt: string
-  /** 最近一次打开英文结果预览的时间 */
-  enPreviewedAt: string
   createdAt: string
   updatedAt: string
 }

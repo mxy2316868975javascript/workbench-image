@@ -96,9 +96,7 @@ test('pickProjectWinners prefers the more complete record over a newer sparse on
       ...base.draft,
       noteContent: {},
       analysis: {},
-      translation: {},
       imagePlan: [{}],
-      enImagePlan: [{}],
     },
   }
   const { keep } = pickProjectWinners([sparse, complete])
@@ -130,7 +128,6 @@ function targetDraft(overrides = {}) {
     source: null,
     noteContent: null,
     imagePlan: [],
-    enImagePlan: [],
     ...overrides,
   }
 }

@@ -1,6 +1,7 @@
 /** 链接拆解仓储：草稿整条存，作品信息和分析都在 draft 里；读取时做一次清洗。 */
 
-import { isNoiseCoverLine } from '../link/cover-brief.ts'
+import { isNoiseCoverLine, mergeCoverLines, preferredOriginalCoverTitle } from '../link/cover-brief.ts'
+import { coverStructureOf } from '../link/page-structure.ts'
 import {
   cleanLinkSource,
   extractHashtags,
@@ -15,6 +16,7 @@ import {
   type LinkAnalysis,
   type LinkCoverBrief,
   type LinkCoverDetection,
+  type LinkCoverLayout,
   type LinkCoverLine,
   type LinkCoverLineRole,
   type LinkCoverMode,
@@ -22,9 +24,10 @@ import {
   type LinkImagePlan,
   type LinkImageRole,
   type LinkPageStructure,
+  type LinkPanelSource,
   type LinkSource,
-  type LinkTranslation,
 } from '../link/types.ts'
+import { COVER_PROMPT_REVISION, coverVersionOf } from '../link/version.ts'
 import type { ParsedNoteContent } from '../noteContent.ts'
 import { getDB } from './core.ts'
 import type { LinkProjectRecord } from './types'
@@ -103,6 +106,23 @@ function sanitizeNoteContent(value: unknown): ParsedNoteContent | null {
   return { ...rest, caption, images, segments } as unknown as ParsedNoteContent
 }
 
+function sanitizePanelSource(value: unknown): LinkPanelSource | undefined {
+  if (!isRecord(value)) return undefined
+  const imageIndexes = [
+    ...new Set(
+      (Array.isArray(value.imageIndexes) ? value.imageIndexes : [])
+        .map((entry) => Number(entry))
+        .filter((entry) => Number.isInteger(entry) && entry >= 0),
+    ),
+  ].sort((left, right) => left - right)
+  const segmentIds = readStringArray(value.segmentIds)
+    .map((entry) => entry.trim().slice(0, 80))
+    .filter(Boolean)
+  const factId = readString(value.factId).trim().slice(0, 80)
+  if (imageIndexes.length === 0 && segmentIds.length === 0 && !factId) return undefined
+  return { imageIndexes, segmentIds, ...(factId ? { factId } : {}) }
+}
+
 function sanitizeStructure(value: unknown, textLineCount: number): LinkPageStructure | undefined {
   if (!isRecord(value)) return undefined
   const layout = readString(value.layout).trim().slice(0, 80)
@@ -118,7 +138,8 @@ function sanitizeStructure(value: unknown, textLineCount: number): LinkPageStruc
     const textLineIndexes = [
       ...new Set(rawIndexes.filter((entry) => Number.isInteger(entry) && entry >= 0 && entry < textLineCount)),
     ].sort((left, right) => left - right)
-    panels.push({ position, content, textLineIndexes })
+    const source = sanitizePanelSource(item.source)
+    panels.push({ position, content, textLineIndexes, ...(source ? { source } : {}) })
   }
   if (panels.length === 0) return undefined
   const declared = Number(value.panelCount)
@@ -126,7 +147,7 @@ function sanitizeStructure(value: unknown, textLineCount: number): LinkPageStruc
   return { layout, panelCount: panels.length, panels, textPlacement }
 }
 
-export const LINK_SCHEMA_VERSION = 2
+export const LINK_SCHEMA_VERSION = 3
 
 function sanitizeImagePlan(value: unknown): LinkImagePlan[] {
   if (!Array.isArray(value)) return []
@@ -141,12 +162,13 @@ function sanitizeImagePlan(value: unknown): LinkImagePlan[] {
     seenIndexes.add(outputIndex)
     // generating 是内存态，页面刷新/崩溃后不应继续显示“生成中”；恢复成待生成。
     const status = item.status === 'sample' || item.status === 'done' || item.status === 'error' ? item.status : 'idle'
-    const textLines = readStringArray(item.textLines)
-      .filter((line) => line.trim() && !isNoiseCoverLine(line))
-      .slice(0, 40)
-    const structure = sanitizeStructure(item.structure, textLines.length)
     const role: LinkImageRole =
       item.role === 'cover' || item.role === 'page' ? item.role : outputIndex === 0 ? 'cover' : 'page'
+    const textLines = readStringArray(item.textLines)
+      .map((line) => line.trim())
+      .filter((line, lineIndex) => line && ((role === 'cover' && lineIndex === 0) || !isNoiseCoverLine(line)))
+      .slice(0, 40)
+    const structure = sanitizeStructure(item.structure, textLines.length)
     const rawSourceIndex = item.sourceIndex
     const sourceIndex =
       rawSourceIndex === null
@@ -162,6 +184,7 @@ function sanitizeImagePlan(value: unknown): LinkImagePlan[] {
       illustration: readString(item.illustration),
       textLines,
       ...(structure ? { structure } : {}),
+      deliverySelected: item.deliverySelected !== false,
       imageId: readString(item.imageId) || null,
       status,
     })
@@ -181,51 +204,6 @@ function sanitizeCoverDetection(value: unknown): LinkCoverDetection | null {
     reason: readString(value.reason).slice(0, 300),
     ...(Number.isFinite(confidence) ? { confidence: Math.min(1, Math.max(0, confidence)) } : {}),
     contentVersion: readString(value.contentVersion),
-  }
-}
-
-function sanitizeTranslation(value: unknown): LinkTranslation | null {
-  if (!isRecord(value)) return null
-  const rawParagraphs = Array.isArray(value.paragraphs)
-    ? value.paragraphs
-        .filter(isRecord)
-        .map((item) => ({ id: readString(item.id), text: readString(item.text) }))
-        .filter((item) => item.id && item.text)
-    : []
-  const paragraphs = rawParagraphs
-    .map((item) => ({ ...item, text: stripHashtags(item.text) }))
-    .filter((item) => item.text)
-  const imageLines: Record<number, string[]> = {}
-  if (isRecord(value.imageLines)) {
-    for (const [key, lines] of Object.entries(value.imageLines)) {
-      const index = Number(key)
-      if (!Number.isFinite(index) || !Array.isArray(lines)) continue
-      imageLines[index] = lines.filter((line): line is string => typeof line === 'string').slice(0, 40)
-    }
-  }
-  const imageIllustrations: Record<number, string> = {}
-  if (isRecord(value.imageIllustrations)) {
-    for (const [key, text] of Object.entries(value.imageIllustrations)) {
-      const index = Number(key)
-      if (!Number.isFinite(index)) continue
-      const illustration = readString(text).slice(0, 600)
-      if (illustration) imageIllustrations[index] = illustration
-    }
-  }
-  const title = stripHashtags(readString(value.title)).slice(0, 200)
-  const tags = mergeXhsTags(
-    readStringArray(value.tags),
-    extractHashtags(readString(value.title)),
-    rawParagraphs.flatMap((item) => extractHashtags(item.text)),
-  ).tags
-  return {
-    title,
-    paragraphs,
-    tags,
-    summary: readString(value.summary),
-    insights: readStringArray(value.insights).slice(0, 8),
-    imageLines,
-    imageIllustrations,
   }
 }
 
@@ -269,8 +247,8 @@ function sanitizeCoverLines(value: unknown, tagsOut: string[] = []): LinkCoverLi
     const raw = readString(item.text).trim()
     tagsOut.push(...extractHashtags(raw))
     const text = stripHashtags(raw).slice(0, 40)
-    if (!text || isNoiseCoverLine(text)) continue
     const role = roles.includes(item.role as LinkCoverLineRole) ? (item.role as LinkCoverLineRole) : 'other'
+    if (!text || (role !== 'title' && isNoiseCoverLine(text))) continue
     lines.push({ role, text, fromSource: item.fromSource === true })
     if (lines.length >= 6) break
   }
@@ -301,7 +279,8 @@ function sanitizeCoverBrief(value: unknown): LinkCoverBrief | null {
   }
   if (titles.length === 0) return null
   const rawSelected = value.selectedTitle
-  let selectedTitle: number | null = 0
+  // 缺失 selectedTitle 的旧数据按默认不选标题处理；明确保存过的 0 仍尊重原选择。
+  let selectedTitle: number | null = null
   if (rawSelected === null || rawSelected === -1) {
     selectedTitle = null
   } else if (rawSelected !== undefined) {
@@ -347,7 +326,6 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
   const rawGenerationConfig = isRecord(value.generationConfig) ? value.generationConfig : null
   const legacyImageSpec = rawGenerationConfig !== null && readString(rawGenerationConfig.size) === '1024x1536'
   const rawImagePlan = sanitizeImagePlan(value.imagePlan)
-  const rawEnImagePlan = sanitizeImagePlan(value.enImagePlan)
   const resetPlan = <T extends LinkImagePlan>(plan: T): T => ({
     ...plan,
     imageId: null,
@@ -357,6 +335,78 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
   if (legacyImageSpec) {
     warnings.unshift('已切换为小红书 3:4 发布规格，请重新生成样图和内容页')
   }
+  const coverLayout: LinkCoverLayout = value.coverLayout === 'two-panel' ? 'two-panel' : 'independent'
+  const planVersion =
+    Number.isInteger(Number(value.planVersion)) && Number(value.planVersion) > 0 ? Number(value.planVersion) : 1
+  const coverSource = sanitizeCoverSource(value.coverSource)
+  let coverBrief = sanitizeCoverBrief(value.coverBrief)
+  let coverMigrated = false
+  if (coverBrief && coverSource && coverBrief.selectedTitle === null) {
+    const titleLine = coverBrief.coverLines.find((line) => line.role === 'title')
+    const sourceTitle = splitTitleAndTags(source?.title ?? '').title.trim()
+    const preferredTitle = preferredOriginalCoverTitle(coverSource.lines)
+    if (
+      titleLine &&
+      sourceTitle &&
+      preferredTitle &&
+      titleLine.text.trim() === sourceTitle &&
+      preferredTitle !== titleLine.text.trim()
+    ) {
+      const countMatch = coverBrief.coverLines
+        .map((line) => line.text)
+        .join(' ')
+        .match(/本期\s*(\d{1,3})\s*条/)
+      const episodeCount = countMatch ? Number(countMatch[1]) : null
+      const nextLines = mergeCoverLines(
+        coverBrief.coverLines.filter((line) => line.role !== 'title'),
+        coverSource.lines,
+        preferredTitle,
+        episodeCount,
+        { preserveTitleCount: true },
+      )
+      if (nextLines.length > 0) {
+        coverBrief = {
+          ...coverBrief,
+          coverLines: nextLines,
+          coverLine: nextLines[0]?.text ?? coverBrief.coverLine,
+        }
+        coverMigrated = true
+        warnings.unshift('旧封面标题已改为原封面标题，请重新确认封面并生成样图')
+      }
+    }
+  }
+  const preparedPlans = legacyImageSpec ? rawImagePlan.map(resetPlan) : rawImagePlan
+  const coverPromptStale = readString(value.coverPromptRevision) !== COVER_PROMPT_REVISION
+  const needsCoverRefresh =
+    coverPromptStale &&
+    preparedPlans.some(
+      (plan) =>
+        plan.role === 'cover' &&
+        (plan.status === 'sample' || plan.status === 'done' || plan.status === 'error' || plan.imageId !== null),
+    )
+  if (needsCoverRefresh && !coverMigrated) {
+    warnings.unshift('封面提示词已更新，请重新生成样图')
+  }
+  const resetCoverOutput = coverMigrated || needsCoverRefresh
+  const imagePlan =
+    resetCoverOutput && preparedPlans.some((plan) => plan.role === 'cover')
+      ? preparedPlans.map((plan) => {
+          if (plan.role !== 'cover') return plan
+          const lines = coverMigrated && coverBrief ? coverBrief.coverLines.map((line) => line.text) : plan.textLines
+          return {
+            ...plan,
+            ...(coverMigrated && coverBrief
+              ? {
+                  textLines: lines,
+                  structure: coverStructureOf(lines, coverLayout, planVersion < 4),
+                }
+              : {}),
+            imageId: null,
+            status: 'idle' as const,
+          }
+        })
+      : preparedPlans
+  const invalidateSample = legacyImageSpec || resetCoverOutput
   return {
     id,
     projectName: readString(value.projectName).slice(0, 80),
@@ -367,28 +417,25 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
     analysis: sanitizeAnalysis(value.analysis),
     noteContent: sanitizeNoteContent(value.noteContent),
     authorTerms: readStringArray(value.authorTerms).slice(0, 20),
-    coverBrief: sanitizeCoverBrief(value.coverBrief),
-    coverVersion: readString(value.coverVersion),
-    confirmedCoverVersion: readString(value.confirmedCoverVersion),
-    coverSource: sanitizeCoverSource(value.coverSource),
+    coverBrief,
+    coverVersion:
+      coverMigrated && coverBrief ? coverVersionOf(coverBrief, coverLayout) : readString(value.coverVersion),
+    confirmedCoverVersion: coverMigrated ? '' : readString(value.confirmedCoverVersion),
+    coverSource,
     coverDetection: sanitizeCoverDetection(value.coverDetection),
+    coverLayout,
+    coverPromptRevision: COVER_PROMPT_REVISION,
+    planVersion,
     noteVisionVersion: readString(value.noteVisionVersion),
-    imagePlan: legacyImageSpec ? rawImagePlan.map(resetPlan) : rawImagePlan,
-    enImagePlan: legacyImageSpec ? rawEnImagePlan.map(resetPlan) : rawEnImagePlan,
-    translation: sanitizeTranslation(value.translation),
-    translationVersion: readString(value.translationVersion),
-    sampleVersion: legacyImageSpec ? '' : readString(value.sampleVersion),
-    confirmedSampleVersion: legacyImageSpec ? '' : readString(value.confirmedSampleVersion),
-    enSampleVersion: legacyImageSpec ? '' : readString(value.enSampleVersion),
-    confirmedEnSampleVersion: legacyImageSpec ? '' : readString(value.confirmedEnSampleVersion),
-    sampleCheck: legacyImageSpec ? null : sanitizeSampleCheck(value.sampleCheck),
-    enSampleCheck: legacyImageSpec ? null : sanitizeSampleCheck(value.enSampleCheck),
+    imagePlan,
+    sampleVersion: invalidateSample ? '' : readString(value.sampleVersion),
+    confirmedSampleVersion: invalidateSample ? '' : readString(value.confirmedSampleVersion),
+    sampleCheck: invalidateSample ? null : sanitizeSampleCheck(value.sampleCheck),
     warnings: [...new Set(warnings)].slice(0, 20),
     contentVersion: readString(value.contentVersion),
     analysisVersion: readString(value.analysisVersion),
     confirmedVersion: readString(value.confirmedVersion),
-    previewedAt: legacyImageSpec ? '' : readString(value.previewedAt),
-    enPreviewedAt: legacyImageSpec ? '' : readString(value.enPreviewedAt),
+    previewedAt: invalidateSample ? '' : readString(value.previewedAt),
     createdAt: readString(value.createdAt) || new Date().toISOString(),
     updatedAt: readString(value.updatedAt) || new Date().toISOString(),
   }
@@ -446,7 +493,7 @@ export async function saveLinkProject(draft: LinkDraft): Promise<LinkProjectReco
 /** 只改项目名，不动 updatedAt，避免改名改变去重排序。 */
 export async function renameLinkProject(id: string, name: string): Promise<void> {
   const db = await getDB()
-  const record = await db.get('linkProjects', id)
+  const record = sanitizeLinkProject(await db.get('linkProjects', id))
   if (!record) return
   const projectName = name.slice(0, 80)
   await db.put('linkProjects', {

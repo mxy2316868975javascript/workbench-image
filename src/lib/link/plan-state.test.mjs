@@ -46,7 +46,6 @@ test('done plans prefer the generated record', () => {
   const picked = selectPlanImageRecords(
     [record(0, 'sample'), record(0, 'generated')],
     [plan({ index: 0, status: 'done' })],
-    'zh',
   )
   assert.equal(picked.get(0)?.kind, 'generated')
 })
@@ -55,35 +54,25 @@ test('sample plans prefer the sample record even when generated exists', () => {
   const picked = selectPlanImageRecords(
     [record(0, 'generated'), record(0, 'sample')],
     [plan({ index: 0, status: 'sample' })],
-    'zh',
   )
   assert.equal(picked.get(0)?.kind, 'sample')
 })
 
 test('idle and generating plans restore nothing', () => {
   const records = [record(0, 'sample'), record(0, 'generated')]
-  assert.equal(selectPlanImageRecords(records, [plan({ status: 'idle' })], 'zh').size, 0)
-  assert.equal(selectPlanImageRecords(records, [plan({ status: 'generating' })], 'zh').size, 0)
+  assert.equal(selectPlanImageRecords(records, [plan({ status: 'idle' })]).size, 0)
+  assert.equal(selectPlanImageRecords(records, [plan({ status: 'generating' })]).size, 0)
 })
 
 test('failed plans keep the last successful image as fallback', () => {
-  const picked = selectPlanImageRecords([record(0, 'sample')], [plan({ status: 'error' })], 'zh')
+  const picked = selectPlanImageRecords([record(0, 'sample')], [plan({ status: 'error' })])
   assert.equal(picked.get(0)?.kind, 'sample')
-})
-
-test('english plans only match english kinds', () => {
-  const picked = selectPlanImageRecords(
-    [record(0, 'sample'), record(0, 'generated'), record(0, 'sample-en'), record(0, 'generated-en')],
-    [plan({ index: 0, status: 'done' })],
-    'en',
-  )
-  assert.equal(picked.get(0)?.kind, 'generated-en')
 })
 
 test('selection does not depend on record order', () => {
   const plans = [plan({ index: 0, status: 'done' })]
-  const forward = selectPlanImageRecords([record(0, 'sample'), record(0, 'generated')], plans, 'zh')
-  const reverse = selectPlanImageRecords([record(0, 'generated'), record(0, 'sample')], plans, 'zh')
+  const forward = selectPlanImageRecords([record(0, 'sample'), record(0, 'generated')], plans)
+  const reverse = selectPlanImageRecords([record(0, 'generated'), record(0, 'sample')], plans)
   assert.equal(forward.get(0)?.kind, 'generated')
   assert.equal(reverse.get(0)?.kind, 'generated')
 })

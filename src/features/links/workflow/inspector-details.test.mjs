@@ -10,7 +10,6 @@ import {
   buildDeliveryDetails,
   buildLinkDetails,
   buildPlanDetails,
-  buildTranslationDetails,
   buildVisionDetails,
 } from './inspector-details.ts'
 
@@ -145,34 +144,19 @@ function draft(overrides = {}) {
       plan({ index: 1, status: 'sample', imageId: 'img-1' }),
       plan({ index: 2, status: 'idle', imageId: null }),
     ],
-    enImagePlan: [plan({ index: 0, status: 'done', illustration: 'English illustration', textLines: ['line one'] })],
-    translation: {
-      title: 'English title',
-      paragraphs: [{ id: 'seg-1', text: 'First paragraph' }],
-      tags: ['tag'],
-      summary: 'English summary',
-      insights: ['insight'],
-      imageLines: { 0: ['line one'] },
-      imageIllustrations: { 0: 'English illustration' },
-    },
-    translationVersion: 'v1',
     sampleVersion: 's1',
     confirmedSampleVersion: 's1',
-    enSampleVersion: 'e1',
-    confirmedEnSampleVersion: '',
     sampleCheck: {
       matched: false,
       missing: ['缺一行'],
       extra: ['多一行'],
       mismatched: [{ expected: '甲', actual: '乙' }],
     },
-    enSampleCheck: null,
     warnings: ['第 2 张配图下载失败'],
     contentVersion: 'v1',
     analysisVersion: 'v1',
     confirmedVersion: 'v1',
     previewedAt: '2026-12-09T10:00:00.000Z',
-    enPreviewedAt: '',
     createdAt: '2026-12-09T00:00:00.000Z',
     updatedAt: '2026-12-10T00:00:00.000Z',
     ...overrides,
@@ -204,43 +188,24 @@ test('vision details expose quality, per-image metadata and segments', () => {
   assert.deepEqual(buildVisionDetails(draft({ noteContent: null })), [])
 })
 
-test('translation details pair selected segments and per-image lines', () => {
-  const sections = buildTranslationDetails(draft())
-  const paragraphs = sections.find((item) => item.id === 'translate-paragraphs')
-  assert.equal(paragraphs.entries.length, 1)
-  assert.ok(paragraphs.entries[0].fields.some((field) => field.label === '英文' && field.value === 'First paragraph'))
-  const images = sections.find((item) => item.id === 'translate-images')
-  assert.ok(
-    images.entries[0].fields.some((field) => field.label === '英文画面' && field.value === 'English illustration'),
-  )
-
-  const stale = buildTranslationDetails(draft({ contentVersion: 'v2' }))
-  const summary = stale.find((item) => item.id === 'translate-summary')
-  assert.ok(summary.entries[0].fields.some((field) => field.label === '状态' && field.value === '已过期'))
-  assert.deepEqual(buildTranslationDetails(draft({ translation: null })), [])
-})
-
 test('batch details list every plan and missing indexes', () => {
-  const sections = buildBatchDetails(draft(), 'zh')
+  const sections = buildBatchDetails(draft())
   const status = sections.find((item) => item.id === 'batch-status')
   assert.equal(status.entries.length, 3)
   assert.ok(status.entries[1].fields.some((field) => field.label === '状态' && field.value === '样图'))
   const missing = sections.find((item) => item.id === 'batch-missing')
   assert.ok(missing.entries[0].fields.some((field) => field.label === '序号' && field.value === '内容页 3'))
-  assert.equal(buildBatchDetails(draft({ imagePlan: [] }), 'zh').length, 0)
+  assert.equal(buildBatchDetails(draft({ imagePlan: [] })).length, 0)
 })
 
-test('plan details switch between chinese and english plans', () => {
-  const zh = buildPlanDetails(draft(), 'zh')
+test('plan details display the chinese plan', () => {
+  const zh = buildPlanDetails(draft())
   const planSection = zh.find((item) => item.id === 'sample-plan')
   assert.ok(planSection.entries[0].lines.includes('文字 1：第一行'))
-  const en = buildPlanDetails(draft(), 'en')
-  const enPlan = en.find((item) => item.id === 'sample-plan')
-  assert.ok(enPlan.entries[0].lines.includes('画面：English illustration'))
 })
 
 test('delivery details mark generated and missing images', () => {
-  const sections = buildDeliveryDetails(draft(), 'zh')
+  const sections = buildDeliveryDetails(draft())
   const summary = sections.find((item) => item.id === 'preview-summary')
   assert.ok(summary.entries[0].fields.some((field) => field.label === '生成图' && field.value === '2 张'))
   assert.ok(summary.entries[0].fields.some((field) => field.label === '缺图' && field.value === '1 张'))
@@ -258,7 +223,7 @@ test('delivery details use clean title and normalized tags', () => {
     }),
     noteContent: null,
   })
-  const sections = buildDeliveryDetails(dirty, 'zh')
+  const sections = buildDeliveryDetails(dirty)
   const summary = sections.find((item) => item.id === 'preview-summary')
   const title = summary.entries[0].fields.find((field) => field.label === '标题')
   assert.equal(title.value, '第4集 | 500个生活冷知识第四集。')
@@ -317,7 +282,6 @@ test('formats ISO version timestamps while preserving hash versions and invalid 
     analysisVersion: iso,
     confirmedVersion: iso,
     noteVisionVersion: iso,
-    translationVersion: iso,
     previewedAt: iso,
     coverVersion: 'c1-x430js',
     confirmedCoverVersion: 'c1-x430js',
@@ -337,7 +301,7 @@ test('formats ISO version timestamps while preserving hash versions and invalid 
   assert.ok(analyze.some(([label, value]) => label === '内容版本' && value === formatDateTime(iso)))
   assert.ok(!analyze.some(([, value]) => value === iso))
 
-  const delivery = fields(buildDeliveryDetails(d, 'zh'))
+  const delivery = fields(buildDeliveryDetails(d))
   assert.ok(delivery.some(([label, value]) => label === '预览时间' && value === formatDateTime(iso)))
   assert.ok(delivery.some(([label, value]) => label === '内容版本' && value === formatDateTime(iso)))
   assert.ok(delivery.some(([label, value]) => label === '确认版本' && value === formatDateTime(iso)))
@@ -345,10 +309,23 @@ test('formats ISO version timestamps while preserving hash versions and invalid 
   const cover = fields(buildCoverDetails(d))
   assert.ok(cover.some(([label, value]) => label === '建议版本' && value === 'c1-x430js'))
   assert.ok(cover.some(([label, value]) => label === '确认版本' && value === 'c1-x430js'))
-  const plan = fields(buildPlanDetails(d, 'zh'))
+  const plan = fields(buildPlanDetails(d))
   assert.ok(plan.some(([label, value]) => label === '样图版本' && value === 'v1-2pml5i'))
 
-  const invalid = fields(buildDeliveryDetails(draft({ previewedAt: 'v1' }), 'zh'))
+  const invalid = fields(buildDeliveryDetails(draft({ previewedAt: 'v1' })))
   assert.ok(invalid.some(([label, value]) => label === '预览时间' && value === '—'))
   assert.ok(!invalid.some(([, value]) => typeof value === 'string' && value.includes('Invalid Date')))
+})
+
+test('batch missing list only includes selected delivery cards', () => {
+  const base = draft({
+    imagePlan: [
+      plan({ index: 0, status: 'sample', deliverySelected: true }),
+      plan({ index: 1, status: 'idle', deliverySelected: true }),
+      plan({ index: 2, status: 'idle', deliverySelected: false }),
+    ],
+  })
+  const missing = buildBatchDetails(base).find((item) => item.id === 'batch-missing')
+  assert.ok(missing)
+  assert.equal(missing.entries[0].fields.find((field) => field.label === '序号').value, '内容页 2')
 })

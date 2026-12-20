@@ -1,8 +1,6 @@
 /** 生成计划状态与图片记录的纯逻辑：避免 plan.status 和 linkImages 各说各话。 */
 import type { LinkImagePlan, LinkImagePlanStatus } from './types'
 
-export type PlanLanguage = 'zh' | 'en'
-
 export interface PlanImageRecordLike {
   index: number
   kind: string
@@ -18,9 +16,9 @@ export function isPlanComplete(plan: Pick<LinkImagePlan, 'status'>): boolean {
   return plan.status === 'done' || plan.status === 'sample'
 }
 
-function preferredKinds(status: LinkImagePlanStatus, language: PlanLanguage): string[] {
-  const sampleKind = language === 'en' ? 'sample-en' : 'sample'
-  const generatedKind = language === 'en' ? 'generated-en' : 'generated'
+function preferredKinds(status: LinkImagePlanStatus): string[] {
+  const sampleKind = 'sample'
+  const generatedKind = 'generated'
   if (status === 'sample') return [sampleKind, generatedKind]
   if (status === 'done') return [generatedKind, sampleKind]
   // 生成失败时保留上一次成功的图，避免重试失败后预览直接空白。
@@ -36,7 +34,6 @@ function preferredKinds(status: LinkImagePlanStatus, language: PlanLanguage): st
 export function selectPlanImageRecords<T extends PlanImageRecordLike>(
   records: T[],
   plans: LinkImagePlan[],
-  language: PlanLanguage,
 ): Map<number, T> {
   const bySlot = new Map<string, T>()
   for (const record of records) {
@@ -44,7 +41,7 @@ export function selectPlanImageRecords<T extends PlanImageRecordLike>(
   }
   const picked = new Map<number, T>()
   for (const plan of plans) {
-    for (const kind of preferredKinds(plan.status, language)) {
+    for (const kind of preferredKinds(plan.status)) {
       const record = bySlot.get(`${plan.index}:${kind}`)
       if (!record) continue
       picked.set(plan.index, record)

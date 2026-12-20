@@ -65,9 +65,7 @@ export interface ProjectRecordLike {
     } | null
     noteContent?: unknown
     analysis?: unknown
-    translation?: unknown
     imagePlan?: unknown[]
-    enImagePlan?: unknown[]
   }
 }
 
@@ -93,9 +91,7 @@ function contentScore(record: ProjectRecordLike): number {
     (draft.source ? 4 : 0) +
     (draft.noteContent ? 2 : 0) +
     (draft.analysis ? 1 : 0) +
-    (draft.translation ? 1 : 0) +
-    ((draft.imagePlan?.length ?? 0) > 0 ? 1 : 0) +
-    ((draft.enImagePlan?.length ?? 0) > 0 ? 1 : 0)
+    ((draft.imagePlan?.length ?? 0) > 0 ? 1 : 0)
   )
 }
 
@@ -107,7 +103,6 @@ export interface LinkProjectTargetDraft {
   source: { resolvedUrl?: string; url?: string } | null
   noteContent?: unknown
   imagePlan?: unknown[]
-  enImagePlan?: unknown[]
 }
 
 export interface LinkProjectTargetRecord {
@@ -139,12 +134,7 @@ export function resolveLinkProjectTarget(input: {
 }): LinkProjectTarget {
   const nextUrl = normalizeLinkUrl(input.url)
   const currentUrl = normalizeLinkUrl(input.draft.source?.resolvedUrl || input.draft.url)
-  const hasContent = Boolean(
-    input.draft.source ||
-      input.draft.noteContent ||
-      (input.draft.imagePlan?.length ?? 0) > 0 ||
-      (input.draft.enImagePlan?.length ?? 0) > 0,
-  )
+  const hasContent = Boolean(input.draft.source || input.draft.noteContent || (input.draft.imagePlan?.length ?? 0) > 0)
   if (!nextUrl || (hasContent && currentUrl && nextUrl === currentUrl)) {
     return {
       id: input.draft.id,

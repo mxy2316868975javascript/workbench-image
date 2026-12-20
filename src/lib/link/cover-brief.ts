@@ -71,7 +71,17 @@ function roleOfSourceLine(text: string): LinkCoverLineRole {
 }
 
 function lineKey(text: string): string {
-  return text.toLowerCase().replace(/[\s·•,，。.!！?？:：;；\-—_/|]/g, '')
+  return text.toLowerCase().replace(/[\s·•,，。.!！?？:：;；\-—_/|()（）[\]【】]/g, '')
+}
+
+/** 默认不选标题时：优先沿用原封面自己的中文标题行，避免把平台原标题再当作第一行标题。 */
+export function preferredOriginalCoverTitle(lines: string[]): string {
+  const cleaned = stripAuthorLines(lines, '', []).map((line) => stripHashtags(line).trim())
+  return (
+    cleaned.find(
+      (line) => line && /[\u3400-\u9fff]/.test(line) && Array.from(line).length >= 4 && !isNoiseCoverLine(line),
+    ) ?? ''
+  )
 }
 
 /** 当前交付标题：选中的候选标题；显式不选时返回空串，由交付层回退原标题。 */
@@ -83,12 +93,15 @@ export function coverTitleOf(brief: LinkCoverBrief | null | undefined): string {
   return stripHashtags(lineTitle).trim()
 }
 
-/** 封面图上主标题行应显示的文字：不选候选标题时沿用原标题（限制在行宽内）。 */
+/** 封面图上主标题行应显示的文字：不选候选标题时优先使用封面自己的标题行，避免把平台原标题塞进封面。 */
 export function coverLineTitleOf(brief: LinkCoverBrief | null | undefined, sourceTitle: string): string {
   const cleanSourceTitle = splitTitleAndTags(sourceTitle).title
   if (!brief) return Array.from(cleanSourceTitle).slice(0, XHS_PUBLISH_SPEC.titleMax).join('')
   if (brief.selectedTitle === null) {
-    return Array.from(cleanSourceTitle).slice(0, XHS_PUBLISH_SPEC.titleMax).join('')
+    const lineTitle = stripHashtags(brief.coverLines?.find((line) => line.role === 'title')?.text ?? '').trim()
+    return Array.from(lineTitle || cleanSourceTitle)
+      .slice(0, XHS_PUBLISH_SPEC.titleMax)
+      .join('')
   }
   const title = coverTitleOf(brief)
   if (title) return title
@@ -120,7 +133,7 @@ function dedupeCoverLines(lines: LinkCoverLine[]): LinkCoverLine[] {
   for (const line of lines) {
     const text = line.text.trim()
     const key = lineKey(text)
-    if (!key || isNoiseCoverLine(text)) continue
+    if (!key || (line.role !== 'title' && isNoiseCoverLine(text))) continue
     // 任何角色下重复的整行都只留一条。
     if (out.some((item) => lineKey(item.text) === key)) continue
     if (line.role === 'other') {
@@ -317,6 +330,7 @@ export function mergeCoverLines(
   sourceLines: string[],
   title: string,
   episodeCount: number | null = null,
+  options: { preserveTitleCount?: boolean } = {},
 ): LinkCoverLine[] {
   const source = stripAuthorLines(sourceLines, '', [])
   const generatedTitle = generated.find((line) => line.role === 'title') ?? generated[0]
@@ -336,8 +350,8 @@ export function mergeCoverLines(
       .filter((line) => line !== generatedTitle && line.role !== 'title')
       .map((line) => ({ ...line, fromSource: line.fromSource })),
   ]
-  const scoped = scopeTitleCount(raw)
-  const scopedTitleKey = lineKey(scoped.find((line) => line.role === 'title')?.text ?? '')
+  const scoped = options.preserveTitleCount ? raw : scopeTitleCount(raw)
+  const scopedTitleKey = lineKey(scoped.find((line) => line.role === 'title')?.text ?? mainTitle)
   const withoutTitleDuplicates = scoped.filter((line) => {
     if (line.role === 'title' || !scopedTitleKey) return true
     const key = lineKey(line.text)
@@ -414,6 +428,7 @@ export function parseCoverBrief(raw: string): LinkCoverBrief {
     caption,
     cta,
     tags,
-    selectedTitle: 0,
+    // 默认不选候选标题，沿用原标题；用户仍可在封面节点手动选一条。
+    selectedTitle: null,
   }
 }

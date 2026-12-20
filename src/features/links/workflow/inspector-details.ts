@@ -1,7 +1,13 @@
 /** 检查器详情数据：把 draft / run 派生成可渲染的 section，保持纯函数便于测试。 */
 
 import { formatDateTime, formatVersionStamp } from '../../../lib/date-time.ts'
-import { coverPlanOf, planRoleLabel, sortPlansByOutputOrder } from '../../../lib/link/plan-layout.ts'
+import {
+  coverPlanOf,
+  isDeliverySelected,
+  planRoleLabel,
+  planSourceIndexes,
+  sortPlansByOutputOrder,
+} from '../../../lib/link/plan-layout.ts'
 import { isPlanComplete } from '../../../lib/link/plan-state.ts'
 import { buildDelivery } from '../../../lib/link/preview.ts'
 import { normalizeLinkUrl } from '../../../lib/link/project-key.ts'
@@ -17,16 +23,12 @@ import {
 } from '../../../lib/noteContent.ts'
 import {
   hasStaleAnalysis,
-  hasStaleTranslation,
   isCoverConfirmed,
-  isEnSampleConfirmed,
   isSampleConfirmed,
   type LinkNodeRun,
   type LinkRunMap,
   needsCoverOcr,
 } from './model.ts'
-
-export type DetailLanguage = 'zh' | 'en'
 
 export interface DetailField {
   label: string
@@ -453,7 +455,8 @@ export function buildCoverDetails(draft: LinkDraft): DetailSection[] {
   return sections(
     section('cover-status', '封面状态', [
       entry(undefined, [
-        field('封面布局', mode === 'first-image-cover' ? '首图是独立封面' : '保留全部原图，额外生成封面'),
+        field('封面来源', mode === 'first-image-cover' ? '首图是独立封面' : '保留全部原图，额外生成封面'),
+        field('封面版式', draft.coverLayout === 'two-panel' ? '上下双格' : '独立封面'),
         field(
           '判断来源',
           detection
@@ -591,21 +594,28 @@ function planStructureLines(structure: LinkImagePlan['structure']): string[] {
   ]
 }
 
-export function buildPlanDetails(draft: LinkDraft, language: DetailLanguage): DetailSection[] {
-  const plans = sortPlansByOutputOrder(language === 'en' ? draft.enImagePlan : draft.imagePlan)
+export function buildPlanDetails(draft: LinkDraft): DetailSection[] {
+  const plans = sortPlansByOutputOrder(draft.imagePlan)
   const first = coverPlanOf(plans) ?? plans[0]
   if (!first) return []
   return sections(
     section(
       'sample-plan',
-      language === 'en' ? '英文画面计划' : '画面计划',
+      '画面计划',
       [
         entry(
           planRoleLabel(first),
           [
             field('状态', planStatusLabel(first)),
             field('图片 ID', first.imageId || '未生成'),
-            field('原图', first.sourceIndex === null ? '无原图（按封面文案生成）' : first.sourceUrl),
+            field(
+              '原图',
+              first.sourceIndex === null
+                ? first.role === 'cover'
+                  ? '无原图（按封面文案生成）'
+                  : '无原图（按原文金句生成）'
+                : first.sourceUrl,
+            ),
           ],
           [
             first.illustration ? `画面：${first.illustration}` : '画面：未整理',
@@ -623,11 +633,8 @@ export function buildPlanDetails(draft: LinkDraft, language: DetailLanguage): De
         entry(undefined, [
           field('发布规格', '小红书 3:4（1080×1440）'),
           field('生成尺寸', draft.generationConfig.size),
-          field('样图版本', language === 'en' ? draft.enSampleVersion : draft.sampleVersion),
-          field(
-            '已确认',
-            language === 'en' ? (isEnSampleConfirmed(draft) ? '是' : '否') : isSampleConfirmed(draft) ? '是' : '否',
-          ),
+          field('样图版本', draft.sampleVersion),
+          field('已确认', isSampleConfirmed(draft) ? '是' : '否'),
         ]),
       ],
       { collapsible: true, defaultOpen: false },
@@ -635,8 +642,8 @@ export function buildPlanDetails(draft: LinkDraft, language: DetailLanguage): De
   )
 }
 
-export function buildSampleCheckDetails(draft: LinkDraft, language: DetailLanguage): DetailSection[] {
-  const check = language === 'en' ? draft.enSampleCheck : draft.sampleCheck
+export function buildSampleCheckDetails(draft: LinkDraft): DetailSection[] {
+  const check = draft.sampleCheck
   if (!check) return []
   return sections(
     section(
@@ -663,76 +670,12 @@ export function buildSampleCheckDetails(draft: LinkDraft, language: DetailLangua
   )
 }
 
-export function buildTranslationDetails(draft: LinkDraft): DetailSection[] {
-  const translation = draft.translation
-  if (!translation) return []
-  const content = draft.noteContent
-  const selected = content?.segments.filter((segment) => segment.selected) ?? []
-  const translatedById = new Map(translation.paragraphs.map((paragraph) => [paragraph.id, paragraph.text]))
-  const imagePlans = sortPlansByOutputOrder(draft.imagePlan)
-  return sections(
-    section('translate-summary', '翻译概览', [
-      entry(undefined, [
-        field('标题', translation.title),
-        field('段落', `${translation.paragraphs.length} 段`),
-        field('标签', `${translation.tags.length} 个`),
-        field('摘要', translation.summary ? '已有' : '无'),
-        field('观察', `${translation.insights.length} 条`),
-        field('逐图文字', `${Object.keys(translation.imageLines).length} 张`),
-        field('逐图画面', `${Object.keys(translation.imageIllustrations ?? {}).length} 张`),
-        field('翻译版本', formatVersionStamp(draft.translationVersion)),
-        field('内容版本', formatVersionStamp(draft.contentVersion)),
-        field('状态', hasStaleTranslation(draft) ? '已过期' : '与内容一致'),
-      ]),
-    ]),
-    section(
-      'translate-paragraphs',
-      '逐段对照',
-      selected.length > 0
-        ? selected.map((segment) =>
-            entry(`#${segment.id}`, [
-              field('中文', truncate(segment.text, 160)),
-              field('英文', truncate(translatedById.get(segment.id) ?? '未翻译', 200)),
-            ]),
-          )
-        : [entry(undefined, [field('选中', '0 段')], ['没有选中段落可翻译。'])],
-      { collapsible: true, defaultOpen: true },
-    ),
-    imagePlans.length > 0
-      ? section(
-          'translate-images',
-          '逐图文字与画面',
-          imagePlans.map((plan) => {
-            const englishLines = translation.imageLines[plan.index] ?? []
-            const englishIllustration = translation.imageIllustrations?.[plan.index] ?? ''
-            return entry(planRoleLabel(plan), [
-              field('中文文字', plan.textLines.join(' / ') || '无'),
-              field('英文文字', englishLines.join(' / ') || '未翻译'),
-              field('中文画面', truncate(plan.illustration, 120) || '无'),
-              field('英文画面', truncate(englishIllustration, 160) || '未翻译'),
-            ])
-          }),
-          { collapsible: true, defaultOpen: false },
-        )
-      : null,
-    translation.summary || translation.insights.length > 0
-      ? section(
-          'translate-text',
-          '摘要与观察',
-          [
-            translation.summary ? entry('摘要', [], [translation.summary]) : null,
-            translation.insights.length > 0 ? entry('观察', [], translation.insights) : null,
-          ],
-          { collapsible: true, defaultOpen: false },
-        )
-      : null,
-  )
-}
-
-export function buildBatchDetails(draft: LinkDraft, language: DetailLanguage): DetailSection[] {
-  const plans = sortPlansByOutputOrder(language === 'en' ? draft.enImagePlan : draft.imagePlan)
+export function buildBatchDetails(draft: LinkDraft): DetailSection[] {
+  const plans = sortPlansByOutputOrder(draft.imagePlan)
   if (plans.length === 0) return []
-  const missing = plans.filter((plan) => !isPlanComplete(plan)).map((plan) => planRoleLabel(plan))
+  const missing = plans
+    .filter((plan) => plan.role === 'page' && isDeliverySelected(plan) && !isPlanComplete(plan))
+    .map((plan) => planRoleLabel(plan))
   return sections(
     section(
       'batch-status',
@@ -742,7 +685,18 @@ export function buildBatchDetails(draft: LinkDraft, language: DetailLanguage): D
           field('状态', planStatusLabel(plan)),
           field('图片 ID', plan.imageId || '未生成'),
           field('文字行', `${plan.textLines.length} 行`),
-          field('原图', plan.sourceIndex === null ? '无原图（按封面文案生成）' : plan.sourceUrl),
+          field(
+            '原图',
+            planSourceIndexes(plan).length > 0
+              ? `原图 ${planSourceIndexes(plan)
+                  .map((index) => index + 1)
+                  .join('/')}`
+              : plan.sourceIndex === null
+                ? plan.role === 'cover'
+                  ? '无原图（按封面文案生成）'
+                  : '无原图（按原文金句生成）'
+                : plan.sourceUrl,
+          ),
         ]),
       ),
       { collapsible: true, defaultOpen: true },
@@ -750,13 +704,27 @@ export function buildBatchDetails(draft: LinkDraft, language: DetailLanguage): D
     section(
       'batch-plans',
       '画面计划',
-      plans.map((plan) =>
-        entry(
+      plans.map((plan) => {
+        const sourceIndexes = planSourceIndexes(plan)
+        const panelCount = plan.structure?.panels.length ?? 0
+        const originalLabel =
+          sourceIndexes.length > 0
+            ? `原图 ${sourceIndexes.map((index) => index + 1).join('/')}`
+            : plan.sourceIndex === null
+              ? plan.role === 'cover'
+                ? '无原图（按封面文案生成）'
+                : '无原图（按原文金句生成）'
+              : plan.sourceUrl
+        return entry(
           planRoleLabel(plan),
-          [field('画面', truncate(plan.illustration, 140) || '未整理')],
+          [
+            field('画面', truncate(plan.illustration, 140) || '未整理'),
+            ...(panelCount > 0 ? [field('分格', `${panelCount} 格`)] : []),
+            field('原图', originalLabel),
+          ],
           [...planStructureLines(plan.structure), ...plan.textLines],
-        ),
-      ),
+        )
+      }),
       { collapsible: true, defaultOpen: false },
     ),
     missing.length > 0
@@ -765,8 +733,8 @@ export function buildBatchDetails(draft: LinkDraft, language: DetailLanguage): D
   )
 }
 
-export function buildDeliveryDetails(draft: LinkDraft, language: DetailLanguage): DetailSection[] {
-  const delivery = buildDelivery(draft, language)
+export function buildDeliveryDetails(draft: LinkDraft): DetailSection[] {
+  const delivery = buildDelivery(draft)
   const generated = delivery.images.filter((image) => image.generated)
   const missing = delivery.images.filter((image) => !image.generated)
   return sections(
@@ -798,16 +766,23 @@ export function buildDeliveryDetails(draft: LinkDraft, language: DetailLanguage)
       'preview-images',
       '图片清单',
       delivery.images.map((image) =>
-        entry(image.label, [field('原图', image.sourceUrl || '无'), field('生成图', image.generated || '未生成')]),
+        entry(image.label, [
+          field('原图', image.sourceUrl || '无'),
+          ...(image.layout ? [field('版式', image.layout)] : []),
+          ...(image.sourceIndexes && image.sourceIndexes.length > 1
+            ? [field('原图来源', image.sourceIndexes.map((index) => `原图 ${index + 1}`).join('、'))]
+            : []),
+          ...(image.panels && image.panels.length > 0 ? [field('分格', `${image.panels.length} 格`)] : []),
+          field('生成图', image.generated || '未生成'),
+        ]),
       ),
       { collapsible: true, defaultOpen: false },
     ),
     section('preview-version', '版本', [
       entry(undefined, [
-        field('预览时间', formatDateTime(language === 'en' ? draft.enPreviewedAt : draft.previewedAt)),
+        field('预览时间', formatDateTime(draft.previewedAt)),
         field('内容版本', formatVersionStamp(draft.contentVersion)),
         field('分析版本', formatVersionStamp(draft.analysisVersion)),
-        field('翻译版本', formatVersionStamp(language === 'en' ? draft.translationVersion : '')),
         field('确认版本', formatVersionStamp(draft.confirmedVersion)),
       ]),
     ]),

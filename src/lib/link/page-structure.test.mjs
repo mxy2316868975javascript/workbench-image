@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { coverStructureOf, formatStructureLock, parsePageContent } from './page-structure.ts'
+import {
+  coverStructureOf,
+  formatStructureLock,
+  isCardStructure,
+  isQuoteCardStructure,
+  parsePageContent,
+  validateCardStructure,
+} from './page-structure.ts'
 import { sampleVersionOf } from './version.ts'
 
 const structure = {
@@ -137,9 +144,82 @@ test('sample version changes when the page structure changes', () => {
 test('cover structure tracks confirmed cover text lines and stays stable after JSON round-trip', () => {
   const lines = ['儿保打 99 分的辅食表', '6-8 月龄新手麻麻直接抄']
   const structure = coverStructureOf(lines)
+  assert.equal(structure.layout, '封面金句整页')
   assert.equal(structure.panelCount, 1)
+  assert.equal(structure.panels[0]?.position, '整页')
   assert.deepEqual(structure.panels[0]?.textLineIndexes, [0, 1])
   assert.deepEqual(JSON.parse(JSON.stringify(structure)), structure)
   const changed = coverStructureOf(['只保留一行'])
   assert.deepEqual(changed.panels[0]?.textLineIndexes, [0])
+  assert.equal(changed.panelCount, 1)
+  assert.equal(isCardStructure(changed), false)
+
+  const twoPanel = coverStructureOf(lines, 'two-panel')
+  assert.equal(twoPanel.layout, '封面金句双格')
+  assert.equal(twoPanel.panelCount, 2)
+  assert.deepEqual(twoPanel.panels[0]?.textLineIndexes, [0, 1])
+  assert.deepEqual(twoPanel.panels[1]?.textLineIndexes, [])
+
+  const legacy = coverStructureOf(lines, 'independent', true)
+  assert.equal(legacy.layout, '封面自由构图（不锁定原图分格）')
+})
+
+test('validates fixed top-bottom card structures and allows a single last panel', () => {
+  const card = {
+    layout: '上下双格',
+    panelCount: 2,
+    panels: [
+      { position: '上格', content: '上格画面', textLineIndexes: [0] },
+      { position: '下格', content: '下格画面', textLineIndexes: [1] },
+    ],
+    textPlacement: '先上后下',
+  }
+  assert.equal(isCardStructure(card), true)
+  assert.equal(validateCardStructure(card, 2), card)
+  const single = {
+    ...card,
+    panelCount: 1,
+    panels: [{ position: '上格', content: '单格画面', textLineIndexes: [0] }],
+  }
+  assert.equal(validateCardStructure(single, 1), single)
+  assert.throws(() => validateCardStructure({ ...card, panelCount: 3 }, 2), /分格数|上下两格/)
+  assert.throws(
+    () => validateCardStructure({ ...card, panels: [card.panels[0], { ...card.panels[1], position: '中格' }] }, 2),
+    /位置必须是/,
+  )
+  assert.throws(
+    () => validateCardStructure({ ...card, panels: [card.panels[0], { ...card.panels[1], textLineIndexes: [] }] }, 1),
+    /没有分配文字行/,
+  )
+})
+
+test('validates quote-card single and double layouts in mixed positions', () => {
+  const single = {
+    layout: '金句整页',
+    panelCount: 1,
+    panels: [{ position: '整页', content: '整页大场景', textLineIndexes: [0, 1] }],
+    textPlacement: '整页顶部大标题区，下方完整插画区',
+  }
+  assert.equal(isQuoteCardStructure(single), true)
+  assert.equal(isCardStructure(single), true)
+  assert.equal(validateCardStructure(single, 2), single)
+  const double = {
+    layout: '金句上下双格',
+    panelCount: 2,
+    panels: [
+      { position: '上格', content: '上格画面', textLineIndexes: [0] },
+      { position: '下格', content: '下格画面', textLineIndexes: [1] },
+    ],
+    textPlacement: '先上后下',
+  }
+  assert.equal(isQuoteCardStructure(double), true)
+  assert.equal(validateCardStructure(double, 2), double)
+  assert.throws(
+    () => validateCardStructure({ ...single, panelCount: 2, panels: double.panels }, 2),
+    /单格卡片必须且只能有 1 格/,
+  )
+  assert.throws(
+    () => validateCardStructure({ ...double, panels: [double.panels[1], double.panels[0]] }, 2),
+    /位置必须是/,
+  )
 })

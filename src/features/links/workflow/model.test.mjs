@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { computeSampleVersion } from '../../../lib/link/version.ts'
 import {
+  canContinueGeneration,
   canGenerateSingleImage,
+  canRegenerateSelection,
   deriveLinkNodes,
   generationProgress,
-  hasEnSampleImage,
   hasSampleImage,
-  hasStaleTranslation,
   isConfirmed,
-  isEnSampleConfirmed,
   isPreviewed,
   LINK_EDGES,
   LINK_NODE_IDS,
   needsCoverOcr,
+  nextAutoLinkStep,
   nextLinkStep,
+  selectedGenerationTargets,
 } from './model.ts'
 
 function draft(overrides = {}) {
@@ -26,13 +28,8 @@ function draft(overrides = {}) {
     noteContent: null,
     noteVisionVersion: '',
     imagePlan: [],
-    enImagePlan: [],
-    translation: null,
-    translationVersion: '',
     sampleVersion: '',
     confirmedSampleVersion: '',
-    enSampleVersion: '',
-    confirmedEnSampleVersion: '',
     warnings: [],
     contentVersion: '',
     analysisVersion: '',
@@ -385,169 +382,33 @@ test('batch completes when every plan is generated', () => {
   assert.equal(view(done, 'batch').status, 'success')
 })
 
-test('workflow keeps 14 nodes with two independent chains', () => {
-  assert.equal(LINK_NODE_IDS.length, 14)
-  assert.deepEqual(LINK_NODE_IDS.slice(7), [
-    'sample',
-    'translate',
-    'batch',
-    'en-sample',
-    'en-batch',
-    'preview',
-    'en-preview',
-  ])
+test('workflow keeps 10 chinese-only nodes in one chain', () => {
+  assert.equal(LINK_NODE_IDS.length, 10)
+  assert.deepEqual(LINK_NODE_IDS.slice(7), ['sample', 'batch', 'preview'])
 })
 
 test('analyze flows through the merged confirmation node', () => {
   const pairs = LINK_EDGES.map((item) => `${item.source}->${item.target}`)
   assert.ok(pairs.includes('analyze->cover'))
   assert.ok(pairs.includes('cover->sample'))
-  assert.ok(pairs.includes('cover->translate'))
   assert.ok(!pairs.includes('analyze->sample'))
 })
 
-test('confirmation forks into two independent chains', () => {
+test('workflow has one chinese chain with no english forks', () => {
   const pairs = LINK_EDGES.map((item) => `${item.source}->${item.target}`)
-  assert.ok(pairs.includes('cover->sample'))
-  assert.ok(pairs.includes('sample->batch'))
-  assert.ok(pairs.includes('batch->preview'))
-  assert.ok(pairs.includes('cover->translate'))
-  assert.ok(pairs.includes('translate->en-sample'))
-  assert.ok(pairs.includes('en-sample->en-batch'))
-  assert.ok(pairs.includes('en-batch->en-preview'))
-  assert.equal(LINK_EDGES.filter((item) => item.source === 'cover').length, 2)
+  assert.deepEqual(pairs, [
+    'link->login',
+    'login->content',
+    'content->clean',
+    'clean->vision',
+    'vision->analyze',
+    'analyze->cover',
+    'cover->sample',
+    'sample->batch',
+    'batch->preview',
+  ])
+  assert.equal(LINK_EDGES.filter((item) => item.source === 'cover').length, 1)
   assert.equal(LINK_EDGES.filter((item) => item.target === 'batch').length, 1)
-  assert.equal(LINK_EDGES.filter((item) => item.target === 'en-batch').length, 1)
-})
-
-function translation() {
-  return {
-    title: 'A generation, a punchline',
-    paragraphs: [],
-    tags: ['pun'],
-    summary: '',
-    insights: [],
-    imageLines: { 0: [] },
-  }
-}
-
-test('translate becomes ready after confirmation and warns when content changes', () => {
-  const base = {
-    source: source(),
-    noteContent: noteContent(),
-    analysis: analysis(),
-    contentVersion: 'v1',
-    analysisVersion: 'v1',
-    confirmedVersion: 'v1',
-  }
-  const ready = deriveLinkNodes({ draft: draft(base), run: {} })
-  assert.equal(view(ready, 'translate').status, 'ready')
-
-  const translatedDraft = draft({ ...base, translation: translation(), translationVersion: 'v1' })
-  const translated = deriveLinkNodes({ draft: translatedDraft, run: {} })
-  assert.equal(view(translated, 'translate').status, 'success')
-  assert.equal(hasStaleTranslation(translatedDraft), false)
-
-  const staleDraft = draft({ ...base, translation: translation(), translationVersion: 'v1', contentVersion: 'v2' })
-  const stale = deriveLinkNodes({ draft: staleDraft, run: {} })
-  assert.equal(view(stale, 'translate').status, 'warning')
-  assert.equal(hasStaleTranslation(staleDraft), true)
-})
-
-test('english sample keeps its own version chain', () => {
-  const enPlan = [
-    {
-      index: 0,
-      role: 'cover',
-      sourceIndex: 0,
-      sourceUrl: '',
-      illustration: '',
-      textLines: ['line'],
-      imageId: 'en-1',
-      status: 'sample',
-    },
-  ]
-  const confirmed = draft({ enImagePlan: enPlan, enSampleVersion: 'e1', confirmedEnSampleVersion: 'e1' })
-  assert.equal(hasEnSampleImage(confirmed), true)
-  assert.equal(isEnSampleConfirmed(confirmed), true)
-  assert.equal(isEnSampleConfirmed({ ...confirmed, enSampleVersion: 'e2' }), false)
-})
-
-test('english batch completes only when every english plan is generated', () => {
-  const done = deriveLinkNodes({
-    draft: draft({
-      source: source(),
-      noteContent: noteContent(),
-      imagePlan: imagePlan('idle'),
-      enImagePlan: imagePlan('done'),
-      enSampleVersion: 'e1',
-      confirmedEnSampleVersion: 'e1',
-    }),
-    run: {},
-  })
-  assert.equal(view(done, 'batch').status, 'idle')
-  assert.equal(view(done, 'en-batch').status, 'success')
-})
-
-test('english sample waits for translation, then human confirmation', () => {
-  const base = {
-    source: source(),
-    noteContent: noteContent(),
-    analysis: analysis(),
-    contentVersion: 'v1',
-    analysisVersion: 'v1',
-    confirmedVersion: 'v1',
-    translation: null,
-    translationVersion: '',
-    enImagePlan: [],
-  }
-  const waiting = deriveLinkNodes({ draft: draft(base), run: {} })
-  assert.equal(view(waiting, 'en-sample').status, 'idle')
-
-  const translated = {
-    ...base,
-    translation: translation(),
-    translationVersion: 'v1',
-    enImagePlan: imagePlan('idle'),
-  }
-  const ready = deriveLinkNodes({ draft: draft(translated), run: {} })
-  assert.equal(view(ready, 'en-sample').status, 'ready')
-  assert.equal(view(ready, 'en-batch').status, 'idle')
-  assert.equal(view(ready, 'en-preview').status, 'ready')
-
-  const sampledPlans = [
-    ...imagePlan('sample'),
-    {
-      ...imagePlan('idle')[0],
-      index: 1,
-      role: 'page',
-      sourceIndex: 1,
-      sourceUrl: 'https://example.com/2.webp',
-      imageId: null,
-    },
-  ]
-  const sampled = { ...translated, enImagePlan: sampledPlans, enSampleVersion: 'e1' }
-  const sampledNodes = deriveLinkNodes({ draft: draft(sampled), run: {} })
-  assert.equal(view(sampledNodes, 'en-sample').status, 'waiting_human')
-
-  const confirmed = { ...sampled, confirmedEnSampleVersion: 'e1' }
-  const confirmedNodes = deriveLinkNodes({ draft: draft(confirmed), run: {} })
-  assert.equal(view(confirmedNodes, 'en-sample').status, 'success')
-  assert.equal(view(confirmedNodes, 'en-batch').status, 'ready')
-})
-
-test('english preview completes with its own previewedAt', () => {
-  const translated = draft({
-    source: source(),
-    noteContent: noteContent(),
-    translation: translation(),
-    translationVersion: 'v1',
-    contentVersion: 'v1',
-    enPreviewedAt: '2026-12-12T00:00:00.000Z',
-  })
-  const nodes = deriveLinkNodes({ draft: translated, run: {} })
-  assert.equal(view(nodes, 'en-preview').status, 'success')
-  assert.equal(view(nodes, 'preview').status, 'idle')
 })
 
 test('sample image only follows the cover plan role', () => {
@@ -575,10 +436,10 @@ test('sample image only follows the cover plan role', () => {
   ]
   const pageOnly = draft({ imagePlan: pages })
   assert.equal(hasSampleImage(pageOnly), false)
-  assert.deepEqual(generationProgress(pageOnly), { done: 1, total: 2 })
+  assert.deepEqual(generationProgress(pageOnly), { done: 1, total: 1 })
   const coverSample = draft({ imagePlan: [{ ...pages[0], status: 'sample' }, pages[1]] })
   assert.equal(hasSampleImage(coverSample), true)
-  assert.deepEqual(generationProgress(coverSample), { done: 2, total: 2 })
+  assert.deepEqual(generationProgress(coverSample), { done: 1, total: 1 })
 })
 
 test('stale unconfirmed analysis points cover back to re-analysis', () => {
@@ -624,21 +485,6 @@ test('a failed fetch marks the first substep as error when no substep is reporte
   assert.equal(link.status, 'error')
   assert.equal(link.substeps[0].status, 'error')
   assert.equal(link.substeps[1].status, 'pending')
-})
-
-test('old translations without imageIllustrations are stale when plans have illustrations', () => {
-  const nodes = deriveLinkNodes({
-    draft: draft({
-      source: source(),
-      noteContent: noteContent(),
-      contentVersion: 'v1',
-      translationVersion: 'v1',
-      translation: translation(),
-      enImagePlan: [{ ...imagePlan('idle')[0], illustration: '中文画面' }],
-    }),
-    run: {},
-  })
-  assert.equal(view(nodes, 'translate').status, 'warning')
 })
 
 test('single image generation needs confirmed copy and cover', () => {
@@ -692,4 +538,238 @@ test('cover outside imageUrls needs its own OCR once per content version', () =>
     ),
     false,
   )
+})
+
+test('auto step auto-confirms cover, sample and opens preview in order', () => {
+  const analyzed = draft({
+    source: source(),
+    noteContent: noteContent(),
+    analysis: analysis(),
+    contentVersion: 'v1',
+    analysisVersion: 'v1',
+    coverBrief: coverBrief(),
+    coverVersion: 'c1',
+    imagePlan: imagePlan('idle'),
+  })
+  assert.deepEqual(nextAutoLinkStep(analyzed), {
+    kind: 'action',
+    action: 'confirm-analysis',
+    node: 'cover',
+  })
+  const analysisConfirmed = { ...analyzed, confirmedVersion: 'v1' }
+  assert.deepEqual(nextAutoLinkStep(analysisConfirmed), {
+    kind: 'action',
+    action: 'confirm-cover',
+    node: 'cover',
+  })
+  const coverConfirmed = { ...analysisConfirmed, confirmedCoverVersion: 'c1' }
+  assert.deepEqual(nextAutoLinkStep(coverConfirmed), {
+    kind: 'action',
+    action: 'sample',
+    node: 'sample',
+  })
+
+  const sampledPlans = [
+    ...imagePlan('sample'),
+    {
+      ...imagePlan('idle')[0],
+      index: 1,
+      role: 'page',
+      sourceIndex: 1,
+      sourceUrl: 'https://example.com/2.webp',
+    },
+  ]
+  const sampledBase = { ...coverConfirmed, imagePlan: sampledPlans }
+  const sampled = { ...sampledBase, sampleVersion: computeSampleVersion(sampledBase) }
+  assert.ok(sampled.sampleVersion)
+  assert.deepEqual(nextAutoLinkStep(sampled), {
+    kind: 'action',
+    action: 'confirm-sample',
+    node: 'sample',
+  })
+  const sampleConfirmed = { ...sampled, confirmedSampleVersion: sampled.sampleVersion }
+  assert.deepEqual(nextAutoLinkStep(sampleConfirmed), {
+    kind: 'action',
+    action: 'batch',
+    node: 'batch',
+  })
+  const batchDone = {
+    ...sampleConfirmed,
+    imagePlan: sampledPlans.map((plan) => ({ ...plan, status: 'done' })),
+  }
+  assert.deepEqual(nextAutoLinkStep(batchDone), {
+    kind: 'action',
+    action: 'preview',
+    node: 'preview',
+  })
+  assert.deepEqual(nextAutoLinkStep({ ...batchDone, previewedAt: 'v1' }), { kind: 'done' })
+})
+
+test('auto step stops on failures and stale samples or failed OCR check', () => {
+  const base = draft({
+    source: source(),
+    noteContent: noteContent(),
+    analysis: analysis(),
+    contentVersion: 'v1',
+    analysisVersion: 'v1',
+    coverBrief: coverBrief(),
+    coverVersion: 'c1',
+    confirmedCoverVersion: 'c1',
+    confirmedVersion: 'v1',
+  })
+  const failedSample = { ...base, imagePlan: [{ ...imagePlan('idle')[0], status: 'error' }] }
+  assert.equal(nextAutoLinkStep(failedSample).kind, 'wait')
+  assert.equal(nextAutoLinkStep(failedSample).node, 'sample')
+
+  const sampledBase = { ...base, imagePlan: imagePlan('sample') }
+  const sampled = { ...sampledBase, sampleVersion: computeSampleVersion(sampledBase) }
+  const mismatch = { ...sampled, sampleCheck: { matched: false, missing: [], extra: [], mismatched: [] } }
+  assert.equal(nextAutoLinkStep(mismatch).kind, 'wait')
+  assert.match(nextAutoLinkStep(mismatch).message, /校对未通过/)
+  assert.equal(nextAutoLinkStep({ ...sampled, sampleVersion: 'outdated' }).action, 'sample')
+})
+
+test('only selected content pages count for batch completion and progress', () => {
+  const page = (index, overrides = {}) => ({
+    index,
+    role: 'page',
+    sourceIndex: index,
+    sourceUrl: `https://example.com/${index}.webp`,
+    illustration: '',
+    textLines: [],
+    imageId: null,
+    status: 'idle',
+    ...overrides,
+  })
+  const selectedBase = draft({
+    source: source(),
+    noteContent: noteContent(),
+    analysis: analysis(),
+    contentVersion: 'v1',
+    analysisVersion: 'v1',
+    confirmedVersion: 'v1',
+    coverBrief: coverBrief(),
+    coverVersion: 'c1',
+    confirmedCoverVersion: 'c1',
+    imagePlan: [
+      { ...imagePlan('sample')[0], deliverySelected: true },
+      page(1, { status: 'done', deliverySelected: true }),
+      page(2, { status: 'idle', deliverySelected: false }),
+      page(3, { status: 'error', deliverySelected: false }),
+    ],
+    sampleVersion: 's1',
+  })
+  const expectedVersion = computeSampleVersion(selectedBase)
+  const ready = { ...selectedBase, sampleVersion: expectedVersion, confirmedSampleVersion: expectedVersion }
+  assert.deepEqual(generationProgress(ready), { done: 1, total: 1 })
+  assert.equal(nextLinkStep(ready).kind, 'wait')
+  assert.equal(nextLinkStep(ready).node, 'preview')
+  assert.deepEqual(nextAutoLinkStep(ready), { kind: 'action', action: 'preview', node: 'preview' })
+  const previewed = { ...ready, previewedAt: 'v1' }
+  assert.deepEqual(nextAutoLinkStep(previewed), { kind: 'done' })
+})
+
+test('batch waits when a selected card is failed and ignores failures in unselected cards', () => {
+  const page = (index, overrides = {}) => ({
+    index,
+    role: 'page',
+    sourceIndex: index,
+    sourceUrl: `https://example.com/${index}.webp`,
+    illustration: '',
+    textLines: [],
+    imageId: null,
+    status: 'idle',
+    ...overrides,
+  })
+  const base = draft({
+    source: source(),
+    noteContent: noteContent(),
+    analysis: analysis(),
+    contentVersion: 'v1',
+    analysisVersion: 'v1',
+    confirmedVersion: 'v1',
+    coverBrief: coverBrief(),
+    coverVersion: 'c1',
+    confirmedCoverVersion: 'c1',
+    imagePlan: [
+      { ...imagePlan('sample')[0], deliverySelected: true },
+      page(1, { status: 'done', deliverySelected: true }),
+      page(2, { status: 'error', deliverySelected: true }),
+      page(3, { status: 'error', deliverySelected: false }),
+    ],
+    sampleVersion: 's1',
+  })
+  const version = computeSampleVersion(base)
+  const ready = { ...base, sampleVersion: version, confirmedSampleVersion: version }
+  const step = nextLinkStep(ready)
+  assert.equal(step.kind, 'wait')
+  assert.equal(step.node, 'batch')
+  const withoutSelectedError = {
+    ...ready,
+    imagePlan: ready.imagePlan.map((plan) => (plan.index === 2 ? { ...plan, status: 'done' } : plan)),
+  }
+  assert.deepEqual(nextAutoLinkStep(withoutSelectedError), { kind: 'action', action: 'preview', node: 'preview' })
+})
+
+test('exposes separate continue and regenerate targets for top and batch entries', () => {
+  const page = (index, overrides = {}) => ({
+    index,
+    role: 'page',
+    sourceIndex: index,
+    sourceUrl: `https://example.com/${index}.webp`,
+    illustration: '',
+    textLines: [],
+    imageId: overrides.status === 'done' || overrides.status === 'error' ? `img-${index}` : null,
+    status: 'idle',
+    deliverySelected: true,
+    ...overrides,
+  })
+  const base = draft({
+    source: source(),
+    noteContent: noteContent(),
+    analysis: analysis(),
+    contentVersion: 'v1',
+    analysisVersion: 'v1',
+    confirmedVersion: 'v1',
+    coverBrief: coverBrief(),
+    coverVersion: 'c1',
+    confirmedCoverVersion: 'c1',
+    imagePlan: [
+      { ...imagePlan('sample')[0], deliverySelected: true },
+      page(1, { status: 'done' }),
+      page(2, { status: 'idle' }),
+      page(3, { status: 'error' }),
+      page(4, { status: 'error', deliverySelected: false }),
+    ],
+  })
+  const version = computeSampleVersion(base)
+  const ready = { ...base, sampleVersion: version, confirmedSampleVersion: version }
+
+  const targets = selectedGenerationTargets(ready)
+  assert.deepEqual(
+    targets.continuePages.map((plan) => plan.index),
+    [2, 3],
+  )
+  assert.deepEqual(
+    targets.regeneratePages.map((plan) => plan.index),
+    [1, 3],
+  )
+  assert.equal(targets.regenerateCover, true)
+  assert.equal(canContinueGeneration(ready), true)
+  assert.equal(canRegenerateSelection(ready), true)
+
+  const allSelectedDone = {
+    ...ready,
+    imagePlan: ready.imagePlan.map((plan) =>
+      plan.index === 2 || plan.index === 3
+        ? { ...plan, status: 'done', imageId: plan.index === 2 ? 'img-2' : 'img-3' }
+        : plan,
+    ),
+  }
+  assert.equal(canContinueGeneration({ ...allSelectedDone, previewedAt: '' }), true)
+  assert.equal(canContinueGeneration({ ...allSelectedDone, previewedAt: 'v1' }), false)
+  assert.equal(canRegenerateSelection({ ...allSelectedDone, previewedAt: 'v1' }), true)
+
+  const noDraft = { ...ready, noteContent: null }
+  assert.equal(canRegenerateSelection(noDraft), false)
 })

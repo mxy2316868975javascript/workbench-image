@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, Eye, Languages, Play, RefreshCw, Sparkles, Square, Type } from 'lucide-react'
+import { AlertTriangle, Check, Eye, Play, RefreshCw, Sparkles, Square, Type } from 'lucide-react'
 import { memo, useMemo } from 'react'
 import { useImageViewer } from '@/components/image-viewer'
 import { Badge, Button, EmptyState, Field, Input, Spinner } from '@/components/ui'
@@ -7,10 +7,10 @@ import { SubstepTimeline } from '@/components/workflow/SubstepTimeline'
 import { WorkflowInspectorHeader } from '@/components/workflow/WorkflowInspectorHeader'
 import { WorkflowInspectorSection } from '@/components/workflow/WorkflowInspectorSection'
 import { formatDateTime } from '@/lib/date-time'
-import type { LinkImageLanguage } from '@/lib/link/generate'
-import { coverPlanOf, planRoleLabel } from '@/lib/link/plan-layout'
+import { coverPlanOf, isDeliverySelected, planRoleLabel } from '@/lib/link/plan-layout'
+import { XHS_CONTENT_CARD_MAX } from '@/lib/link/publish-spec'
 import { LINK_STYLE_PRESETS, stylePresetOf } from '@/lib/link/style-presets'
-import type { GenerationConfig, LinkCoverMode, LinkDraft, LinkHealth } from '@/lib/link/types'
+import type { GenerationConfig, LinkCoverLayout, LinkCoverMode, LinkDraft, LinkHealth } from '@/lib/link/types'
 import { platformLabel } from '@/lib/link/types'
 import { AnalysisPanels } from '../components/AnalysisPanels'
 import { DetailSections } from '../components/DetailSections'
@@ -30,26 +30,23 @@ import {
   buildPlanDetails,
   buildReviewDetails,
   buildSampleCheckDetails,
-  buildTranslationDetails,
   buildVisionDetails,
 } from './inspector-details'
 import {
   canGenerateSingleImage,
-  enGenerationProgress,
+  canRegenerateSelection,
   generationProgress,
-  hasEnSampleImage,
   hasSampleImage,
   hasStaleAnalysis,
-  hasStaleTranslation,
   isConfirmed,
   isCoverConfirmed,
-  isEnSampleConfirmed,
   isSampleConfirmed,
   LINK_STATUS_LABEL,
   type LinkNodeId,
   type LinkNodeView,
   type LinkRunMap,
   previewDisabledFor,
+  selectedGenerationTargets,
 } from './model'
 
 export interface LinkInspectorProps {
@@ -58,22 +55,20 @@ export interface LinkInspectorProps {
   nodes: LinkNodeView[]
   nodeId: LinkNodeId
   runningZh: boolean
-  runningEn: boolean
-  /** 任一链路、抓取流水线或历史恢复中 */
+  /** 任一阶段、抓取流水线或历史恢复中 */
   busy: boolean
   /** 流水线/样图阶段锁；单张图片生成不阻塞其他图片操作 */
   pipelineBusy: boolean
   error: string | null
-  enError: string | null
   health: LinkHealth | null
   historyCount: number
   generationConfig: GenerationConfig
   onSetUrl: (value: string) => void
   onStart: () => void
-  onStop: (language?: LinkImageLanguage) => void
-  onStopImage: (index: number, language: LinkImageLanguage) => void
+  onStop: () => void
+  onStopImage: (index: number) => void
   onRetry: (id: LinkNodeId) => void
-  onRetryImage: (index: number, language: LinkImageLanguage) => void
+  onRetryImage: (index: number) => void
   onConfirm: () => void
   onRunCover: () => void
   onSelectCoverTitle: (index: number | null) => void
@@ -83,12 +78,16 @@ export interface LinkInspectorProps {
   onResetCoverLines: () => void
   onRestoreOriginalCover: () => void
   onApplyCoverMode: (mode: LinkCoverMode) => void | Promise<void>
+  onSetCoverLayout: (layout: LinkCoverLayout) => void
+  onRebuildCardPlans: () => void | Promise<void>
+  onSetDeliverySelected: (index: number, selected: boolean) => void
   onConfirmCover: () => void
-  onGenerateSample: (language: LinkImageLanguage) => void
-  onConfirmSample: (language: LinkImageLanguage) => void
-  onRunBatch: (language: LinkImageLanguage) => void
+  onGenerateSample: () => void
+  onConfirmSample: () => void
+  onContinueGeneration: () => void
+  onRegenerateSelected: () => void
   onUpdateConfig: (patch: Partial<GenerationConfig>) => void
-  onPreview: (language?: LinkImageLanguage) => void
+  onPreview: () => void
   onNew: () => void
 }
 
@@ -98,11 +97,9 @@ export const LinkInspector = memo(function LinkInspector({
   nodes,
   nodeId,
   runningZh,
-  runningEn,
   busy,
   pipelineBusy,
   error,
-  enError,
   health,
   historyCount,
   generationConfig,
@@ -121,10 +118,14 @@ export const LinkInspector = memo(function LinkInspector({
   onResetCoverLines,
   onRestoreOriginalCover,
   onApplyCoverMode,
+  onSetCoverLayout,
+  onRebuildCardPlans,
+  onSetDeliverySelected,
   onConfirmCover,
   onGenerateSample,
   onConfirmSample,
-  onRunBatch,
+  onContinueGeneration,
+  onRegenerateSelected,
   onUpdateConfig,
   onPreview,
   onNew,
@@ -132,23 +133,17 @@ export const LinkInspector = memo(function LinkInspector({
   // 图片态从 store 直接订阅，partial 高频更新不再触发整页重渲。
   const images = useLinkWorkflow((state) => state.images)
   const generated = useLinkWorkflow((state) => state.generated)
-  const generatedEn = useLinkWorkflow((state) => state.generatedEn)
   const generatedPartial = useLinkWorkflow((state) => state.generatedPartial)
-  const generatedPartialEn = useLinkWorkflow((state) => state.generatedPartialEn)
   const hasImageCache = images.some(Boolean)
   const node = nodes.find((item) => item.id === nodeId) ?? nodes[0]
   const activeStyleId = stylePresetOf(generationConfig.styleNote)?.id ?? null
-  const language: LinkImageLanguage =
-    nodeId === 'en-sample' || nodeId === 'en-batch' || nodeId === 'en-preview' || nodeId === 'translate' ? 'en' : 'zh'
-  const english = language === 'en'
-  const running = english ? runningEn : runningZh
-  const currentGenerated = english ? generatedEn : generated
-  const currentPartial = english ? generatedPartialEn : generatedPartial
-  const currentProgress = english ? enGenerationProgress(draft) : generationProgress(draft)
-  const sampleConfirmed = english ? isEnSampleConfirmed(draft) : isSampleConfirmed(draft)
-  const hasSample = english ? hasEnSampleImage(draft) : hasSampleImage(draft)
-  const generateDisabled =
-    busy || !draft.noteContent || !isConfirmed(draft) || (english && (!draft.translation || hasStaleTranslation(draft)))
+  const running = runningZh
+  const currentGenerated = generated
+  const currentPartial = generatedPartial
+  const currentProgress = generationProgress(draft)
+  const sampleConfirmed = isSampleConfirmed(draft)
+  const hasSample = hasSampleImage(draft)
+  const generateDisabled = busy || !draft.noteContent || !isConfirmed(draft)
   const viewer = useImageViewer()
   const sourceItems = useMemo<LinkImageItem[]>(
     () =>
@@ -168,7 +163,7 @@ export const LinkInspector = memo(function LinkInspector({
         .filter((item): item is LinkImageItem => item !== null),
     [draft.source?.imageUrls, images],
   )
-  const currentPlans = english ? draft.enImagePlan : draft.imagePlan
+  const currentPlans = draft.imagePlan
   const samplePlan = coverPlanOf(currentPlans) ?? currentPlans[0]
   const sampleIndex = samplePlan?.index ?? 0
   const sampleSourceIndex = samplePlan?.sourceIndex ?? null
@@ -200,7 +195,7 @@ export const LinkInspector = memo(function LinkInspector({
     const items: LinkImageItem[] = []
     if (sampleSourceItem) items.push(sampleSourceItem)
     if (sampleImage) {
-      const sampleLabel = english ? '英文封面样图' : '封面样图'
+      const sampleLabel = '封面样图'
       items.push({
         id: `sample-${sampleIndex}`,
         src: sampleImage,
@@ -210,7 +205,7 @@ export const LinkInspector = memo(function LinkInspector({
       })
     }
     return items
-  }, [sampleSourceItem, currentGenerated, sampleImage, sampleIndex, english])
+  }, [sampleSourceItem, currentGenerated, sampleImage, sampleIndex])
   const generatedItems = useMemo<LinkImageItem[]>(
     () =>
       currentPlans
@@ -263,13 +258,13 @@ export const LinkInspector = memo(function LinkInspector({
                 size="sm"
                 variant="primary"
                 leftIcon={<Play className="h-3.5 w-3.5" />}
-                loading={runningZh || runningEn}
-                disabled={runningZh || runningEn || !draft.url}
+                loading={runningZh}
+                disabled={runningZh || !draft.url}
                 onClick={onStart}
               >
                 开始抓取
               </Button>
-              {runningZh || runningEn ? (
+              {runningZh ? (
                 <Button
                   size="sm"
                   variant="secondary"
@@ -454,7 +449,7 @@ export const LinkInspector = memo(function LinkInspector({
         return (
           <div className="space-y-4">
             <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
-              <p className="text-[10px] font-medium text-ink">封面布局</p>
+              <p className="text-[10px] font-medium text-ink">封面来源</p>
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
@@ -484,7 +479,7 @@ export const LinkInspector = memo(function LinkInspector({
               <p className="text-[9px] leading-4 text-ink-3">
                 {mode === 'first-image-cover'
                   ? '首图作为封面槽位，其余原图作为内容页。'
-                  : `保留全部 ${sourceImageCount} 张原图为内容页，额外生成 1 张封面（共 ${sourceImageCount + 1} 张）。`}
+                  : `保留全部 ${sourceImageCount} 张原图为内容页，额外生成 1 张封面。`}
               </p>
               {detection ? (
                 <p className="text-[9px] leading-4 text-ink-3">
@@ -498,7 +493,40 @@ export const LinkInspector = memo(function LinkInspector({
                 <p className="text-[9px] leading-4 text-ink-3">打开项目后会自动判断首图是否为独立封面。</p>
               )}
               <p className="text-[9px] leading-4 text-warn">
-                切换布局会清空封面建议、样图和已生成图片，需要重新确认封面。
+                切换封面来源会清空封面建议、样图和已生成图片，需要重新确认封面。
+              </p>
+            </div>
+            <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
+              <p className="text-[10px] font-medium text-ink">封面版式</p>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { value: 'independent', label: '独立封面' },
+                    { value: 'two-panel', label: '上下双格' },
+                  ] as const
+                ).map((item) => {
+                  const active = (draft.coverLayout ?? 'independent') === item.value
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      disabled={busy || running}
+                      onClick={() => onSetCoverLayout(item.value)}
+                      className={`rounded-lg border px-2 py-1 text-[10px] transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        active
+                          ? 'border-accent/60 bg-accent-soft/40 text-ink'
+                          : 'border-line bg-panel-soft text-ink-2 hover:border-accent/40'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  )
+                })}
+              </div>
+              <p className="text-[9px] leading-4 text-ink-3">
+                {draft.coverLayout === 'two-panel'
+                  ? '套用同款金句卡上下双格：上格标题文字+小场景，下格主视觉；仍只输出 1 张封面图。'
+                  : '套用同款金句卡整页单格：顶部大标题、下方主视觉；仍只输出 1 张封面图。'}
               </p>
             </div>
             {coverSrc ? (
@@ -700,22 +728,33 @@ export const LinkInspector = memo(function LinkInspector({
                 {isConfirmed(draft) ? '已确认文案' : '确认文案'}
               </Button>
               <p className="text-[9px] leading-4 text-ink-3">
-                确认后会按当前封面标题自动生成样图；内容变化后需要重新确认。
+                一键生成时会自动确认并按当前封面标题生成样图；停止后也可手动确认或修改。
               </p>
             </div>
           </div>
         )
       }
 
-      case 'sample':
-      case 'en-sample': {
-        const planSections = buildPlanDetails(draft, language)
-        const checkSections = buildSampleCheckDetails(draft, language)
+      case 'sample': {
+        const planSections = buildPlanDetails(draft)
+        const checkSections = buildSampleCheckDetails(draft)
         return (
           <div className="space-y-4">
+            {(draft.planVersion ?? 1) < 4 && draft.imagePlan.length > 0 ? (
+              <div className="space-y-1.5 rounded-lg border border-warn/30 bg-warn-soft/50 px-2.5 py-2">
+                <p className="text-[10px] leading-4 text-warn">
+                  当前是旧版画面计划，需要先重新整理为金句卡才能生成样图。
+                </p>
+                {draft.noteContent ? (
+                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => void onRebuildCardPlans()}>
+                    重新整理为金句卡
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
             <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
               <p className="text-[9px] leading-4 text-ink-3">
-                发布规格：小红书 3:4（1080×1440），生成图会自动裁切规范；旧规格图片需要重新生成。
+                发布规格：小红书 3:4（1080×1440），生成图会自动适配白底金句卡模板；旧模板图片需要重新生成。
               </p>
               <label className="flex items-center gap-2 text-[10px] text-ink-2">
                 <input
@@ -768,9 +807,13 @@ export const LinkInspector = memo(function LinkInspector({
               <input
                 value={generationConfig.signature}
                 onChange={(event) => onUpdateConfig({ signature: event.target.value })}
-                placeholder="图上署名，例如 @嗨 momo；留空则不署名"
+                placeholder="全局落款，例如 @嗨 momo；留空不显示"
                 className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
               />
+              <p className="text-[9px] leading-4 text-ink-3">
+                成图右下角统一显示为「原创作者：{generationConfig.signature.trim() || '@…'}
+                」的红色粗体落款；模型不绘制，留空不显示。
+              </p>
             </div>
             <DetailSections sections={planSections} />
             {sampleImage ? (
@@ -791,15 +834,15 @@ export const LinkInspector = memo(function LinkInspector({
                   variant="primary"
                   leftIcon={<Play className="h-3.5 w-3.5" />}
                   disabled={generateDisabled}
-                  onClick={() => onGenerateSample(language)}
+                  onClick={() => onGenerateSample()}
                 >
-                  {english ? '生成英文封面样图' : '生成封面样图'}
+                  生成封面样图
                 </Button>
               </div>
             ) : (
               <div className="space-y-2">
                 <EmptyState
-                  title={english ? '还没有英文封面样图' : '还没有封面样图'}
+                  title="还没有封面样图"
                   description="原笔记没有独立封面图，将按封面文案额外生成一张封面，不占用原图内容页。"
                 />
                 <Button
@@ -807,9 +850,9 @@ export const LinkInspector = memo(function LinkInspector({
                   variant="primary"
                   leftIcon={<Play className="h-3.5 w-3.5" />}
                   disabled={generateDisabled}
-                  onClick={() => onGenerateSample(language)}
+                  onClick={() => onGenerateSample()}
                 >
-                  {english ? '生成英文封面样图' : '生成封面样图'}
+                  生成封面样图
                 </Button>
               </div>
             )}
@@ -821,9 +864,9 @@ export const LinkInspector = memo(function LinkInspector({
                   variant="primary"
                   leftIcon={<Play className="h-3.5 w-3.5" />}
                   disabled={generateDisabled}
-                  onClick={() => onGenerateSample(language)}
+                  onClick={() => onGenerateSample()}
                 >
-                  {english ? '重新生成英文封面样图' : '重新生成封面样图'}
+                  重新生成封面样图
                 </Button>
               ) : null}
               <Button
@@ -832,66 +875,41 @@ export const LinkInspector = memo(function LinkInspector({
                 leftIcon={<Check className="h-3.5 w-3.5" />}
                 disabled={!hasSample || sampleConfirmed || busy}
                 title={sampleConfirmed ? '已确认，重新生成样图后自动解除' : !hasSample ? '先生成样图' : undefined}
-                onClick={() => onConfirmSample(language)}
+                onClick={() => onConfirmSample()}
               >
-                {english ? '确认英文样图' : '确认样图'}
+                确认样图
               </Button>
             </div>
             {sampleConfirmed ? (
-              <p className="text-[10px] text-success">
-                {english ? '英文样图已确认，可以批量生成英文图。' : '样图已确认，可以批量生成。'}
-              </p>
+              <p className="text-[10px] text-success">样图已确认，可以批量生成。</p>
             ) : hasSample ? (
               <p className="text-[9px] leading-4 text-ink-3">
-                检查文字是否清晰、内容是否对应原图；确认后才会生成剩余图片。
+                自动流程会检查文字并继续批量生成；停止后可在这里调整配置或重新生成样图。
               </p>
             ) : null}
           </div>
         )
       }
 
-      case 'translate': {
-        const sections = buildTranslationDetails(draft)
-        return (
-          <div className="space-y-4">
-            {node.status === 'running' ? (
-              <div className="flex items-center gap-2 text-[10px] text-ink-3">
-                <Spinner className="h-3 w-3" />
-                翻译中 {node.substeps.find((item) => item.detail)?.detail ?? '…'}
-              </div>
-            ) : null}
-            {draft.translation ? (
-              <DetailSections sections={sections} />
-            ) : (
-              <EmptyState title="还没有英文翻译" description="完成人工确认后，可以并行翻译英文文案和图上文字。" />
-            )}
-            <Button
-              size="sm"
-              variant="secondary"
-              leftIcon={<Languages className="h-3.5 w-3.5" />}
-              disabled={running || !draft.noteContent || !isConfirmed(draft)}
-              onClick={() => onRetry('translate')}
-            >
-              {draft.translation ? '重新翻译' : '翻译成英文'}
-            </Button>
-          </div>
-        )
-      }
-
-      case 'batch':
-      case 'en-batch': {
+      case 'batch': {
         const progress = currentProgress
-        const sections = buildBatchDetails(draft, language)
-        // 中文单张只要求封面+文案已确认；英文仍要求英文样图已确认。
-        const singleReady = english ? sampleConfirmed : canGenerateSingleImage(draft)
+        const sections = buildBatchDetails(draft)
+        const selectedPages = currentPlans.filter((plan) => plan.role === 'page' && isDeliverySelected(plan))
+        const selectedDeliveryCount = selectedPages.length
+        // 单张生成只要求封面和文案已确认。
+        const singleReady = canGenerateSingleImage(draft)
         const imageGenerating = currentPlans.some((plan) => plan.status === 'generating')
+        const batchBusy = pipelineBusy || running || imageGenerating
+        const generationTargets = selectedGenerationTargets(draft)
+        const canContinueBatch = sampleConfirmed && generationTargets.continuePages.length > 0
+        const canRegenerateBatch = canRegenerateSelection(draft)
         return (
           <div className="space-y-4">
             <div className="grid grid-cols-3 gap-1.5">
               {[
                 { label: '已生成', value: progress.done },
                 { label: '总数', value: progress.total },
-                { label: '失败', value: currentPlans.filter((plan) => plan.status === 'error').length },
+                { label: '失败', value: selectedPages.filter((plan) => plan.status === 'error').length },
               ].map((item) => (
                 <div key={item.label} className="rounded-lg border border-line bg-subtle/35 px-2 py-1.5">
                   <p className="font-mono text-[13px] font-semibold tabular-nums text-ink">{item.value}</p>
@@ -917,10 +935,28 @@ export const LinkInspector = memo(function LinkInspector({
             ) : null}
             {currentPlans.length > 0 ? (
               <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <p className="text-[10px] font-medium text-ink">
+                    卡片计划 · 交付已选 {selectedDeliveryCount}/{XHS_CONTENT_CARD_MAX}
+                  </p>
+                  {draft.noteContent ? (
+                    <Button size="sm" variant="ghost" disabled={busy} onClick={() => void onRebuildCardPlans()}>
+                      {(draft.planVersion ?? 1) < 4 ? '重新整理为金句卡' : '重新整理画面计划'}
+                    </Button>
+                  ) : null}
+                </div>
+                <p className="text-[9px] leading-4 text-ink-3">
+                  封面固定参与交付；默认勾选前 3 张内容卡片，最多选 {XHS_CONTENT_CARD_MAX}{' '}
+                  张，批量生成、预览和导出只包含勾选的卡片。
+                </p>
+                {(draft.planVersion ?? 1) < 4 ? (
+                  <p className="text-[9px] leading-4 text-warn">
+                    当前是旧版卡片计划，需重新整理为金句卡后才能批量生成。
+                  </p>
+                ) : null}
                 {currentPlans
                   .slice()
                   .sort((left, right) => left.index - right.index)
-                  .slice(0, 10)
                   .map((plan) => {
                     const label =
                       plan.status === 'error'
@@ -947,15 +983,51 @@ export const LinkInspector = memo(function LinkInspector({
                         key={plan.index}
                         className="flex items-center justify-between rounded-lg border border-line bg-subtle/25 px-2.5 py-1.5"
                       >
-                        <span className="text-[10px] text-ink-2">
-                          {planRoleLabel(plan)} · {label}
-                        </span>
+                        <div className="flex min-w-0 flex-1 items-start gap-2">
+                          {plan.role === 'page' ? (
+                            <input
+                              type="checkbox"
+                              aria-label={`卡片 ${plan.index} 参与交付`}
+                              checked={isDeliverySelected(plan)}
+                              onChange={(event) => onSetDeliverySelected(plan.index, event.target.checked)}
+                              className="mt-0.5 h-3 w-3 shrink-0"
+                            />
+                          ) : null}
+                          <div className="min-w-0 flex-1">
+                            <span className="text-[10px] text-ink-2">
+                              {planRoleLabel(plan)} · {label}
+                            </span>
+                            {plan.structure?.panels.length ? (
+                              <ul className="mt-0.5 space-y-0.5 text-[9px] leading-4 text-ink-3">
+                                {plan.structure.panels.map((panel) => {
+                                  const panelText = panel.textLineIndexes
+                                    .map((lineIndex) => plan.textLines[lineIndex] ?? '')
+                                    .filter(Boolean)
+                                    .join(' ')
+                                  const sources = panel.source?.imageIndexes ?? []
+                                  return (
+                                    <li
+                                      key={`${plan.index}-${panel.position}-${panel.source?.factId ?? panel.content.slice(0, 12)}`}
+                                      className="break-words"
+                                    >
+                                      {panel.position}：{panelText ? `${panelText.slice(0, 32)}` : '无文字'} · 画面：
+                                      {panel.content.slice(0, 40)}
+                                      {sources.length > 0
+                                        ? ` · 原图 ${sources.map((sourceIndex) => sourceIndex + 1).join('/')}`
+                                        : ''}
+                                    </li>
+                                  )
+                                })}
+                              </ul>
+                            ) : null}
+                          </div>
+                        </div>
                         {plan.status === 'generating' ? (
                           <Button
                             size="sm"
                             variant="secondary"
                             leftIcon={<Square className="h-3 w-3" />}
-                            onClick={() => onStopImage(plan.index, language)}
+                            onClick={() => onStopImage(plan.index)}
                           >
                             停止这张
                           </Button>
@@ -963,8 +1035,15 @@ export const LinkInspector = memo(function LinkInspector({
                           <Button
                             size="sm"
                             variant="ghost"
-                            disabled={pipelineBusy || !singleReady}
-                            onClick={() => onRetryImage(plan.index, language)}
+                            disabled={
+                              pipelineBusy || !singleReady || (plan.role === 'page' && !isDeliverySelected(plan))
+                            }
+                            title={
+                              plan.role === 'page' && !isDeliverySelected(plan)
+                                ? '先勾选该卡片参与交付，再生成或重新生成'
+                                : undefined
+                            }
+                            onClick={() => onRetryImage(plan.index)}
                           >
                             {actionLabel}
                           </Button>
@@ -975,20 +1054,10 @@ export const LinkInspector = memo(function LinkInspector({
               </div>
             ) : null}
             <DetailSections sections={sections} />
-            <p className="text-[9px] leading-4 text-ink-3">
-              {english
-                ? '可先对任意一张点「生成这张」看效果；批量仍需确认英文样图。'
-                : '可先对任意一张点「生成这张」看效果；批量仍需确认样图。'}
-            </p>
+            <p className="text-[9px] leading-4 text-ink-3">默认只生成勾选的前 3 张；可在列表勾选其他卡片后继续生成。</p>
             {!sampleConfirmed ? (
               <p className="text-[9px] leading-4 text-warn">
-                {english
-                  ? hasSample
-                    ? '英文样图配置已变化，请回到「英文样图」重新确认后再批量生成。'
-                    : '先确认英文样图，再批量生成英文图。'
-                  : hasSample
-                    ? '样图配置已变化，请回到「生成样图」重新确认后再批量生成。'
-                    : '先确认样图，再批量生成。'}
+                {hasSample ? '样图配置已变化，请回到「生成样图」重新确认后再批量生成。' : '先确认样图，再批量生成。'}
               </p>
             ) : null}
             {node.progress ? (
@@ -1002,52 +1071,69 @@ export const LinkInspector = memo(function LinkInspector({
                 size="sm"
                 variant="primary"
                 leftIcon={<Play className="h-3.5 w-3.5" />}
-                disabled={pipelineBusy || !sampleConfirmed}
-                onClick={() => onRunBatch(language)}
+                disabled={batchBusy || !canContinueBatch}
+                title={
+                  !sampleConfirmed
+                    ? '先确认样图，再继续生成'
+                    : generationTargets.continuePages.length === 0
+                      ? '没有待继续生成或待重试的已选卡片'
+                      : '继续生成当前勾选且未完成的卡片，不重做已完成图'
+                }
+                onClick={() => onContinueGeneration()}
               >
-                {english ? '批量生成英文图' : '批量生成剩余'}
+                继续生成剩余
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                disabled={batchBusy || !canRegenerateBatch}
+                title={
+                  canRegenerateBatch
+                    ? '重新生成封面样图和当前勾选且已生成/失败的内容卡片，未勾选和待生成卡片不动'
+                    : '需要先确认文案和封面，并已有封面样图或已选的内容卡片'
+                }
+                onClick={() => onRegenerateSelected()}
+              >
+                重新生成已选
               </Button>
               {running || imageGenerating ? (
                 <Button
                   size="sm"
                   variant="secondary"
                   leftIcon={<Square className="h-3.5 w-3.5" />}
-                  onClick={() => onStop(language)}
+                  onClick={() => onStop()}
                 >
                   停止
                 </Button>
               ) : null}
             </div>
             <p className="text-[9px] leading-4 text-ink-3">
-              {english
-                ? '内容页对应原图，封面由封面文案生成；先确认英文样图，再生成剩余内容页。'
-                : '内容页对应原图，封面由封面文案生成；先确认样图，再生成剩余内容页。'}
+              「继续生成剩余」只补当前勾选且未完成的卡片；「重新生成已选」重做封面样图和当前勾选且已生成/失败的内容卡片，未勾选与待生成卡片不动。
+            </p>
+            <p className="text-[9px] leading-4 text-ink-3">
+              金句卡按原文事实规划，单格整页/上下双格由模型按内容节奏分配；先确认样图，再生成剩余卡片。
             </p>
           </div>
         )
       }
 
-      case 'preview':
-      case 'en-preview': {
-        const sections = buildDeliveryDetails(draft, language)
+      case 'preview': {
+        const sections = buildDeliveryDetails(draft)
         return (
           <div className="space-y-4">
             <div className="rounded-xl border border-success/30 bg-success-soft/40 px-3 py-3">
               <div className="flex items-center gap-2">
                 <Eye className="h-4 w-4 text-success" />
-                <p className="text-[12px] font-medium text-ink">{english ? '英文结果已经备好' : '结果已经备好'}</p>
+                <p className="text-[12px] font-medium text-ink">结果已经备好</p>
               </div>
               <p className="mt-1 text-[10px] leading-4 text-ink-3">
                 {currentPlans.length} 张输出（含封面），{Object.keys(currentGenerated).length} 张
-                {english ? '英文生成图' : '生成图'}。弹窗里可以按交付、图片查看，并复制
-                {english ? '英文 Markdown / JSON' : ' Markdown / JSON'}。
+                生成图。弹窗里可以按交付、图片查看，并复制 Markdown / JSON。
               </p>
             </div>
-            {(english ? draft.enPreviewedAt : draft.previewedAt) ? (
-              <p className="text-[9px] text-ink-3">
-                上次打开：
-                {formatDateTime(english ? draft.enPreviewedAt : draft.previewedAt)}
-              </p>
+            {draft.previewedAt ? (
+              <p className="text-[9px] text-ink-3">上次打开：{formatDateTime(draft.previewedAt)}</p>
             ) : null}
             <DetailSections sections={sections} />
             <div className="flex flex-wrap gap-2">
@@ -1055,19 +1141,17 @@ export const LinkInspector = memo(function LinkInspector({
                 size="sm"
                 variant="primary"
                 leftIcon={<Eye className="h-3.5 w-3.5" />}
-                disabled={previewDisabledFor(draft, language)}
-                onClick={() => onPreview(language)}
+                disabled={previewDisabledFor(draft)}
+                onClick={() => onPreview()}
               >
-                {english ? '预览英文结果' : '预览结果'}
+                预览结果
               </Button>
               <Button size="sm" variant="secondary" onClick={onNew}>
                 新建导入
               </Button>
             </div>
             <p className="text-[9px] leading-4 text-ink-3">
-              {english
-                ? '只做弹窗预览和复制，不下载文件。内容变化后需要重新翻译。'
-                : '只做弹窗预览和复制，不下载文件。内容变化后需要重新分析并确认。'}
+              只做弹窗预览和复制，不下载文件。内容变化后需要重新分析并确认。
             </p>
           </div>
         )
@@ -1099,7 +1183,7 @@ export const LinkInspector = memo(function LinkInspector({
         </div>
       ) : null}
 
-      {!english && error ? (
+      {error ? (
         <div className="flex items-center gap-2 border-b border-danger/30 bg-danger-soft/60 px-4 py-2 text-[10px] leading-4 text-danger">
           <AlertTriangle className="mr-1 inline h-3 w-3 shrink-0" />
           <span className="flex-1">{error}</span>
@@ -1107,20 +1191,6 @@ export const LinkInspector = memo(function LinkInspector({
             type="button"
             className="shrink-0 rounded px-1.5 py-0.5 text-[9px] hover:bg-danger/10"
             onClick={() => onRetry(node.id)}
-          >
-            重试
-          </button>
-        </div>
-      ) : null}
-
-      {english && enError ? (
-        <div className="flex items-center gap-2 border-b border-danger/30 bg-danger-soft/60 px-4 py-2 text-[10px] leading-4 text-danger">
-          <AlertTriangle className="mr-1 inline h-3 w-3 shrink-0" />
-          <span className="flex-1">{enError}</span>
-          <button
-            type="button"
-            className="shrink-0 rounded px-1.5 py-0.5 text-[9px] hover:bg-danger/10"
-            onClick={() => onRetry('translate')}
           >
             重试
           </button>

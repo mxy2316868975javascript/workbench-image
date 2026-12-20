@@ -6,7 +6,7 @@ export interface LinkStylePreset {
 }
 
 export const DEFAULT_LINK_STYLE_NOTE =
-  '干净的手绘插画，清晰描线，柔和配色，简洁构图，轻微纸张质感；不要水彩晕染、不要彩铅颗粒、不要儿童绘本拼贴感、不要复杂背景。'
+  '干净的手绘插画，清晰描线，柔和配色，完整叙事构图，人物与关键道具齐全，轻微纸张质感；不要水彩晕染、不要彩铅颗粒、不要儿童绘本拼贴感、不要无关杂乱背景。'
 
 export const LINK_STYLE_PRESETS: LinkStylePreset[] = [
   { id: 'illustration', label: '手绘插画', styleNote: DEFAULT_LINK_STYLE_NOTE },
@@ -32,6 +32,12 @@ export const LINK_STYLE_PRESETS: LinkStylePreset[] = [
     label: '3D黏土',
     styleNote:
       '3D黏土玩具风格，圆润体积感，柔和棚拍光影，细腻材质；不要平面插画、不要漫画线稿、不要水彩、不要纸张纹理。',
+  },
+  {
+    id: 'guofeng-watercolor',
+    label: '国风治愈水彩',
+    styleNote:
+      '国风治愈系手绘水彩，细腻棕色线稿，柔和彩铅肌理，暖阳与干净留白，古风圆脸小人物和自然山水，温柔叙事感；不要厚重油画、不要赛博霓虹、不要3D塑料感、不要写实照片、不要高饱和荧光色。',
   },
 ]
 

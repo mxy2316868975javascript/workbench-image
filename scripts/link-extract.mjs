@@ -261,11 +261,38 @@ export function normalizeDouyinSource(job, raw) {
   const descParts = splitTextAndTags(desc)
   const domTitleParts = splitTextAndTags(domTitle)
   const awemeImages = Array.isArray(aweme?.images)
-    ? aweme.images.map((item) => item?.url_list?.[0]).filter(Boolean)
+    ? aweme.images
+        .map((item) => {
+          if (typeof item === 'string') return cleanText(item, 800)
+          const list = Array.isArray(item?.url_list)
+            ? item.url_list
+            : Array.isArray(item?.urlList)
+              ? item.urlList
+              : []
+          return cleanText(list.find(Boolean) ?? '', 800)
+        })
+        .filter(Boolean)
     : []
-  const domImages = Array.isArray(dom?.images) ? dom.images.map((item) => cleanText(item, 400)).filter(Boolean) : []
-  const images = [...new Set([...awemeImages, ...domImages])]
-  const cover = aweme?.video?.cover?.url_list?.[0] ?? images[0] ?? ''
+  const domImages = Array.isArray(dom?.images) ? dom.images.map((item) => cleanText(item, 800)).filter(Boolean) : []
+  const imageKey = (url) => {
+    try {
+      const path = new URL(url).pathname
+      const file = path.split('/').pop() ?? ''
+      return file.split('~')[0] || path
+    } catch {
+      return url.split('?')[0]
+    }
+  }
+  const seenImages = new Set()
+  const images = []
+  for (const url of [...awemeImages, ...domImages]) {
+    const key = imageKey(url)
+    if (!key || seenImages.has(key)) continue
+    seenImages.add(key)
+    images.push(url)
+  }
+  const cover =
+    aweme?.video?.cover?.url_list?.[0] ?? aweme?.video?.cover?.urlList?.[0] ?? images[0] ?? ''
   const play = aweme?.video?.play_addr?.url_list?.[0] ?? ''
   const createTime = Number(aweme?.create_time ?? 0)
   const url = String(raw?.url ?? job.url)
@@ -566,10 +593,22 @@ try {
     await page.waitForTimeout(1500);
   }
 
+  const awaitImagesData = async () => {
+    try {
+      await page.waitForFunction(() => {
+        for (const script of document.scripts) {
+          if ((script.textContent || "").includes("aweme-images")) return true;
+        }
+        return false;
+      }, undefined, { timeout: 3000 });
+    } catch {}
+  };
+
   try {
     await page.waitForSelector('[data-e2e="note-detail"], [data-e2e="video-player-digg"]', { timeout: 15000 });
   } catch {}
   await page.waitForTimeout(1200);
+  await awaitImagesData();
 
   const data = await page.evaluate(() => {
     const targetId = ${JSON.stringify(new URL(url).searchParams.get('modal_id') || '')};
@@ -623,12 +662,35 @@ try {
     const publishedMatch = body.match(/发布时间[:：]\\s*([0-9:\\- ]+)/);
     const domImages = [];
     const seenImages = new Set();
-    for (const img of document.querySelectorAll('img[src*="aweme-images"]')) {
-      const src = img.currentSrc || img.src || "";
-      const key = src.split("?")[0];
-      if (!key || seenImages.has(key) || img.naturalWidth < 1000) continue;
+    const addImage = (raw) => {
+      const src = String(raw || "").trim();
+      let path = src.split("?")[0];
+      try { path = new URL(src).pathname; } catch {}
+      const file = path.split("/").pop() || "";
+      const key = file.split("~")[0] || path;
+      if (!src || !key || seenImages.has(key)) return;
       seenImages.add(key);
       domImages.push(src);
+    };
+    // 新版抖音把全部配图放在流式 RSC 脚本里（images[].urlList），DOM 可能只渲染前几张；
+    // 先从 script 文本按原顺序提取全部配图，再用已加载的 DOM 图片兜底补齐。
+    const bs = String.fromCharCode(92);
+    for (const script of document.scripts) {
+      const rawText = script.textContent || "";
+      if (!rawText.includes("aweme-images")) continue;
+      let decoded = rawText
+        .split(bs + '"').join('"')
+        .split(bs + "/").join("/")
+        .split(bs + "u0026").join("&")
+        .split(bs + "U0026").join("&");
+      for (const match of decoded.matchAll(/https?:\\/\\/[^"\\s\\\\]+/g)) {
+        const url = match[0].replace(/[),;]+$/, "");
+        if (url.includes("aweme-images")) addImage(url);
+      }
+    }
+    for (const img of document.querySelectorAll('img[src*="aweme-images"]')) {
+      const src = img.currentSrc || img.src || "";
+      if (img.naturalWidth >= 1000) addImage(src);
     }
     const dom = {
       title: (titleMatch ? titleMatch[1] : document.title.replace(/\\s*-\\s*抖音$/, "")).trim().slice(0, 200),

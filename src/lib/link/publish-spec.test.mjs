@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { aspectCropRect } from '../image-data.ts'
 import {
   buildLinkPublish,
   extractHashtags,
@@ -9,6 +8,8 @@ import {
   normalizeXhsTags,
   normalizeXhsTitle,
   splitTitleAndTags,
+  XHS_CONTENT_CARD_MAX,
+  XHS_DEFAULT_CONTENT_CARDS,
   XHS_PUBLISH_SPEC,
   xhsImageFileName,
 } from './publish-spec.ts'
@@ -86,18 +87,6 @@ test('reports image limit errors and image filenames in order', () => {
   assert.equal(xhsImageFileName(2, 'page', 'webp'), '03-page-02.webp')
 })
 
-test('computes centered 3:4 crop from the supported portrait request size', () => {
-  const crop = aspectCropRect(1024, 1536, 1080, 1440)
-  assert.equal(crop.x, 0)
-  assert.equal(crop.width, 1024)
-  assert.equal(crop.height, 1365)
-  assert.equal(crop.y, 85)
-  const wide = aspectCropRect(1536, 1024, 1080, 1440)
-  assert.equal(wide.y, 0)
-  assert.equal(wide.height, 1024)
-  assert.equal(wide.width, 768)
-})
-
 test('splits hashtags out of titles and moves them to publish body only once', () => {
   const rawTitle = '第4集 | 500个生活冷知识第四集。#冷知识 #冷知识科普 #科普 #图解万物'
   const split = splitTitleAndTags(rawTitle)
@@ -132,4 +121,9 @@ test('supports full-width hashtags, adjacent hashtags and xhs topic markup', () 
   ])
   const merged = mergeXhsTags(['科普'], ['冷知识'], ['冷知识', ' #图解万物 '])
   assert.deepEqual(merged.tags, ['科普', '冷知识', '图解万物'])
+})
+
+test('defaults to selecting the first 3 content cards within the 17-card delivery cap', () => {
+  assert.equal(XHS_DEFAULT_CONTENT_CARDS, 3)
+  assert.equal(XHS_CONTENT_CARD_MAX, 17)
 })

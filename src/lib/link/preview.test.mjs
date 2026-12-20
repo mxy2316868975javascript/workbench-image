@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { formatDateTime } from '../date-time.ts'
 import { buildDelivery, buildJson, buildJsonFromDelivery, buildMarkdown, buildMarkdownFromDelivery } from './preview.ts'
 
 function draft() {
@@ -93,8 +92,6 @@ function draft() {
     contentVersion: 'v1',
     analysisVersion: 'v1',
     confirmedVersion: 'v1',
-    translation: null,
-    translationVersion: '',
     previewedAt: '2026-12-09T10:00:00.000Z',
     createdAt: '2026-12-09T00:00:00.000Z',
     updatedAt: '2026-12-09T00:00:00.000Z',
@@ -125,7 +122,7 @@ test('delivery includes title, selected segments, tags and images', () => {
 })
 
 test('uses explicit exported filenames in delivery and publish warnings', () => {
-  const delivery = buildDelivery(draft(), 'zh', {
+  const delivery = buildDelivery(draft(), {
     generatedIndexes: new Set([0]),
     generatedFiles: { 0: '01-cover.jpg' },
   })
@@ -235,11 +232,11 @@ test('extra cover has no source image and appears in delivery, markdown and JSON
 })
 
 test('generatedIndexes overrides plan status for export parity', () => {
-  const delivery = buildDelivery(draft(), 'zh', { generatedIndexes: new Set([1]) })
+  const delivery = buildDelivery(draft(), { generatedIndexes: new Set([1]) })
   assert.equal(delivery.images[0].generated, null)
   assert.equal(delivery.images[1].generated, 'generated-2.png')
 
-  const parsed = JSON.parse(buildJson(draft(), 'zh', { generatedIndexes: new Set([1]) }))
+  const parsed = JSON.parse(buildJson(draft(), { generatedIndexes: new Set([1]) }))
   assert.equal(parsed.images[0].generated, null)
   assert.equal(parsed.images[1].generated, 'generated-2.png')
 })
@@ -292,50 +289,6 @@ test('json delivery has stable shape without joke fields', () => {
   assert.equal('jokePairs' in parsed, false)
 })
 
-test('english delivery and markdown use the translation', () => {
-  const base = draft()
-  const translated = {
-    ...base,
-    translation: {
-      title: 'A generation, a punchline',
-      paragraphs: [{ id: 's1', text: 'First paragraph' }],
-      tags: ['pun'],
-      summary: 'A note about homophone jokes.',
-      insights: ['The images are the riddle'],
-      imageLines: { 0: ['line'] },
-      imageIllustrations: { 0: 'English illustration' },
-    },
-    enImagePlan: [
-      {
-        index: 0,
-        sourceUrl: 'https://example.com/1.webp',
-        illustration: '',
-        textLines: ['line'],
-        imageId: 'img-en-1',
-        status: 'done',
-      },
-    ],
-  }
-  const delivery = buildDelivery(translated, 'en')
-  assert.equal(delivery.title, 'A generation, a punchline')
-  assert.deepEqual(delivery.paragraphs, ['First paragraph'])
-  assert.deepEqual(delivery.tags, ['pun'])
-  assert.equal(delivery.summary, 'A note about homophone jokes.')
-  assert.equal(delivery.images[0]?.generated, 'generated-en-1.png')
-
-  const markdown = buildMarkdown(translated, 'en')
-  assert.ok(markdown.includes('# A generation, a punchline'))
-  assert.ok(!markdown.includes('- Author: 豚个自在'))
-  assert.ok(markdown.includes('- URL: https://xhslink.com/o/1'))
-  assert.ok(markdown.includes(`- Published: ${formatDateTime('2026-10-14T13:19:18.000Z')}`))
-  assert.ok(markdown.includes('Tags: pun'))
-  assert.ok(markdown.includes('## Content'))
-  assert.ok(markdown.includes('## Summary'))
-  assert.ok(markdown.includes('## Insights'))
-  assert.ok(markdown.includes('The images are the riddle'))
-  assert.ok(markdown.includes('generated-en-1.png'))
-})
-
 test('delivery keeps cover lines and renders them in markdown', () => {
   const base = draft()
   const withCover = {
@@ -356,11 +309,11 @@ test('delivery keeps cover lines and renders them in markdown', () => {
       selectedTitle: 0,
     },
   }
-  const delivery = buildDelivery(withCover, 'zh')
+  const delivery = buildDelivery(withCover)
   assert.equal(delivery.title, '50个反常识冷知识')
   assert.deepEqual(delivery.coverLines, ['50个反常识冷知识', '500个生活冷知识', '第一集'])
 
-  const markdown = buildMarkdown(withCover, 'zh')
+  const markdown = buildMarkdown(withCover)
   assert.ok(markdown.includes('## 封面文案'))
   assert.ok(markdown.includes('500个生活冷知识'))
   assert.ok(markdown.includes('第一集'))
@@ -368,9 +321,9 @@ test('delivery keeps cover lines and renders them in markdown', () => {
 
 test('基于已计算 delivery 的 Markdown/JSON 与旧入口输出一致', () => {
   const source = draft()
-  const delivery = buildDelivery(source, 'zh')
-  assert.equal(buildMarkdownFromDelivery(delivery, 'zh'), buildMarkdown(source, 'zh'))
-  assert.equal(buildJsonFromDelivery(delivery), buildJson(source, 'zh'))
+  const delivery = buildDelivery(source)
+  assert.equal(buildMarkdownFromDelivery(delivery), buildMarkdown(source))
+  assert.equal(buildJsonFromDelivery(delivery), buildJson(source))
 })
 
 test('delivery title uses the selected cover candidate', () => {
@@ -414,4 +367,138 @@ test('delivery falls back to the original title when no cover title is selected'
     },
   })
   assert.equal(delivery.title, '一代人有一代人的笑点')
+})
+
+test('delivery exposes card panels, source indexes and card labels', () => {
+  const base = draft()
+  const withCards = {
+    ...base,
+    imagePlan: [
+      base.imagePlan[0],
+      {
+        index: 1,
+        role: 'page',
+        sourceIndex: 0,
+        sourceUrl: 'https://example.com/1.webp',
+        illustration: '上格画面；下格画面',
+        textLines: ['第一条事实', '第二条事实'],
+        structure: {
+          layout: '上下双格',
+          panelCount: 2,
+          panels: [
+            {
+              position: '上格',
+              content: '上格画面',
+              textLineIndexes: [0],
+              source: { imageIndexes: [0], segmentIds: ['s1'], factId: 'fact-1' },
+            },
+            {
+              position: '下格',
+              content: '下格画面',
+              textLineIndexes: [1],
+              source: { imageIndexes: [1], segmentIds: ['s2'], factId: 'fact-2' },
+            },
+          ],
+          textPlacement: '先上后下',
+        },
+        imageId: 'img-card-1',
+        status: 'done',
+      },
+    ],
+  }
+  const delivery = buildDelivery(withCards)
+  assert.equal(delivery.images.length, 2)
+  assert.equal(delivery.images[1].label, '卡片 1（上下双格）')
+  assert.equal(delivery.images[1].layout, '上下双格')
+  assert.deepEqual(delivery.images[1].sourceIndexes, [0, 1])
+  assert.deepEqual(delivery.images[1].panels, [
+    {
+      position: '上格',
+      textLines: ['第一条事实'],
+      illustration: '上格画面',
+      sourceImageIndexes: [0],
+      sourceSegmentIds: ['s1'],
+    },
+    {
+      position: '下格',
+      textLines: ['第二条事实'],
+      illustration: '下格画面',
+      sourceImageIndexes: [1],
+      sourceSegmentIds: ['s2'],
+    },
+  ])
+  const parsed = JSON.parse(buildJsonFromDelivery(delivery))
+  assert.equal(parsed.images[1].label, '卡片 1（上下双格）')
+  assert.equal(parsed.images[1].panels.length, 2)
+})
+
+test('delivery exposes a single-page quote card with one panel and layout', () => {
+  const base = draft()
+  const withSingle = {
+    ...base,
+    imagePlan: [
+      base.imagePlan[0],
+      {
+        index: 1,
+        role: 'page',
+        sourceIndex: 2,
+        sourceUrl: 'https://example.com/3.webp',
+        illustration: '整页大场景',
+        textLines: ['自给自足的光', '永远都不会暗'],
+        structure: {
+          layout: '金句整页',
+          panelCount: 1,
+          panels: [
+            {
+              position: '整页',
+              content: '整页大场景',
+              textLineIndexes: [0, 1],
+              source: { imageIndexes: [2], segmentIds: ['s3'], factId: 'fact-3' },
+            },
+          ],
+          textPlacement: '整页顶部大标题区，下方完整插画区',
+        },
+        imageId: 'img-card-1',
+        status: 'done',
+      },
+    ],
+  }
+  const delivery = buildDelivery(withSingle)
+  assert.equal(delivery.images[1].label, '卡片 1（整页单格）')
+  assert.equal(delivery.images[1].layout, '金句整页')
+  assert.equal(delivery.images[1].panels?.length, 1)
+  assert.deepEqual(delivery.images[1].panels?.[0]?.textLines, ['自给自足的光', '永远都不会暗'])
+})
+
+test('delivery only includes cards selected for delivery', () => {
+  const base = draft()
+  const card = (index, deliverySelected) => ({
+    index,
+    role: 'page',
+    sourceIndex: 0,
+    sourceUrl: 'https://example.com/1.webp',
+    illustration: `卡片 ${index}`,
+    textLines: [`事实 ${index}`],
+    structure: {
+      layout: '上下双格',
+      panelCount: 2,
+      panels: [
+        { position: '上格', content: '上格', textLineIndexes: [0] },
+        { position: '下格', content: '下格', textLineIndexes: [] },
+      ],
+      textPlacement: '先上后下',
+    },
+    deliverySelected,
+    imageId: null,
+    status: 'done',
+  })
+  const delivery = buildDelivery({
+    ...base,
+    imagePlan: [base.imagePlan[0], card(1, true), card(2, false), card(3, true)],
+  })
+  assert.deepEqual(
+    delivery.images.map((image) => image.index),
+    [0, 1, 3],
+  )
+  assert.equal(delivery.publish.counts.images, 3)
 })

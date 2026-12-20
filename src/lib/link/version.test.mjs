@@ -26,21 +26,14 @@ function draft(overrides = {}) {
     noteContent: null,
     noteVisionVersion: '',
     imagePlan: [plan()],
-    enImagePlan: [],
-    translation: null,
-    translationVersion: '',
     sampleVersion: '',
     confirmedSampleVersion: '',
-    enSampleVersion: '',
-    confirmedEnSampleVersion: '',
     sampleCheck: null,
-    enSampleCheck: null,
     warnings: [],
     contentVersion: 'v1',
     analysisVersion: 'v1',
     confirmedVersion: '',
     previewedAt: '',
-    enPreviewedAt: '',
     createdAt: '',
     updatedAt: '',
     ...overrides,
@@ -48,12 +41,11 @@ function draft(overrides = {}) {
 }
 
 test('empty plans do not produce a sample version', () => {
-  assert.equal(computeSampleVersion(draft({ imagePlan: [] }), 'zh'), '')
+  assert.equal(computeSampleVersion(draft({ imagePlan: [] })), '')
   assert.equal(
     sampleVersionOf({
       analysisVersion: 'v1',
       config: draft().generationConfig,
-      language: 'zh',
       plans: [],
     }),
     '',
@@ -61,54 +53,87 @@ test('empty plans do not produce a sample version', () => {
 })
 
 test('the same config and plans produce the same version', () => {
-  const first = computeSampleVersion(draft(), 'zh')
-  const second = computeSampleVersion(draft(), 'zh')
+  const first = computeSampleVersion(draft())
+  const second = computeSampleVersion(draft())
   assert.equal(first, second)
   assert.match(first, /^v1-/)
 })
 
 test('style and size changes produce a new version', () => {
-  const base = computeSampleVersion(draft(), 'zh')
-  const style = computeSampleVersion(
-    draft({ generationConfig: { ...draft().generationConfig, styleNote: '手绘' } }),
-    'zh',
-  )
-  const size = computeSampleVersion(
-    draft({ generationConfig: { ...draft().generationConfig, size: '1024x1024' } }),
-    'zh',
-  )
+  const base = computeSampleVersion(draft())
+  const style = computeSampleVersion(draft({ generationConfig: { ...draft().generationConfig, styleNote: '手绘' } }))
+  const size = computeSampleVersion(draft({ generationConfig: { ...draft().generationConfig, size: '1024x1024' } }))
   assert.notEqual(base, style)
   assert.notEqual(base, size)
 })
 
 test('plan text changes produce a new version', () => {
-  const base = computeSampleVersion(draft(), 'zh')
-  const changed = computeSampleVersion(draft({ imagePlan: [plan({ textLines: ['第二行'] })] }), 'zh')
+  const base = computeSampleVersion(draft())
+  const changed = computeSampleVersion(draft({ imagePlan: [plan({ textLines: ['第二行'] })] }))
   assert.notEqual(base, changed)
-})
-
-test('english versions read the english plan', () => {
-  const english = draft({ imagePlan: [], enImagePlan: [plan({ textLines: ['line one'] })] })
-  assert.equal(computeSampleVersion(english, 'zh'), '')
-  assert.match(computeSampleVersion(english, 'en'), /^v1-/)
 })
 
 test('stale detection only applies to an existing sample version', () => {
   const base = draft()
-  assert.equal(isSampleVersionStale(base, 'zh'), false)
+  assert.equal(isSampleVersionStale(base), false)
 
-  const matching = draft({ sampleVersion: computeSampleVersion(base, 'zh') })
-  assert.equal(isSampleVersionStale(matching, 'zh'), false)
+  const matching = draft({ sampleVersion: computeSampleVersion(base) })
+  assert.equal(isSampleVersionStale(matching), false)
 
   const changed = draft({
-    sampleVersion: computeSampleVersion(base, 'zh'),
+    sampleVersion: computeSampleVersion(base),
     generationConfig: { ...base.generationConfig, styleNote: '手绘' },
   })
-  assert.equal(isSampleVersionStale(changed, 'zh'), true)
+  assert.equal(isSampleVersionStale(changed), true)
 })
 
 test('generation status and imageId do not change the sample version', () => {
-  const idle = computeSampleVersion(draft({ imagePlan: [plan({ status: 'idle', imageId: null })] }), 'zh')
-  const done = computeSampleVersion(draft({ imagePlan: [plan({ status: 'done', imageId: 'img-1' })] }), 'zh')
+  const idle = computeSampleVersion(draft({ imagePlan: [plan({ status: 'idle', imageId: null })] }))
+  const done = computeSampleVersion(draft({ imagePlan: [plan({ status: 'done', imageId: 'img-1' })] }))
   assert.equal(idle, done)
+})
+
+test('cover layout and panel source changes change the sample version', () => {
+  const base = computeSampleVersion(draft())
+  const twoPanelCover = computeSampleVersion(draft({ coverLayout: 'two-panel' }))
+  assert.notEqual(base, twoPanelCover)
+
+  const structure = {
+    layout: '上下双格',
+    panelCount: 2,
+    panels: [
+      {
+        position: '上格',
+        content: '上格',
+        textLineIndexes: [0],
+        source: { imageIndexes: [0], segmentIds: [], factId: 'fact-1' },
+      },
+      {
+        position: '下格',
+        content: '下格',
+        textLineIndexes: [],
+        source: { imageIndexes: [1], segmentIds: [], factId: 'fact-2' },
+      },
+    ],
+    textPlacement: '先上后下',
+  }
+  const card = plan({ index: 1, illustration: '卡片', textLines: ['事实'], structure })
+  const cardVersion = computeSampleVersion(draft({ imagePlan: [card] }))
+  const changedSource = computeSampleVersion(
+    draft({
+      imagePlan: [
+        {
+          ...card,
+          structure: {
+            ...structure,
+            panels: [
+              structure.panels[0],
+              { ...structure.panels[1], source: { imageIndexes: [2], segmentIds: [], factId: 'fact-2' } },
+            ],
+          },
+        },
+      ],
+    }),
+  )
+  assert.notEqual(cardVersion, changedSource)
 })

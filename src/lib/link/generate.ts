@@ -1,20 +1,20 @@
 /** 链接拆解再生成：把逐图 OCR 整理成画面描述，再调用图片模型逐图生成。 */
 import { ENDPOINTS } from '../endpoints.ts'
 import { AppError } from '../errors.ts'
-import { normalizeImageDataUrlToSize } from '../image-data.ts'
+import { fitImageDataUrlToSize } from '../image-data.ts'
 import type { NoteImageContent } from '../noteContent.ts'
 import type { ChatContentPart, ChatMessage } from '../openai'
 import { extractJson } from '../openai/extract-json.ts'
 import { imageToDataUrl, streamImage } from '../openai/images.ts'
 import { type ChatJsonProgress, chatJson } from '../openai/json.ts'
 import { parseCoverBrief } from './cover-brief.ts'
-import { buildLinkImagePrompt, type LinkImageLanguage, surfaceVariationHint } from './image-prompt.ts'
-import { parsePageContent } from './page-structure.ts'
+import { buildLinkImagePrompt, surfaceVariationHint } from './image-prompt.ts'
+import { parsePageContent, quoteCardPanelCount } from './page-structure.ts'
 import { type LinkPromptOverrides, type OptimizedLinkPrompt, parseOptimizedLinkPrompt } from './policy-retry.ts'
 import { cleanLinkSource, stripHashtags, XHS_PUBLISH_SPEC } from './publish-spec.ts'
+import { applyQuoteCardFrame } from './quote-card-frame.ts'
 import type { GenerationConfig, LinkCoverBrief, LinkImagePlan, LinkPageStructure, LinkSource } from './types'
 
-export type { LinkImageLanguage } from './image-prompt.ts'
 export { drawableImageLines } from './image-prompt.ts'
 
 export interface ImagePlanDraft {
@@ -173,9 +173,9 @@ const COVER_SYSTEM_PROMPT = `你在给小红书图文笔记做发布前的封面
 - titles 里的数字只能来自素材或「本期条数」；没给就不要写「N个/N条/第N条」。
 - coverLines 是真正画进封面的行，2-4 行，每行不超过 24 字，顺序就是从上到下的版式顺序；role=title 的主标题行不超过 20 字并与候选标题保持同一主张。
 - coverLines 里 title 只放与候选标题同一主张的主标题，**不要写「N条」**；badge 只写期数（第X集/第X期），**不要写本期条数**，条数由系统从正文统计后补充。
-- 原封面已有的系列名、期数、副标题必须原样保留，只允许重写 role 为 title 的那一行；不许删掉原封面上的信息。
+- 原封面已有的系列名、期数、副标题按原封面结构保留，只允许重写 role 为 title 的那一行；不许删掉原封面上的有效信息。
 - 系列名只写一行，不要中英文各写一遍；英文副标放 subtitle。
-- coverVisual 是封面插画的新画面方案，不是原封面复述：保留原封面的 3-6 个核心主体（角色或物品），但必须重新设计构图、镜头、场景、背景、配色和装饰元素，不能沿用原封面的分镜、版式或背景；要明确写出新的画面安排，必须给出且不能为空，不要只写一个主体，不要写文字。
+- coverVisual 是封面插画的新画面方案，不是原封面复述：保留原封面的 3-6 个核心主体（角色或物品），但必须重新设计构图、镜头、场景、背景、配色和装饰元素，不能沿用原封面的分镜、版式或背景；要明确写出新的画面安排，必须给出且不能为空，不要只写一个主体；主体和场景安排在标题区下方和画面中下部，顶部留出干净标题区，不要让任何人物、头发或道具遮挡/进入标题文字区域；不要写文字。
 - hook 是一句让人继续往下看的话，不超过 30 字。
 - caption 是 2-4 段可直接发布的小红书正文：第一段承接标题的同一核心主张、不要重复 hook，中间段先把标题引用的事实展开讲清楚，再补充 1-2 条最反常识的相关事实，最后一段留一个可讨论的问题；总字数目标 500-800 字，连同 hook、cta 和话题标签合计不超过 1000 字，不编造原文没有的事实。
 - cta 是一句引导互动或看合集的话，不超过 20 字。
@@ -261,37 +261,56 @@ export async function buildCoverBrief(input: {
 const OPTIMIZE_IMAGE_PROMPT_SYSTEM = `你是小红书图文生图提示词的安全改写助手。
 输入是当前生图模板中可能触发上游图片内容审核的字段。请在不改变原意、主体、构图、画风和语言的前提下，把措辞改成中性、客观、非血腥、非暴露、非惊悚、非医疗暗示的表达。
 硬性规则：
-- 只改写提供的 topic、illustration、styleNote 三个字段，输出 JSON：{"topic":"...","illustration":"...","styleNote":"..."}。
+- 只改写提供的内容字段，字段名和 JSON 结构见用户消息；不要输出解释。
 - 保持输入语言，不要翻译成别的语言。
 - 不新增事实、人物、数字、品牌、平台名或作者名，不写 # 或 ＃ 话题标签。
 - 不要重写或输出图上必须出现的文字行；这些文字只用于理解题材，生成时仍会由程序逐字保留。
+- 按输入给出的分格数量和顺序分别改写每格画面描述，不要增删分格或改变顺序。
 - 如果内容本身明确违规、无法在不改变事实的前提下安全改写，就把对应字段清空。
 - 只输出 JSON，不要 Markdown 代码块或解释。`
 
 /** 让文本模型改写可能触发图片内容审核的主题、画面和画风描述。 */
 export async function optimizeLinkImagePrompt(input: {
   planRole: LinkImagePlan['role']
-  language: LinkImageLanguage
   sourceTitle?: string
   topic: string
   illustration: string
   styleNote: string
+  /** 卡片每格当前画面描述；position 用于提示词标签，输出按同顺序数组 */
+  panels?: Array<{ position?: string; illustration: string }>
   textLines: string[]
   signal?: AbortSignal
 }): Promise<OptimizedLinkPrompt> {
   if (!ENDPOINTS.text.baseUrl || !ENDPOINTS.text.model) {
     throw new AppError({ kind: 'validation', message: '未配置文本模型，无法 AI 优化提示词' })
   }
+  const panelSpecs = input.panels ?? []
+  const panels = panelSpecs.map((panel) => panel.illustration.trim()).filter(Boolean)
+  const hasPanels = panels.length > 0
+  const outputShape = hasPanels
+    ? `{"topic":"...","illustration":"...","styleNote":"...","panelIllustrations":[${panelSpecs
+        .map((_, index) => `"第 ${index + 1} 格画面描述"`)
+        .join(',')}]}`
+    : '{"topic":"...","illustration":"...","styleNote":"..."}'
   const content: ChatContentPart[] = [
     {
       type: 'text',
       text: [
-        `图片类型：${input.planRole === 'cover' ? '封面' : '内容页'}`,
-        `语言：${input.language === 'en' ? 'English（英文）' : '简体中文'}`,
+        `图片类型：${input.planRole === 'cover' ? '封面' : '内容卡片'}`,
+        '语言：简体中文',
         `原标题：${input.sourceTitle?.trim() || '无'}`,
         `当前主题：${input.topic.trim() || '无'}`,
         `当前画面描述：${input.illustration.trim() || '无'}`,
         `当前画风说明：${input.styleNote.trim() || '无'}`,
+        ...(hasPanels
+          ? [
+              '当前分格画面（请按相同顺序输出 panelIllustrations）：',
+              ...panelSpecs.map(
+                (panel, index) => `- ${panel.position?.trim() || `第 ${index + 1} 格`}：${panel.illustration.trim()}`,
+              ),
+            ]
+          : []),
+        `请输出 JSON 结构：${outputShape}`,
         '图上必须出现的文字（只用于理解题材，不要改写也不要回显）：',
         input.textLines.length > 0
           ? input.textLines
@@ -312,11 +331,11 @@ export async function optimizeLinkImagePrompt(input: {
         { role: 'user', content },
       ],
       temperature: 0.3,
-      maxTokens: 1_200,
+      maxTokens: hasPanels ? 2_000 : 1_200,
     },
     {
-      baseMaxTokens: 1_200,
-      maxMaxTokens: 2_400,
+      baseMaxTokens: hasPanels ? 2_000 : 1_200,
+      maxMaxTokens: hasPanels ? 4_000 : 2_400,
       parse: parseOptimizedLinkPrompt,
       signal: input.signal,
       connectTimeoutMs: 60_000,
@@ -338,14 +357,16 @@ export async function generateLinkImage(input: {
   source: LinkSource
   plan: LinkImagePlan
   config: GenerationConfig
-  language?: LinkImageLanguage
   title?: string
   authorTerms?: string[]
   /** page 是内容页，cover 走封面版式 */
   variant?: 'page' | 'cover'
   /** 覆盖配置里的参考图开关，封面用它默认打开原图参考 */
   useReference?: boolean
+  /** 单个参考图（旧调用/单来源卡片） */
   referenceDataUrl?: string
+  /** 多参考图（双来源卡片，按上格→下格来源去重顺序） */
+  referenceDataUrls?: string[]
   /** 内容政策拦截后由文本模型优化出的主题/画面/画风覆盖，仅用于当次生成 */
   promptOverrides?: LinkPromptOverrides
   signal?: AbortSignal
@@ -354,20 +375,23 @@ export async function generateLinkImage(input: {
   if (!ENDPOINTS.image.baseUrl || !ENDPOINTS.image.model) {
     throw new AppError({ kind: 'validation', message: '未配置图片模型，无法生成' })
   }
-  const useReference = (input.useReference ?? input.config.useReference) && Boolean(input.referenceDataUrl)
+  const referenceUrls = (input.referenceDataUrls ?? (input.referenceDataUrl ? [input.referenceDataUrl] : []))
+    .filter(Boolean)
+    .slice(0, 2)
+  const useReference = (input.useReference ?? input.config.useReference) && referenceUrls.length > 0
   const prompt = buildLinkImagePrompt(
     input.source,
     input.plan,
     input.config,
-    input.language ?? 'zh',
     input.title,
     input.authorTerms ?? [],
     input.variant ?? 'page',
     useReference,
     input.promptOverrides,
+    referenceUrls.length,
   )
   const referenceImages = useReference
-    ? [{ dataUrl: input.referenceDataUrl as string, name: `source-${input.plan.index + 1}.webp` }]
+    ? referenceUrls.map((dataUrl, index) => ({ dataUrl, name: `source-${index + 1}.webp` }))
     : undefined
 
   const events = streamImage(
@@ -401,12 +425,11 @@ export async function generateLinkImage(input: {
       continue
     }
     seed = event.image.seed
-    const normalized = await normalizeImageDataUrlToSize(
-      dataUrl,
-      XHS_PUBLISH_SPEC.outputWidth,
-      XHS_PUBLISH_SPEC.outputHeight,
-    )
-    return { dataUrl: normalized, prompt, seed }
+    const panelCount = quoteCardPanelCount(input.plan.structure)
+    const finalDataUrl = panelCount
+      ? await applyQuoteCardFrame(dataUrl, panelCount)
+      : await fitImageDataUrlToSize(dataUrl, XHS_PUBLISH_SPEC.outputWidth, XHS_PUBLISH_SPEC.outputHeight)
+    return { dataUrl: finalDataUrl, prompt, seed }
   }
   throw new AppError({ kind: 'network', message: '图片模型没有返回图片' })
 }

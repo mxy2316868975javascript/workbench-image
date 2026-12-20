@@ -18,8 +18,7 @@ test('slugifies titles for filenames', () => {
 
 test('builds a timestamped package filename', () => {
   const date = new Date(2026, 11, 12, 9, 5)
-  assert.equal(packageFilename('冷知识', date), 'link-冷知识-zh-20261212-0905.zip')
-  assert.equal(packageFilename('冷知识', date, 'en'), 'link-冷知识-en-20261212-0905.zip')
+  assert.equal(packageFilename('冷知识', date), 'link-冷知识-20261212-0905.zip')
 })
 
 test('prefers generated over sample for the same index', () => {
@@ -47,7 +46,7 @@ test('builds a manifest with the expected shape', () => {
     exportedAt: Date.parse('2026-12-12T01:00:00.000Z'),
   })
   assert.equal(manifest.format, 'workbench-link-package')
-  assert.equal(manifest.version, 2)
+  assert.equal(manifest.version, 5)
   assert.equal(manifest.title, '标题')
   assert.equal(manifest.targetPlatform, 'xiaohongshu')
   assert.equal(manifest.spec.aspectRatio, '3:4')
@@ -58,25 +57,6 @@ test('builds a manifest with the expected shape', () => {
   assert.deepEqual(manifest.images, ['generated-1.png'])
   assert.deepEqual(manifest.missing, [1])
   assert.equal(manifest.exportedAt, '2026-12-12T01:00:00.000Z')
-})
-
-test('picks english images by their own kinds', () => {
-  const records = [
-    { index: 0, kind: 'sample', name: 'zh-sample' },
-    { index: 0, kind: 'sample-en', name: 'en-sample' },
-    { index: 1, kind: 'generated', name: 'zh-generated' },
-    { index: 1, kind: 'generated-en', name: 'en-generated' },
-  ]
-  const zh = pickGenerated(records, [0, 1], 'zh')
-  const en = pickGenerated(records, [0, 1], 'en')
-  assert.deepEqual(
-    zh.picked.map((item) => item.record.name),
-    ['zh-sample', 'zh-generated'],
-  )
-  assert.deepEqual(
-    en.picked.map((item) => item.record.name),
-    ['en-sample', 'en-generated'],
-  )
 })
 
 test('picks extra cover plus all content pages in output slot order', () => {
@@ -95,22 +75,4 @@ test('picks extra cover plus all content pages in output slot order', () => {
     ],
   )
   assert.deepEqual(result.missing, [3])
-})
-
-test('manifest carries english image lists and languages', () => {
-  const manifest = buildManifest({
-    title: '标题',
-    author: '作者',
-    platform: 'douyin',
-    url: 'https://example.com',
-    images: ['generated-1.png'],
-    missing: [],
-    imagesEn: ['generated-en-1.png'],
-    missingEn: [1],
-    languages: ['zh', 'en'],
-    exportedAt: Date.parse('2026-12-12T01:00:00.000Z'),
-  })
-  assert.deepEqual(manifest.imagesEn, ['generated-en-1.png'])
-  assert.deepEqual(manifest.missingEn, [1])
-  assert.deepEqual(manifest.languages, ['zh', 'en'])
 })

@@ -34,59 +34,105 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
   })
 }
 
-/** 计算把源图裁成目标宽高比时的源区域：保持完整宽度或高度，居中裁切。 */
-export function aspectCropRect(
+export interface ImageRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** 把完整源图等比放入目标画布的区域（不裁切内容）。 */
+export function containImageRect(
   sourceWidth: number,
   sourceHeight: number,
   targetWidth: number,
   targetHeight: number,
-): { x: number; y: number; width: number; height: number } {
+): ImageRect {
   if (sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0 || targetHeight <= 0) {
-    return { x: 0, y: 0, width: Math.max(1, sourceWidth), height: Math.max(1, sourceHeight) }
+    return { x: 0, y: 0, width: Math.max(1, targetWidth), height: Math.max(1, targetHeight) }
   }
-  const targetAspect = targetWidth / targetHeight
-  const sourceAspect = sourceWidth / sourceHeight
-  if (sourceAspect > targetAspect) {
-    const width = Math.max(1, Math.round(sourceHeight * targetAspect))
-    return {
-      x: Math.max(0, Math.floor((sourceWidth - width) / 2)),
-      y: 0,
-      width: Math.min(width, sourceWidth),
-      height: sourceHeight,
-    }
-  }
-  const height = Math.max(1, Math.round(sourceWidth / targetAspect))
+  const scale = Math.min(targetWidth / sourceWidth, targetHeight / sourceHeight)
+  const width = Math.max(1, Math.round(sourceWidth * scale))
+  const height = Math.max(1, Math.round(sourceHeight * scale))
   return {
-    x: 0,
-    y: Math.max(0, Math.floor((sourceHeight - height) / 2)),
-    width: sourceWidth,
-    height: Math.min(height, sourceHeight),
+    x: Math.floor((targetWidth - width) / 2),
+    y: Math.floor((targetHeight - height) / 2),
+    width,
+    height,
   }
 }
 
-/** 把生成图居中裁切并缩放到指定宽高，输出 PNG data URL（浏览器侧使用）。 */
-export async function normalizeImageDataUrlToSize(src: string, width: number, height: number): Promise<string> {
+/** 铺满目标画布并居中裁切源图的区域，只用于生成模糊背景层。 */
+export function coverImageRect(
+  sourceWidth: number,
+  sourceHeight: number,
+  targetWidth: number,
+  targetHeight: number,
+): ImageRect {
+  if (sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0 || targetHeight <= 0) {
+    return { x: 0, y: 0, width: Math.max(1, targetWidth), height: Math.max(1, targetHeight) }
+  }
+  const scale = Math.max(targetWidth / sourceWidth, targetHeight / sourceHeight)
+  const width = Math.max(1, Math.round(sourceWidth * scale))
+  const height = Math.max(1, Math.round(sourceHeight * scale))
+  return {
+    x: Math.round((targetWidth - width) / 2),
+    y: Math.round((targetHeight - height) / 2),
+    width,
+    height,
+  }
+}
+
+/**
+ * 把生成图完整适配到目标尺寸：保持内容不裁切，富余区域用原图模糊放大的背景补齐。
+ * 例：1024x1536（2:3）→ 1080x1440（3:4）时内容为 960x1440，左右各补 60px 背景。
+ */
+export async function fitImageDataUrlToSize(src: string, width: number, height: number): Promise<string> {
   try {
     const response = await fetch(src)
     const blob = await response.blob()
-    if (!blob.type.startsWith('image/')) return src
+    if (!blob.type.startsWith('image/')) {
+      throw new AppError({ kind: 'validation', message: '生成图不是有效图片' })
+    }
     const bitmap = await createImageBitmap(blob)
     try {
-      const crop = aspectCropRect(bitmap.width, bitmap.height, width, height)
       const canvas = document.createElement('canvas')
       canvas.width = width
       canvas.height = height
       const context = canvas.getContext('2d')
-      if (!context) return src
+      if (!context) {
+        throw new AppError({ kind: 'validation', message: '浏览器无法创建图片画布' })
+      }
+      const fit = containImageRect(bitmap.width, bitmap.height, width, height)
+      const backdrop = coverImageRect(bitmap.width, bitmap.height, width, height)
+      const inset = Math.round(Math.max(width, height) * 0.04)
+      const blur = Math.max(12, Math.round(Math.min(width, height) * 0.022))
       context.imageSmoothingEnabled = true
       context.imageSmoothingQuality = 'high'
-      context.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, width, height)
+      context.fillStyle = '#efe9df'
+      context.fillRect(0, 0, width, height)
+      context.save()
+      context.filter = `blur(${blur}px)`
+      context.drawImage(
+        bitmap,
+        backdrop.x - inset,
+        backdrop.y - inset,
+        backdrop.width + inset * 2,
+        backdrop.height + inset * 2,
+      )
+      context.restore()
+      context.drawImage(bitmap, fit.x, fit.y, fit.width, fit.height)
       return canvas.toDataURL('image/png')
     } finally {
       bitmap.close()
     }
-  } catch {
-    return src
+  } catch (error) {
+    if (error instanceof AppError) throw error
+    throw new AppError({
+      kind: 'validation',
+      message: '生成图适配目标尺寸失败，请重新生成',
+      cause: error,
+    })
   }
 }
 

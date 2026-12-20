@@ -6,7 +6,7 @@ import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/cn'
 import { formatDateOnly } from '@/lib/date-time'
 import { messageOf } from '@/lib/errors'
-import type { LinkImageLanguage } from '@/lib/link/generate'
+import { isDeliverySelected } from '@/lib/link/plan-layout'
 import { buildDelivery, buildJsonFromDelivery, buildMarkdownFromDelivery } from '@/lib/link/preview'
 import type { LinkDraft } from '@/lib/link/types'
 import { useAppStore } from '@/store/appStore'
@@ -40,10 +40,10 @@ function previewSourceLabel(plan: PreviewPlan): string {
   return `原图 ${plan.index + 1}`
 }
 
-function previewGeneratedLabel(plan: PreviewPlan, language: LinkImageLanguage): string {
-  if (plan.role === 'cover') return language === 'en' ? '英文封面' : '封面'
+function previewGeneratedLabel(plan: PreviewPlan): string {
+  if (plan.role === 'cover') return '封面'
   const index = plan.sourceIndex !== null ? plan.sourceIndex + 1 : plan.index + 1
-  return language === 'en' ? `英文生成图 ${index}` : `生成图 ${index}`
+  return `生成图 ${index}`
 }
 
 export interface ResultPreviewModalProps {
@@ -51,20 +51,10 @@ export interface ResultPreviewModalProps {
   draft: LinkDraft
   images: string[]
   generated: Record<number, string>
-  generatedEn: Record<number, string>
-  language: LinkImageLanguage
   onClose: () => void
 }
 
-export function ResultPreviewModal({
-  open,
-  draft,
-  images,
-  generated,
-  generatedEn,
-  language,
-  onClose,
-}: ResultPreviewModalProps) {
+export function ResultPreviewModal({ open, draft, images, generated, onClose }: ResultPreviewModalProps) {
   const [tab, setTab] = useState<Tab>('delivery')
   const [copied, setCopied] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -73,18 +63,18 @@ export function ResultPreviewModal({
   const jsonRef = useRef<HTMLPreElement | null>(null)
   const pushToast = useAppStore((state) => state.pushToast)
 
-  const currentGenerated = language === 'en' ? generatedEn : generated
+  const currentGenerated = generated
   const currentPlans = useMemo(
     () =>
-      (language === 'en' ? draft.enImagePlan : draft.imagePlan).slice().sort((left, right) => left.index - right.index),
-    [draft.enImagePlan, draft.imagePlan, language],
+      draft.imagePlan
+        .filter((plan) => plan.role === 'cover' || isDeliverySelected(plan))
+        .slice()
+        .sort((left, right) => left.index - right.index),
+    [draft.imagePlan],
   )
   const generatedIndexes = useMemo(() => new Set(Object.keys(currentGenerated).map(Number)), [currentGenerated])
-  const delivery = useMemo(
-    () => buildDelivery(draft, language, { generatedIndexes }),
-    [draft, language, generatedIndexes],
-  )
-  const markdown = useMemo(() => buildMarkdownFromDelivery(delivery, language), [delivery, language])
+  const delivery = useMemo(() => buildDelivery(draft, { generatedIndexes }), [draft, generatedIndexes])
+  const markdown = useMemo(() => buildMarkdownFromDelivery(delivery), [delivery])
   const json = useMemo(() => buildJsonFromDelivery(delivery), [delivery])
   const viewer = useImageViewer()
 
@@ -113,7 +103,7 @@ export function ResultPreviewModal({
       currentPlans
         .map((plan): LinkImageItem | null => {
           const src = currentGenerated[plan.index]
-          const label = previewGeneratedLabel(plan, language)
+          const label = previewGeneratedLabel(plan)
           const deliveryImage = delivery.images.find((item) => item.index === plan.index)
           return src
             ? {
@@ -121,14 +111,12 @@ export function ResultPreviewModal({
                 src,
                 label,
                 alt: label,
-                downloadName:
-                  deliveryImage?.generated ??
-                  `${language === 'en' ? 'generated-en' : 'generated'}-${plan.index + 1}.png`,
+                downloadName: deliveryImage?.generated ?? `generated-${plan.index + 1}.png`,
               }
             : null
         })
         .filter((item): item is LinkImageItem => item !== null),
-    [currentPlans, currentGenerated, delivery.images, language],
+    [currentPlans, currentGenerated, delivery.images],
   )
 
   const openSource = (planIndex: number) => {
@@ -177,16 +165,10 @@ export function ResultPreviewModal({
     if (exporting) return
     setExporting(true)
     try {
-      const result = await downloadLinkPackage(draft, language)
-      if (language === 'en') {
-        const missing =
-          result.missingEn.length > 0 ? `；缺第 ${result.missingEn.map((index) => index + 1).join('、')} 张` : ''
-        pushToast('success', `已导出 ${result.exportedEn} 张英文图${missing}`)
-      } else {
-        const missing =
-          result.missing.length > 0 ? `；缺第 ${result.missing.map((index) => index + 1).join('、')} 张` : ''
-        pushToast('success', `已导出 ${result.exportedZh} 张图${missing}`)
-      }
+      const result = await downloadLinkPackage(draft)
+      const missing =
+        result.missing.length > 0 ? `；缺第 ${result.missing.map((index) => index + 1).join('、')} 张` : ''
+      pushToast('success', `已导出 ${result.exported} 张图${missing}`)
     } catch (error) {
       pushToast('error', `导出失败：${messageOf(error)}`)
     } finally {
@@ -197,7 +179,7 @@ export function ResultPreviewModal({
   return (
     <Modal
       open={open}
-      title={language === 'en' ? '英文结果预览' : '结果预览'}
+      title="结果预览"
       description="最终交付物；按交付、图片查看，或复制 Markdown / JSON。"
       onClose={onClose}
       widthClassName="max-w-5xl"
@@ -215,13 +197,7 @@ export function ResultPreviewModal({
             leftIcon={copyIcon('markdown')}
             onClick={() => void copy('markdown', markdown, ' Markdown')}
           >
-            {copied === 'markdown'
-              ? language === 'en'
-                ? '已复制英文 Markdown'
-                : '已复制 Markdown'
-              : language === 'en'
-                ? '复制英文 Markdown'
-                : '复制 Markdown'}
+            {copied === 'markdown' ? '已复制 Markdown' : '复制 Markdown'}
           </Button>
           <Button
             size="sm"
@@ -235,11 +211,7 @@ export function ResultPreviewModal({
             size="sm"
             variant="secondary"
             loading={exporting}
-            disabled={
-              language === 'en'
-                ? !draft.enImagePlan.some((plan) => plan.status === 'done' || plan.status === 'sample')
-                : !draft.imagePlan.some((plan) => plan.status === 'done' || plan.status === 'sample')
-            }
+            disabled={!draft.imagePlan.some((plan) => plan.status === 'done' || plan.status === 'sample')}
             onClick={() => void handleExport()}
           >
             导出 ZIP
@@ -319,7 +291,7 @@ export function ResultPreviewModal({
               </section>
             ) : null}
 
-            {language === 'zh' && draft.analysis ? <AnalysisPanels analysis={draft.analysis} /> : null}
+            {draft.analysis ? <AnalysisPanels analysis={draft.analysis} /> : null}
 
             {delivery.publish.warnings.length > 0 || delivery.publish.errors.length > 0 ? (
               <div className="space-y-1 rounded-lg border border-warn/30 bg-warn-soft/50 px-2.5 py-2 text-[10px] leading-4 text-warn">
@@ -389,13 +361,7 @@ export function ResultPreviewModal({
                 leftIcon={copyIcon('markdown')}
                 onClick={() => void copy('markdown', markdown, ' Markdown')}
               >
-                {copied === 'markdown'
-                  ? language === 'en'
-                    ? '已复制英文 Markdown'
-                    : '已复制 Markdown'
-                  : language === 'en'
-                    ? '复制英文 Markdown'
-                    : '复制 Markdown'}
+                {copied === 'markdown' ? '已复制 Markdown' : '复制 Markdown'}
               </Button>
             </div>
           </div>
@@ -406,20 +372,16 @@ export function ResultPreviewModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[10px] text-ink-3">
                 已生成 {Object.keys(currentGenerated).length} / {currentPlans.length} 张
-                {language === 'en' ? '英文图' : ''}
               </span>
             </div>
             {currentPlans.length === 0 ? (
-              <EmptyState
-                title={language === 'en' ? '还没有英文生成计划' : '还没有生成计划'}
-                description={language === 'en' ? '先完成英文翻译，再生成英文图。' : '先完成图片解析，再生成样图。'}
-              />
+              <EmptyState title="还没有生成计划" description="先完成图片解析，再生成样图。" />
             ) : (
               <div className="space-y-2">
                 {currentPlans.map((plan) => {
                   const sourceSrc = previewSourceSrc(plan, images, draft.source?.imageUrls ?? [])
                   const sourceLabel = previewSourceLabel(plan)
-                  const generatedLabel = previewGeneratedLabel(plan, language)
+                  const generatedLabel = previewGeneratedLabel(plan)
                   return (
                     <div
                       key={plan.index}
@@ -439,7 +401,7 @@ export function ResultPreviewModal({
                           </>
                         ) : (
                           <div className="flex h-full min-h-24 items-center justify-center rounded-md border border-dashed border-line text-[10px] text-ink-3">
-                            无原图（按封面文案生成）
+                            {plan.role === 'cover' ? '无原图（按封面文案生成）' : '无原图（按原文金句生成）'}
                           </div>
                         )}
                       </figure>
@@ -463,7 +425,7 @@ export function ResultPreviewModal({
                                 href={currentGenerated[plan.index]}
                                 download={
                                   delivery.images.find((item) => item.index === plan.index)?.generated ??
-                                  `${language === 'en' ? 'generated-en' : 'link'}-${draft.id}-${plan.index + 1}.png`
+                                  `link-${draft.id}-${plan.index + 1}.png`
                                 }
                                 className="text-accent hover:underline"
                               >
@@ -473,15 +435,7 @@ export function ResultPreviewModal({
                           </>
                         ) : (
                           <div className="flex h-full min-h-24 items-center justify-center rounded-md border border-dashed border-line text-[10px] text-ink-3">
-                            {language === 'en'
-                              ? Object.keys(generatedEn).length === 0
-                                ? '还没有英文图'
-                                : '待生成'
-                              : plan.status === 'error'
-                                ? '生成失败'
-                                : plan.status === 'done'
-                                  ? '图片已生成'
-                                  : '待生成'}
+                            {plan.status === 'error' ? '生成失败' : plan.status === 'done' ? '图片已生成' : '待生成'}
                           </div>
                         )}
                       </figure>

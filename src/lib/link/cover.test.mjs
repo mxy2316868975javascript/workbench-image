@@ -9,6 +9,7 @@ import {
   groundCoverTitles,
   mergeCoverLines,
   parseCoverBrief,
+  preferredOriginalCoverTitle,
   sanitizeCandidateTitles,
 } from './cover-brief.ts'
 import { coverVersionOf } from './version.ts'
@@ -37,7 +38,7 @@ test('parses cover brief and normalizes tags', () => {
   )
   assert.deepEqual(brief.caption, ['第一段正文', '第二段正文'])
   assert.deepEqual(brief.tags, ['冷知识', '生活常识', '涨知识', '人体冷知识', '多余的第六个'])
-  assert.equal(brief.selectedTitle, 0)
+  assert.equal(brief.selectedTitle, null)
   assert.equal(brief.coverVisual, '章鱼、键盘、熊猫、橘子')
 })
 
@@ -56,6 +57,32 @@ test('keeps series and volume lines but never trusts the model count', () => {
   assert.ok(!texts.some((text) => text.includes('图解万物')))
   assert.ok(lines.some((line) => line.fromSource))
   assert.ok(lines.length <= 4)
+})
+
+test('default cover uses the original cover title and keeps its English subtitle', () => {
+  const sourceLines = ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV']
+  const title = preferredOriginalCoverTitle(sourceLines)
+  assert.equal(title, '500个生活冷知识(第四集)')
+  assert.equal(preferredOriginalCoverTitle(['500 Life Trivia · Volume IV']), '')
+  const lines = mergeCoverLines([{ role: 'title', text: title, fromSource: false }], sourceLines, title, 50, {
+    preserveTitleCount: true,
+  })
+  assert.deepEqual(
+    lines.map((line) => line.text),
+    ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV', '本期50条'],
+  )
+})
+
+test('keeps series and translates subtitle even when it adds no new numbers', () => {
+  const lines = mergeCoverLines(
+    [{ role: 'title', text: '生活冷知识', fromSource: false }],
+    ['500 Life Facts · Volume 1'],
+    '生活冷知识',
+  )
+  assert.deepEqual(
+    lines.map((line) => line.text),
+    ['生活冷知识', '500 Life Facts · Volume 1'],
+  )
 })
 
 test('strips an invented episode count and keeps one series line', () => {
@@ -139,9 +166,15 @@ test('editing title line clamps to 20 characters', () => {
       tags: ['标签'],
     }),
   )
-  const edited = editCoverLine(brief, 0, '一二三四五六七八九十一二三四五六七八九十超出')
+  const selected = { ...brief, selectedTitle: 0 }
+  const edited = editCoverLine(selected, 0, '一二三四五六七八九十一二三四五六七八九十超出')
   assert.equal(Array.from(edited.coverLines[0].text).length, 20)
   assert.equal(Array.from(edited.titles[0]).length, 20)
+  // 默认不选标题时编辑主标题行只改封面文字，不改候选标题列表。
+  const unselected = editCoverLine(brief, 0, '只用原标题')
+  assert.equal(unselected.selectedTitle, null)
+  assert.equal(unselected.titles[0], '正常标题')
+  assert.equal(unselected.coverLines[0]?.text, '只用原标题')
 })
 
 test('rejects a truncated brief so the model call can retry', () => {
@@ -251,6 +284,7 @@ test('cover version changes when the selected title changes', () => {
     coverVersionOf({ ...brief, coverLines: [{ role: 'title', text: '改了', fromSource: false }] }),
   )
   assert.equal(coverVersionOf(null), '')
+  assert.notEqual(coverVersionOf(brief), coverVersionOf(brief, 'two-panel'))
 })
 
 test('candidate titles drop counts that are not in the content', () => {
@@ -314,10 +348,28 @@ test('selected title wins over the model cover title and stays synced after edit
   assert.equal(coverTitleOf({ ...brief, coverLines: [] }), '标题二')
   assert.equal(coverTitleOf({ ...brief, titles: [] }), '标题一')
   assert.equal(coverTitleOf(null), '')
-  // 显式不选标题：交付标题留空给交付层回退原标题，封面主标题行用原标题占位。
+  // 显式不选标题：交付标题留空给交付层回退原标题，封面主标题行优先用封面自己的标题行。
   const noSelection = { ...brief, selectedTitle: null }
   assert.equal(coverTitleOf(noSelection), '')
-  assert.equal(coverLineTitleOf(noSelection, '原标题就是这条'), '原标题就是这条')
+  assert.equal(coverLineTitleOf(noSelection, '原标题就是这条'), '标题一')
+  assert.equal(coverLineTitleOf({ ...noSelection, coverLines: [] }, '原标题就是这条'), '原标题就是这条')
   assert.equal(coverLineTitleOf(brief, '原标题就是这条'), '标题二')
   assert.equal(coverLineTitleOf(null, '原标题就是这条'), '原标题就是这条')
+})
+
+test('keeps the original episode-prefixed title and original cover subtitle when used as main title', () => {
+  const merged = mergeCoverLines(
+    [
+      { role: 'series', text: '500个生活冷知识(第四集)', fromSource: true },
+      { role: 'subtitle', text: '500 Life Trivia · Volume IV', fromSource: true },
+      { role: 'badge', text: '本期50条', fromSource: false },
+    ],
+    ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV'],
+    '第4集 | 500个生活冷知识第四集。',
+    50,
+  )
+  assert.deepEqual(
+    merged.map((line) => `${line.role}:${line.text}`),
+    ['title:第4集 | 500个生活冷知识第四集。', 'subtitle:500 Life Trivia · Volume IV', 'badge:本期50条'],
+  )
 })

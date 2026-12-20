@@ -7,12 +7,15 @@ export interface LinkPromptOverrides {
   topic?: string
   illustration?: string
   styleNote?: string
+  /** 卡片每格画面描述的临时改写（按分格顺序） */
+  panelIllustrations?: string[]
 }
 
 export interface OptimizedLinkPrompt {
   topic: string
   illustration: string
   styleNote: string
+  panelIllustrations?: string[]
 }
 
 const CONTENT_POLICY_MESSAGE_PATTERN =
@@ -58,10 +61,22 @@ export function parseOptimizedLinkPrompt(raw: string): OptimizedLinkPrompt {
   const topic = readPromptField(value.topic, PROMPT_FIELD_LIMITS.topic, 'topic')
   const illustration = readPromptField(value.illustration, PROMPT_FIELD_LIMITS.illustration, 'illustration')
   const styleNote = readPromptField(value.styleNote, PROMPT_FIELD_LIMITS.styleNote, 'styleNote')
-  if (!topic && !illustration && !styleNote) {
+  let panelIllustrations: string[] | undefined
+  if (value.panelIllustrations !== undefined) {
+    if (!Array.isArray(value.panelIllustrations) || value.panelIllustrations.length === 0) {
+      throw new AppError({ kind: 'validation', message: '提示词优化结果的 panelIllustrations 必须是非空数组' })
+    }
+    panelIllustrations = value.panelIllustrations.map((item, index) =>
+      readPromptField(item, PROMPT_FIELD_LIMITS.illustration, `panelIllustrations[${index}]`),
+    )
+    if (panelIllustrations.some((item) => !item)) {
+      throw new AppError({ kind: 'validation', message: '提示词优化结果存在空的分格画面描述' })
+    }
+  }
+  if (!topic && !illustration && !styleNote && !panelIllustrations) {
     throw new AppError({ kind: 'validation', message: '提示词优化结果为空' })
   }
-  return { topic, illustration, styleNote }
+  return { topic, illustration, styleNote, ...(panelIllustrations ? { panelIllustrations } : {}) }
 }
 
 export interface PolicyRetryInput<T> {

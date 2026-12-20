@@ -187,6 +187,7 @@ test('旧草稿的标题与正文话题会清洗并合并进标签', () => {
   assert.deepEqual(record.draft.source?.tags, ['冷知识', '冷知识科普', '科普', '图解万物'])
   const brief = record.draft.coverBrief
   assert.ok(brief)
+  assert.equal(brief.selectedTitle, 0)
   assert.deepEqual(brief.titles, ['第4集 | 500个生活冷知识第四集。'])
   assert.equal(brief.coverLine, '标题')
   assert.deepEqual(
@@ -197,4 +198,395 @@ test('旧草稿的标题与正文话题会清洗并合并进标签', () => {
   assert.deepEqual(brief.caption, ['正文', '第二段'])
   assert.equal(brief.cta, '关注')
   assert.deepEqual(brief.tags, ['冷知识', '冷知识科普', '科普', '图解万物'])
+})
+
+test('清洗并保留新计划字段、封面版式与每格来源', () => {
+  const record = sanitizeLinkProject({
+    id: 'p7',
+    schemaVersion: 3,
+    draft: {
+      id: 'p7',
+      planVersion: 2,
+      coverLayout: 'two-panel',
+      imagePlan: [
+        {
+          index: 0,
+          role: 'cover',
+          sourceIndex: 0,
+          status: 'idle',
+          structure: {
+            layout: '封面上下双格',
+            panelCount: 2,
+            panels: [
+              { position: '上格', content: '封面文字区', textLineIndexes: [0] },
+              { position: '下格', content: '主视觉', textLineIndexes: [] },
+            ],
+            textPlacement: '上文字下画面',
+          },
+        },
+        {
+          index: 1,
+          role: 'page',
+          sourceIndex: 0,
+          status: 'done',
+          illustration: '卡片',
+          textLines: ['上格事实', '下格事实'],
+          structure: {
+            layout: '上下双格',
+            panelCount: 2,
+            panels: [
+              {
+                position: '上格',
+                content: '上格画面',
+                textLineIndexes: [0],
+                source: { imageIndexes: [0], segmentIds: ['seg-1'], factId: 'fact-1' },
+              },
+              {
+                position: '下格',
+                content: '下格画面',
+                textLineIndexes: [1],
+                source: { imageIndexes: [1], segmentIds: ['seg-2'], factId: 'fact-2' },
+              },
+            ],
+            textPlacement: '先上后下',
+          },
+        },
+      ],
+    },
+  })
+  assert.ok(record)
+  assert.equal(record.schemaVersion, 3)
+  assert.equal(record.draft.planVersion, 2)
+  assert.equal(record.draft.coverLayout, 'two-panel')
+  assert.equal(record.draft.imagePlan[0]?.structure?.panelCount, 2)
+  assert.deepEqual(record.draft.imagePlan[1]?.structure?.panels[0]?.source, {
+    imageIndexes: [0],
+    segmentIds: ['seg-1'],
+    factId: 'fact-1',
+  })
+  assert.deepEqual(record.draft.imagePlan[1]?.structure?.panels[1]?.source, {
+    imageIndexes: [1],
+    segmentIds: ['seg-2'],
+    factId: 'fact-2',
+  })
+})
+
+test('清洗并保留金句卡单格整页、双格和 planVersion 4', () => {
+  const record = sanitizeLinkProject({
+    id: 'p8',
+    schemaVersion: 3,
+    draft: {
+      id: 'p8',
+      planVersion: 4,
+      imagePlan: [
+        {
+          index: 1,
+          role: 'page',
+          sourceIndex: 0,
+          illustration: '整页大场景',
+          textLines: ['自给自足的光', '永远都不会暗'],
+          structure: {
+            layout: '金句整页',
+            panelCount: 1,
+            panels: [
+              {
+                position: '整页',
+                content: '整页大场景',
+                textLineIndexes: [0, 1],
+                source: { imageIndexes: [0], segmentIds: ['seg-1'], factId: 'fact-1' },
+              },
+            ],
+            textPlacement: '整页顶部大标题区，下方完整插画区',
+          },
+        },
+        {
+          index: 2,
+          role: 'page',
+          sourceIndex: 1,
+          illustration: '上格；下格',
+          textLines: ['情绪很贵', '要接触让你愉快的人'],
+          structure: {
+            layout: '金句上下双格',
+            panelCount: 2,
+            panels: [
+              { position: '上格', content: '上格', textLineIndexes: [0] },
+              { position: '下格', content: '下格', textLineIndexes: [1] },
+            ],
+            textPlacement: '先上后下',
+          },
+        },
+      ],
+    },
+  })
+  assert.ok(record)
+  assert.equal(record.draft.planVersion, 4)
+  assert.equal(record.draft.imagePlan[0]?.structure?.layout, '金句整页')
+  assert.equal(record.draft.imagePlan[0]?.structure?.panels[0]?.position, '整页')
+  assert.deepEqual(record.draft.imagePlan[0]?.structure?.panels[0]?.textLineIndexes, [0, 1])
+  assert.equal(record.draft.imagePlan[1]?.structure?.layout, '金句上下双格')
+  assert.equal(record.draft.imagePlan[1]?.structure?.panelCount, 2)
+})
+
+test('封面建议缺少 selectedTitle 时默认不选标题', () => {
+  const record = sanitizeLinkProject({
+    id: 'p9',
+    schemaVersion: 3,
+    draft: {
+      id: 'p9',
+      coverBrief: {
+        titles: ['候选一', '候选二'],
+        coverLine: '候选一',
+        coverLines: [{ role: 'title', text: '候选一', fromSource: false }],
+      },
+    },
+  })
+  assert.ok(record)
+  assert.equal(record.draft.coverBrief?.selectedTitle, null)
+})
+
+test('旧英文模块字段在读库清洗时被彻底丢弃', () => {
+  const record = sanitizeLinkProject({
+    id: 'p10',
+    schemaVersion: 3,
+    draft: {
+      id: 'p10',
+      planVersion: 4,
+      imagePlan: [],
+      enImagePlan: [{ index: 0, role: 'cover', textLines: ['line'] }],
+      translation: { title: 'English title', paragraphs: [] },
+      translationVersion: 'v1',
+      enSampleVersion: 'e1',
+      confirmedEnSampleVersion: 'e1',
+      enSampleCheck: { matched: true, missing: [], extra: [], mismatched: [] },
+      enPreviewedAt: '2026-12-09T10:00:00.000Z',
+    },
+  })
+  assert.ok(record)
+  for (const key of [
+    'enImagePlan',
+    'translation',
+    'translationVersion',
+    'enSampleVersion',
+    'confirmedEnSampleVersion',
+    'enSampleCheck',
+    'enPreviewedAt',
+  ]) {
+    assert.equal(key in record.draft, false)
+  }
+})
+
+test('封面标题带集数前缀时读库清洗仍保留标题行', () => {
+  const record = sanitizeLinkProject({
+    id: 'p11',
+    schemaVersion: 3,
+    draft: {
+      id: 'p11',
+      planVersion: 4,
+      coverBrief: {
+        titles: ['备选标题'],
+        coverLine: '第4集 | 500个生活冷知识第四集。',
+        coverLines: [
+          { role: 'title', text: '第4集 | 500个生活冷知识第四集。', fromSource: false },
+          { role: 'subtitle', text: '500 Life Trivia · Volume IV', fromSource: true },
+        ],
+        coverVisual: '画面',
+        hook: '开头',
+        caption: ['正文'],
+        cta: '结尾',
+        tags: ['冷知识'],
+        selectedTitle: null,
+      },
+      imagePlan: [
+        {
+          index: 0,
+          role: 'cover',
+          sourceIndex: null,
+          sourceUrl: '',
+          illustration: '封面画面',
+          textLines: ['第4集 | 500个生活冷知识第四集。', '500 Life Trivia · Volume IV'],
+          structure: {
+            layout: '封面金句整页',
+            panelCount: 1,
+            panels: [{ position: '整页', content: '封面画面', textLineIndexes: [0, 1] }],
+            textPlacement: '整页顶部大标题区',
+          },
+          deliverySelected: true,
+          imageId: null,
+          status: 'sample',
+        },
+      ],
+    },
+  })
+  assert.ok(record)
+  assert.equal(record.draft.coverBrief?.coverLines[0]?.role, 'title')
+  assert.equal(record.draft.coverBrief?.coverLines[0]?.text, '第4集 | 500个生活冷知识第四集。')
+  assert.deepEqual(record.draft.imagePlan[0]?.textLines, [
+    '第4集 | 500个生活冷知识第四集。',
+    '500 Life Trivia · Volume IV',
+  ])
+})
+
+test('旧封面把平台原标题放首行时读库迁移为原封面标题并重置封面样图', () => {
+  const record = sanitizeLinkProject({
+    id: 'p12',
+    schemaVersion: 3,
+    draft: {
+      id: 'p12',
+      planVersion: 4,
+      source: {
+        platform: 'douyin',
+        url: 'https://v.douyin.com/demo/',
+        title: '第4集 | 500个生活冷知识第四集。',
+        author: '图解万物',
+        imageUrls: [],
+      },
+      coverSource: {
+        lines: ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV'],
+        illustration: '画面',
+      },
+      coverBrief: {
+        titles: ['备选标题'],
+        coverLine: '第4集 | 500个生活冷知识第四集。',
+        coverLines: [
+          { role: 'title', text: '第4集 | 500个生活冷知识第四集。', fromSource: false },
+          { role: 'subtitle', text: '500 Life Trivia · Volume IV', fromSource: true },
+          { role: 'badge', text: '本期50条', fromSource: false },
+        ],
+        coverVisual: '画面',
+        hook: '开头',
+        caption: ['正文'],
+        cta: '结尾',
+        tags: ['冷知识'],
+        selectedTitle: null,
+      },
+      coverVersion: 'c-old',
+      confirmedCoverVersion: 'c-old',
+      imagePlan: [
+        {
+          index: 0,
+          role: 'cover',
+          sourceIndex: 0,
+          sourceUrl: '',
+          illustration: '画面',
+          textLines: ['第4集 | 500个生活冷知识第四集。', '500 Life Trivia · Volume IV', '本期50条'],
+          structure: {
+            layout: '封面金句整页',
+            panelCount: 1,
+            panels: [{ position: '整页', content: '画面', textLineIndexes: [0, 1, 2] }],
+            textPlacement: '整页顶部大标题区',
+          },
+          deliverySelected: true,
+          imageId: 'old-sample',
+          status: 'sample',
+        },
+      ],
+      sampleVersion: 'v-old',
+      confirmedSampleVersion: 'v-old',
+      sampleCheck: { matched: true, missing: [], extra: [], mismatched: [] },
+      previewedAt: '2026-12-09T10:00:00.000Z',
+    },
+  })
+  assert.ok(record)
+  assert.deepEqual(
+    record.draft.coverBrief?.coverLines.map((line) => line.text),
+    ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV', '本期50条'],
+  )
+  assert.equal(record.draft.confirmedCoverVersion, '')
+  assert.notEqual(record.draft.coverVersion, 'c-old')
+  assert.deepEqual(record.draft.imagePlan[0]?.textLines, [
+    '500个生活冷知识(第四集)',
+    '500 Life Trivia · Volume IV',
+    '本期50条',
+  ])
+  assert.equal(record.draft.imagePlan[0]?.status, 'idle')
+  assert.equal(record.draft.imagePlan[0]?.imageId, null)
+  assert.equal(record.draft.sampleVersion, '')
+  assert.equal(record.draft.confirmedSampleVersion, '')
+  assert.equal(record.draft.previewedAt, '')
+})
+
+test('封面提示词版本升级时只重置封面样图并保留内容卡', () => {
+  const record = sanitizeLinkProject({
+    id: 'p13',
+    schemaVersion: 3,
+    draft: {
+      id: 'p13',
+      planVersion: 4,
+      source: {
+        platform: 'douyin',
+        url: 'https://v.douyin.com/demo/',
+        title: '第4集 | 500个生活冷知识第四集。',
+        author: '图解万物',
+        imageUrls: [],
+      },
+      coverBrief: {
+        titles: ['备选标题'],
+        coverLine: '500个生活冷知识(第四集)',
+        coverLines: [
+          { role: 'title', text: '500个生活冷知识(第四集)', fromSource: false },
+          { role: 'subtitle', text: '500 Life Trivia · Volume IV', fromSource: true },
+          { role: 'badge', text: '本期50条', fromSource: false },
+        ],
+        coverVisual: '画面',
+        hook: '开头',
+        caption: ['正文'],
+        cta: '结尾',
+        tags: ['冷知识'],
+        selectedTitle: null,
+      },
+      coverVersion: 'c1',
+      confirmedCoverVersion: 'c1',
+      imagePlan: [
+        {
+          index: 0,
+          role: 'cover',
+          sourceIndex: 0,
+          sourceUrl: '',
+          illustration: '封面画面',
+          textLines: ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV', '本期50条'],
+          structure: {
+            layout: '封面金句整页',
+            panelCount: 1,
+            panels: [{ position: '整页', content: '封面画面', textLineIndexes: [0, 1, 2] }],
+            textPlacement: '整页顶部大标题区',
+          },
+          deliverySelected: true,
+          imageId: 'old-cover',
+          status: 'sample',
+        },
+        {
+          index: 1,
+          role: 'page',
+          sourceIndex: 1,
+          sourceUrl: '',
+          illustration: '内容画面',
+          textLines: ['内容标题'],
+          deliverySelected: true,
+          imageId: 'page-image-1',
+          status: 'done',
+        },
+      ],
+      sampleVersion: 'v-old',
+      confirmedSampleVersion: 'v-old',
+      sampleCheck: { matched: true, missing: [], extra: [], mismatched: [] },
+      previewedAt: '2026-12-09T10:00:00.000Z',
+    },
+  })
+  assert.ok(record)
+  assert.equal(record.draft.coverPromptRevision, 'cover-title-v2')
+  assert.equal(record.draft.imagePlan[0]?.status, 'idle')
+  assert.equal(record.draft.imagePlan[0]?.imageId, null)
+  assert.deepEqual(record.draft.imagePlan[0]?.textLines, [
+    '500个生活冷知识(第四集)',
+    '500 Life Trivia · Volume IV',
+    '本期50条',
+  ])
+  assert.equal(record.draft.imagePlan[1]?.status, 'done')
+  assert.equal(record.draft.imagePlan[1]?.imageId, 'page-image-1')
+  assert.equal(record.draft.sampleVersion, '')
+  assert.equal(record.draft.confirmedSampleVersion, '')
+  assert.equal(record.draft.sampleCheck, null)
+  assert.equal(record.draft.previewedAt, '')
+  assert.equal(record.draft.confirmedCoverVersion, 'c1')
+  assert.ok(record.draft.warnings.includes('封面提示词已更新，请重新生成样图'))
 })
