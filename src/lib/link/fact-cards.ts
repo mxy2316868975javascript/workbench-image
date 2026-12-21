@@ -6,7 +6,7 @@ import { stripAuthorLines } from './author-filter.ts'
 import { isNoiseCoverLine } from './cover-brief.ts'
 import { QUOTE_DOUBLE_LAYOUT, QUOTE_SINGLE_LAYOUT, validateCardStructure } from './page-structure.ts'
 import { stripHashtags } from './publish-spec.ts'
-import type { LinkPageStructure, LinkSource } from './types.ts'
+import { DEFAULT_CONTENT_LAYOUT, type LinkContentLayout, type LinkPageStructure, type LinkSource } from './types.ts'
 
 export const FACT_LINE_MAX_CHARS = 10
 export const FACT_TITLE_LINE_MAX_CHARS = 14
@@ -202,48 +202,94 @@ function isAwkwardTitleBreak(previous: string, next: string): boolean {
   return false
 }
 
+/** 与 validateTitleLines 保持同一套单行约束，避免折行结果自身通不过校验。 */
+function isValidTitleSegment(line: string): boolean {
+  if (!line) return false
+  if (Array.from(line).length > FACT_TITLE_LINE_MAX_CHARS) return false
+  if (LEADING_PUNCTUATION.test(line)) return false
+  if (!/[^\s，,。．.；;、：:！!？?…“”‘’"'（）()【】[\]《》<>]/u.test(line)) return false
+  if (/[。！？!?…]+$/u.test(line)) return false
+  return true
+}
+
+interface BalancedTitlePlan {
+  lines: string[]
+  score: number
+}
+
+/** 在固定行数下搜索合法断点：每行不超过 14 字、不以标点开头、不拆数字/量词组合。 */
+function findBalancedTitleLines(chars: string[], lineCount: number, maxChars: number): string[] | null {
+  const total = chars.length
+  const memo = new Map<string, BalancedTitlePlan | null>()
+  const solve = (start: number, linesLeft: number): BalancedTitlePlan | null => {
+    const key = `${start}:${linesLeft}`
+    const cached = memo.get(key)
+    if (cached !== undefined) return cached
+    const remaining = total - start
+    if (linesLeft <= 0 || remaining < linesLeft || remaining > linesLeft * maxChars) {
+      memo.set(key, null)
+      return null
+    }
+    if (linesLeft === 1) {
+      const line = chars.slice(start).join('').trim()
+      const plan = isValidTitleSegment(line) ? { lines: [line], score: 0 } : null
+      memo.set(key, plan)
+      return plan
+    }
+    const ideal = Math.ceil(remaining / linesLeft)
+    const minLength = Math.max(1, remaining - (linesLeft - 1) * maxChars)
+    const maxLength = Math.min(maxChars, remaining - (linesLeft - 1))
+    let best: BalancedTitlePlan | null = null
+    for (let length = minLength; length <= maxLength; length += 1) {
+      const cut = start + length
+      const previous = chars[cut - 1] ?? ''
+      const next = chars[cut] ?? ''
+      const line = chars.slice(start, cut).join('').trim()
+      if (!isValidTitleSegment(line)) continue
+      const rest = solve(cut, linesLeft - 1)
+      if (!rest) continue
+      // 不拆数字/量词只是偏好；无其他合法断点时仍允许，避免整次规划失败。
+      let score = rest.score - Math.abs(length - ideal) * 2
+      if (isPunctuation(previous)) score += 10
+      if (isAwkwardTitleBreak(previous, next)) score -= 1000
+      if (!best || score > best.score) best = { lines: [line, ...rest.lines], score }
+    }
+    memo.set(key, best)
+    return best
+  }
+  return solve(0, lineCount)?.lines ?? null
+}
+
 function balancedTitleLines(text: string, maxChars = FACT_TITLE_LINE_MAX_CHARS): string[] {
   const chars = Array.from(text)
   if (chars.length <= maxChars) return [text]
-  const lineCount = Math.max(2, Math.min(FACT_TITLE_MAX_LINES, Math.ceil(chars.length / maxChars)))
-  const lines: string[] = []
-  let offset = 0
-  for (let lineIndex = 0; lineIndex < lineCount; lineIndex += 1) {
-    const remaining = chars.slice(offset)
-    const remainingLines = lineCount - lineIndex
-    if (remainingLines === 1) {
-      const tail = remaining.join('').trim()
-      if (tail) lines.push(tail)
-      break
-    }
-    const minCut = Math.max(1, remaining.length - (remainingLines - 1) * maxChars)
-    const maxCut = Math.min(maxChars, remaining.length - (remainingLines - 1))
-    const ideal = Math.ceil(remaining.length / remainingLines)
-    let bestCut = Math.min(maxCut, Math.max(minCut, ideal))
-    let bestScore = Number.NEGATIVE_INFINITY
-    for (let cut = minCut; cut <= maxCut; cut += 1) {
-      const previous = remaining[cut - 1] ?? ''
-      const next = remaining[cut] ?? ''
-      if (cut < remaining.length && isAwkwardTitleBreak(previous, next)) continue
-      let score = -Math.abs(cut - ideal) * 2
-      if (isPunctuation(previous)) score += 10
-      if (score > bestScore) {
-        bestScore = score
-        bestCut = cut
-      }
-    }
-    const part = remaining.slice(0, bestCut).join('').trim()
-    if (part) lines.push(part)
-    offset += bestCut
+  const minLines = Math.max(2, Math.ceil(chars.length / maxChars))
+  // 最小行数下若断点被标点卡死（例如 28 字正好 14/14 且第 15 字是冒号），允许用满 3 行绕开。
+  for (let lineCount = minLines; lineCount <= FACT_TITLE_MAX_LINES; lineCount += 1) {
+    if (lineCount > chars.length || chars.length > lineCount * maxChars) continue
+    const lines = findBalancedTitleLines(chars, lineCount, maxChars)
+    if (lines) return lines
   }
-  return lines.filter(Boolean)
+  const lines: string[] = []
+  for (let offset = 0; offset < chars.length; offset += maxChars) {
+    const part = chars
+      .slice(offset, offset + maxChars)
+      .join('')
+      .trim()
+    if (part) lines.push(part)
+  }
+  return lines.length > 0 ? lines : [text]
 }
 
 /** 将原文均衡折成 1-3 行、单行不超过 14 字，优先保留标点与 ASCII 词；仅用于修复模型非法分行。 */
 function wrapTitleLines(text: string): string[] {
   const normalized = normalizeFactText(text)
   if (!normalized) return []
-  return balancedTitleLines(normalized)
+  const lines = balancedTitleLines(normalized)
+  if (lines.join('').replace(/\s+/g, '') !== normalized.replace(/\s+/g, '')) {
+    throw new AppError({ kind: 'validation', message: '标题分行改动了原文或漏字，无法按原文重排' })
+  }
+  return lines
 }
 
 function cleanSourceLines(lines: SourceLine[], author: string, terms: string[]): CleanSourceLine[] {
@@ -386,21 +432,14 @@ function splitSentenceSections(text: string): Array<{ text: string; terminated: 
   return sections
 }
 
-function splitLongCandidate(text: string): string[] {
-  const capacity = FACT_TITLE_MAX_LINES * FACT_TITLE_LINE_MAX_CHARS
-  const chars = Array.from(text)
-  if (chars.length <= capacity) return [text]
-  const clauses = text
-    .split(/(?<=[，,；;：:])/u)
-    .map((clause) => cleanCandidateText(clause))
-    .filter(Boolean)
-  if (clauses.length > 1) return clauses
-  const chunks: string[] = []
-  for (let offset = 0; offset < chars.length; offset += capacity) {
-    const piece = cleanCandidateText(chars.slice(offset, offset + capacity).join(''))
-    if (piece) chunks.push(piece)
-  }
-  return chunks
+/** 超长句、或按当前版式找不到合法分行的候选直接过滤，不拆成多条事实。 */
+function fitsCardLayout(text: string): boolean {
+  const normalized = normalizeFactText(text)
+  const chars = Array.from(normalized)
+  if (chars.length < 4 || chars.length > FACT_TITLE_MAX_LINES * FACT_TITLE_LINE_MAX_CHARS) return false
+  const lines = balancedTitleLines(normalized)
+  if (lines.length > FACT_TITLE_MAX_LINES || !lines.every(isValidTitleSegment)) return false
+  return lines.join('').replace(/\s+/g, '') === normalized.replace(/\s+/g, '')
 }
 
 function pushUnitGroups(groups: FactGroup[], unit: SourceUnit): void {
@@ -416,15 +455,12 @@ function pushUnitGroups(groups: FactGroup[], unit: SourceUnit): void {
       continue
     }
     completedSentence = completedSentence || section.terminated
-    for (const piece of splitLongCandidate(cleaned)) {
-      const finalText = cleanCandidateText(piece)
-      if (Array.from(finalText).length < 4) continue
-      groups.push({
-        text: finalText,
-        imageIndexes: new Set(unit.imageIndexes),
-        segmentIds: new Set(unit.segmentIds),
-      })
-    }
+    if (!fitsCardLayout(cleaned)) continue
+    groups.push({
+      text: cleaned,
+      imageIndexes: new Set(unit.imageIndexes),
+      segmentIds: new Set(unit.segmentIds),
+    })
   }
 }
 
@@ -625,26 +661,29 @@ function preferBalancedTitleLines(
   }
 }
 
+function sameTitleText(left: string, right: string): boolean {
+  return left.replace(/\s+/g, '') === right.replace(/\s+/g, '')
+}
+
+/**
+ * 模型返回的 lines 只在逐字等于原文事实时采用；任何改写、漏字、多字或非法分行都不报错，
+ * 改为按原文事实确定性地重排，保证卡片文字永远来自解析原文。
+ */
 function parseTitleLines(rawLines: unknown, candidate: FactCandidate, pageIndex: number, panelIndex: number): string[] {
   const strings =
     Array.isArray(rawLines) && rawLines.length > 0 && rawLines.every((item): item is string => typeof item === 'string')
       ? rawLines
       : null
-  if (strings) {
-    const sameText = strings.join('').replace(/\s+/g, '') === candidate.text.replace(/\s+/g, '')
-    if (sameText) {
-      try {
-        const valid = validateTitleLines(strings, candidate, pageIndex, panelIndex)
-        return preferBalancedTitleLines(candidate, valid, pageIndex, panelIndex)
-      } catch {
-        // 模型断行违反版式但文字逐字一致：按原文确定性地重新均衡分行，避免整次规划失败。
-        const repaired = wrapTitleLines(candidate.text)
-        const valid = validateTitleLines(repaired, candidate, pageIndex, panelIndex)
-        return preferBalancedTitleLines(candidate, valid, pageIndex, panelIndex)
-      }
+  if (strings && sameTitleText(strings.join(''), candidate.text)) {
+    try {
+      const valid = validateTitleLines(strings, candidate, pageIndex, panelIndex)
+      return preferBalancedTitleLines(candidate, valid, pageIndex, panelIndex)
+    } catch {
+      // 模型断行违反版式但文字逐字一致：继续走下方的原文确定性重排。
     }
   }
-  const valid = validateTitleLines(rawLines, candidate, pageIndex, panelIndex)
+  const repaired = wrapTitleLines(candidate.text)
+  const valid = validateTitleLines(repaired, candidate, pageIndex, panelIndex)
   return preferBalancedTitleLines(candidate, valid, pageIndex, panelIndex)
 }
 
@@ -664,6 +703,12 @@ function buildCardDraft(panelSpecs: ParsedPanelSpec[], layout: QuotePageLayout):
       throw new AppError({ kind: 'validation', message: `第 ${panelIndex + 1} 格缺少对应事实` })
     }
     const firstLine = textLines.length
+    if (!sameTitleText(spec.lines.join(''), spec.candidate.text)) {
+      throw new AppError({
+        kind: 'validation',
+        message: `第 ${panelIndex + 1} 格标题文字与原文事实不一致（${spec.candidate.id}）`,
+      })
+    }
     textLines.push(...spec.lines)
     const lineCount = textLines.length - firstLine
     if (lineCount === 0) {
@@ -705,8 +750,40 @@ function buildCardDraft(panelSpecs: ParsedPanelSpec[], layout: QuotePageLayout):
   }
 }
 
+function normalizeContentLayout(value: LinkContentLayout | undefined): LinkContentLayout {
+  return value === 'single' || value === 'double' ? value : DEFAULT_CONTENT_LAYOUT
+}
+
+function assertContentLayoutAllowed(
+  layout: QuotePageLayout,
+  contentLayout: LinkContentLayout,
+  pageIndex: number,
+  pageCount: number,
+  remainingFacts: number,
+): void {
+  if (contentLayout === 'single' && layout !== 'single') {
+    throw new AppError({
+      kind: 'validation',
+      message: `第 ${pageIndex + 1} 页版式与内容卡设置不符：当前只用单格，不能使用上下双格`,
+    })
+  }
+  if (contentLayout === 'double' && layout !== 'double') {
+    const trailingSingle = pageIndex === pageCount - 1 && remainingFacts === 1
+    if (!trailingSingle) {
+      throw new AppError({
+        kind: 'validation',
+        message: `第 ${pageIndex + 1} 页版式与内容卡设置不符：当前上下双格，仅事实总数为奇数时最后一页可用单格`,
+      })
+    }
+  }
+}
+
 /** 解析模型返回的单/双格分组与每格画面描述，文字取自事实原文，不允许改写或漏项。 */
-export function parseFactCards(raw: string, candidates: FactCandidate[]): FactCardDraft[] {
+export function parseFactCards(
+  raw: string,
+  candidates: FactCandidate[],
+  contentLayout: LinkContentLayout = DEFAULT_CONTENT_LAYOUT,
+): FactCardDraft[] {
   if (candidates.length === 0) {
     throw new AppError({ kind: 'validation', message: '没有可用的事实，无法生成金句卡' })
   }
@@ -714,6 +791,7 @@ export function parseFactCards(raw: string, candidates: FactCandidate[]): FactCa
   if (!isRecord(value) || !Array.isArray(value.pages) || value.pages.length === 0) {
     throw new AppError({ kind: 'validation', message: '金句卡规划结果缺少 pages 数组' })
   }
+  const layoutPreference = normalizeContentLayout(contentLayout)
   const cards: FactCardDraft[] = []
   let factCursor = 0
   for (let pageIndex = 0; pageIndex < value.pages.length; pageIndex += 1) {
@@ -729,6 +807,7 @@ export function parseFactCards(raw: string, candidates: FactCandidate[]): FactCa
         message: `第 ${pageIndex + 1} 页 layout 必须是 single 或 double`,
       })
     }
+    assertContentLayoutAllowed(layout, layoutPreference, pageIndex, value.pages.length, candidates.length - factCursor)
     const expectedPanels = layout === 'single' ? 1 : 2
     if (page.panels.length !== expectedPanels) {
       throw new AppError({
@@ -780,6 +859,7 @@ export async function buildFactCards(input: {
   noteContent: ParsedNoteContent | null
   authorTerms?: string[]
   excludeImageIndexes?: number[]
+  contentLayout?: LinkContentLayout
   signal?: AbortSignal
   onProgress?: (progress: import('../openai/json.ts').ChatJsonProgress) => void
 }): Promise<FactCardDraft[]> {
@@ -795,16 +875,50 @@ export async function buildFactCards(input: {
   if (!ENDPOINTS.text.baseUrl || !ENDPOINTS.text.model) {
     throw new AppError({ kind: 'validation', message: '未配置文本模型，无法规划金句卡' })
   }
-  const systemPrompt = `你在把图文笔记的原文金句整理成“金句卡”页面：每页可以是整页单格（single），也可以是上下双格（double），两者可以按内容节奏任意混排，单格可以出现在任意位置。
-用户会给你带 id、来源原图下标和字数的原文事实，按阅读顺序排列。请输出 pages 数组：
-- 每个 page 的 layout 只能是 "single"（1 个 panel）或 "double"（2 个 panel）。
-- 每个 panel 用 factId 引用恰好一条原文事实；一格只能放一个完整标题，不能把多条事实合并到同一格。
-- 全部 factId 按原顺序恰好出现一次：不能漏项、不能重复、不能倒序。
-- 单条较长、需要完整大场景或需要强调时可以独立成整页单格；不要机械地每两条配一页，注意单/双格节奏。
-- 每个 panel 的 lines 是该标题的分行：1-${FACT_TITLE_MAX_LINES} 行，按语义均衡断行，每行约 10-12 字、最多 ${FACT_TITLE_LINE_MAX_CHARS} 字；不拆词、不拆数字或单位，不以标点开头，不让标点单独成行。把所有行按顺序直接拼接（去掉行间空白）后必须与事实原文逐字一致，不得改写、增加、删减或调换文字。
-- 每个 panel 只输出 illustration：写该格对应的主体、动作、场景和关键道具；人物和插画主体安排在标题区下方、画面中部偏上，底部预留约 15% 高度的干净空白，桌面、容器和关键道具不能贴底边或被裁切；顶部留出干净标题区，描述中不要让任何人物、头发或道具遮挡/进入标题文字区域；不要复述或改写事实原文，不要新增原文没有的事实，不要出现作者名、账号名、平台名、品牌 logo、水印或 #/＃ 话题标签。
-只输出 JSON：
-{
+  const contentLayout = normalizeContentLayout(input.contentLayout)
+  const layoutIntro =
+    contentLayout === 'single'
+      ? '每页固定整页单格（single）。'
+      : contentLayout === 'double'
+        ? '每页优先上下双格（double），事实总数为奇数时最后一页用整页单格（single）。'
+        : '每页可以是整页单格（single），也可以是上下双格（double），两者按内容节奏任意混排，单格可出现在任意位置。'
+  const layoutRule =
+    contentLayout === 'single'
+      ? '- 每个 page 的 layout 必须是 "single"（1 个 panel）。'
+      : contentLayout === 'double'
+        ? '- 每个 page 的 layout 必须是 "double"（2 个 panel）；只有事实总数为奇数时，最后一页可以用 "single"（1 个 panel）。'
+        : '- 每个 page 的 layout 只能是 "single"（1 个 panel）或 "double"（2 个 panel）；按你解析出的结构原样输出，生成阶段不得改单/双格或格数。'
+  const layoutRhythmRule =
+    contentLayout === 'single'
+      ? '- 每条事实独立成一页整页单格，按事实顺序输出；每页恰好 1 格。'
+      : contentLayout === 'double'
+        ? '- 每两条相邻事实配成一页上下双格；若事实总数为奇数，最后一页单独成整页单格。'
+        : '- 单条较长、需要完整大场景或需要强调时可以独立成整页单格；不要机械地每两条配一页，注意单/双格节奏。'
+  const examplePages =
+    contentLayout === 'single'
+      ? `{
+  "pages": [
+    {
+      "layout": "single",
+      "panels": [
+        { "factId": "fact-1", "lines": ["第一行", "第二行"], "illustration": "整页大场景画面描述" }
+      ]
+    }
+  ]
+}`
+      : contentLayout === 'double'
+        ? `{
+  "pages": [
+    {
+      "layout": "double",
+      "panels": [
+        { "factId": "fact-1", "lines": ["第一行标题", "第二行标题"], "illustration": "上格画面描述" },
+        { "factId": "fact-2", "lines": ["完整标题"], "illustration": "下格画面描述" }
+      ]
+    }
+  ]
+}`
+        : `{
   "pages": [
     {
       "layout": "double",
@@ -821,6 +935,16 @@ export async function buildFactCards(input: {
     }
   ]
 }`
+  const systemPrompt = `你在把图文笔记的原文金句整理成“金句卡”页面：${layoutIntro}
+用户会给你带 id、来源原图下标和字数的原文事实，按阅读顺序排列。请输出 pages 数组：
+${layoutRule}
+- 每个 panel 用 factId 引用恰好一条原文事实；一格只能放一个完整标题，不能把多条事实合并到同一格。
+- 全部 factId 按原顺序恰好出现一次：不能漏项、不能重复、不能倒序。
+${layoutRhythmRule}
+- 每个 panel 的 lines 是该标题的分行：1-${FACT_TITLE_MAX_LINES} 行，按语义均衡断行，每行约 10-12 字、最多 ${FACT_TITLE_LINE_MAX_CHARS} 字；不拆词、不拆数字或单位，不以标点开头，不让标点单独成行。把所有行按顺序直接拼接（去掉行间空白）后必须与事实原文逐字一致，不得改写、增加、删减或调换文字。
+- 每个 panel 只输出 illustration：写该格对应的主体、动作、场景和关键道具；人物和插画主体安排在标题区下方、画面中部偏上，底部预留约 15% 高度的干净空白，桌面、容器和关键道具不能贴底边或被裁切；顶部留出干净标题区，描述中不要让任何人物、头发或道具遮挡/进入标题文字区域；不要复述或改写事实原文，不要新增原文没有的事实，不要出现作者名、账号名、平台名、品牌 logo、水印或 #/＃ 话题标签。
+只输出 JSON：
+${examplePages}`
   const sourceLabel = (imageIndexes: number[]) =>
     imageIndexes.length > 0 ? imageIndexes.map((index) => `原图${index + 1}`).join('/') : '无原图'
   const userText = [
@@ -850,8 +974,14 @@ export async function buildFactCards(input: {
     {
       baseMaxTokens: outputBudget,
       maxMaxTokens: Math.min(24_000, outputBudget * 2),
-      retryPrompt: `上次输出无法解析、漏项或分格不符合规则。请只输出完整 JSON：pages 中每页 layout 为 single(1 格) 或 double(2 格)，每格只能用 factId 引用一条事实，按原顺序覆盖全部事实且不重复；每格必须有 1-${FACT_TITLE_MAX_LINES} 行 lines，拼接后与原文逐字一致、每行不超过 ${FACT_TITLE_LINE_MAX_CHARS} 字且不以标点开头，并必须有 illustration。`,
-      parse: (raw) => parseFactCards(raw, candidates),
+      retryPrompt: `上次输出无法解析、漏项或分格不符合规则。请只输出完整 JSON：${
+        contentLayout === 'single'
+          ? 'pages 中每页 layout 必须为 single(1 格)'
+          : contentLayout === 'double'
+            ? 'pages 中每页 layout 为 double(2 格)，事实总数为奇数时最后一页可 single(1 格)'
+            : 'pages 中每页 layout 为 single(1 格) 或 double(2 格)'
+      }，每格只能用 factId 引用一条事实，按原顺序覆盖全部事实且不重复；每格必须有 1-${FACT_TITLE_MAX_LINES} 行 lines，拼接后与原文逐字一致、每行不超过 ${FACT_TITLE_LINE_MAX_CHARS} 字且不以标点开头，并必须有 illustration。`,
+      parse: (raw) => parseFactCards(raw, candidates, contentLayout),
       signal: input.signal,
       onProgress: input.onProgress,
       connectTimeoutMs: 120_000,

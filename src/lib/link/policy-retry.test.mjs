@@ -4,6 +4,7 @@ import { AppError } from '../errors.ts'
 import { buildLinkImagePrompt, drawableImageLines } from './image-prompt.ts'
 import { formatStructureLock } from './page-structure.ts'
 import { generateWithPolicyRetry, isContentPolicyError, parseOptimizedLinkPrompt } from './policy-retry.ts'
+import { VINTAGE_SCIENCE_STYLE_NOTE } from './style-presets.ts'
 
 const POLICY_MESSAGE =
   'HTTP 400：非常抱歉，生成的图片可能违反了我们的内容政策。如果你认为此判断有误，请重试或修改提示语。'
@@ -508,7 +509,14 @@ test('quote-card prompts render single-page and two-panel templates with shared 
   assert.ok(singlePrompt.includes('不会裁切标题文字'))
   assert.ok(singlePrompt.includes('不要自行绘制外框、圆角边框'))
   assert.ok(singlePrompt.includes('纯白或极浅暖白干净背景'))
-  assert.ok(singlePrompt.includes('毛笔行书'))
+  assert.ok(singlePrompt.includes('清晰端庄的毛笔楷书/行楷题字风格'))
+  assert.ok(singlePrompt.includes('避免夸张飞白、枯笔、断笔、草书连笔、粘连和重影'))
+  assert.ok(singlePrompt.includes('标题字号以成图宽度约 5%-6.5% 为上限'))
+  assert.ok(singlePrompt.includes('单行不超过约 6.5%、两行不超过约 5.5%、三行不超过约 4.5%'))
+  assert.ok(singlePrompt.includes('标题字号不得低于成图宽度的约 4.5%'))
+  assert.ok(!singlePrompt.includes('6%-7.5%'))
+  assert.ok(!singlePrompt.includes('单行不超过约 7.5%'))
+  assert.ok(!singlePrompt.includes('毛笔行书'))
   assert.ok(singlePrompt.includes('完整画出每格画面描述中的全部关键主体、动作和道具'))
   assert.ok(singlePrompt.includes('不要拆开数字、量词和后面的名词'))
   assert.ok(singlePrompt.includes('颜色限制只针对标题文字，插画中的物体颜色不受限制'))
@@ -627,6 +635,8 @@ test('quote-card prompts render single-page and two-panel templates with shared 
   assert.ok(!coverPrompt.includes('关键词可用暗红色'))
   assert.ok(!coverPrompt.includes('墨黑色为主、关键词暗红色'))
   assert.ok(coverPrompt.includes('标题区只允许纯色/极简浅色背景和标题文字'))
+  assert.ok(coverPrompt.includes('标题字号以画布宽度约 5%-6.5% 为上限'))
+  assert.ok(coverPrompt.includes('标题字号不得低于画布宽度的约 4.5%'))
   assert.ok(coverPrompt.includes('底部落款带不要绘制署名'))
 })
 
@@ -660,11 +670,11 @@ test('cover prompt never leaks the platform title when selected title is empty',
     sourceIndex: 0,
     sourceUrl: '',
     illustration: '封面主视觉',
-    textLines: ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV', '本期50条'],
+    textLines: ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV'],
     structure: {
       layout: '封面金句整页',
       panelCount: 1,
-      panels: [{ position: '整页', content: '封面主视觉', textLineIndexes: [0, 1, 2] }],
+      panels: [{ position: '整页', content: '封面主视觉', textLineIndexes: [0, 1] }],
       textPlacement: '整页顶部大标题区，下方主视觉插画',
     },
     imageId: null,
@@ -674,6 +684,78 @@ test('cover prompt never leaks the platform title when selected title is empty',
   assert.ok(!prompt.includes('第4集 | 500个生活冷知识第四集。'))
   assert.ok(prompt.includes('主题：500个生活冷知识(第四集)'))
   assert.ok(prompt.includes('禁止绘制平台原标题、主题元数据、参考图原文字、集数前缀或任何未列出的第一行标题'))
+})
+
+test('vintage science style uses old paper and colored-pencil elements without changing structure', () => {
+  const source = {
+    platform: 'douyin',
+    url: 'https://v.douyin.com/demo/',
+    resolvedUrl: 'https://www.douyin.com/video/demo',
+    contentId: 'demo',
+    title: '第4集 | 500个生活冷知识第四集。',
+    author: '图解万物',
+    authorId: '',
+    publishedAt: '',
+    stats: { likes: 0, collects: 0, comments: 0, shares: 0 },
+    tags: [],
+    caption: '',
+    imageUrls: [],
+    coverUrl: '',
+    videoUrl: '',
+  }
+  const config = {
+    styleNote: VINTAGE_SCIENCE_STYLE_NOTE,
+    useReference: false,
+    coverUseReference: false,
+    size: '1080x1440',
+    signature: '',
+  }
+  const pagePlan = {
+    index: 1,
+    role: 'page',
+    sourceIndex: 0,
+    sourceUrl: '',
+    illustration: '餐桌、盐水、红辣椒、勺子与准备喝水的人物',
+    textLines: ['用盐水解辣'],
+    structure: {
+      layout: '金句整页',
+      panelCount: 1,
+      panels: [{ position: '整页', content: '餐桌、盐水、红辣椒、勺子与准备喝水的人物', textLineIndexes: [0] }],
+      textPlacement: '整页顶部大标题区，下方完整插画区',
+    },
+    imageId: null,
+    status: 'idle',
+  }
+  const pagePrompt = buildLinkImagePrompt(source, pagePlan, config, undefined, [], 'page', false, undefined, 0)
+  assert.ok(pagePrompt.includes('全幅浅米黄旧纸底'))
+  assert.ok(pagePrompt.includes('手绘线稿 + 彩铅/淡彩平涂的复古科普插画区'))
+  assert.ok(pagePrompt.includes('复古科普元素规则'))
+  assert.ok(pagePrompt.includes('清晰深色手绘墨线/钢笔线稿'))
+  assert.ok(pagePrompt.includes('2-4 个与主题一致的无文字小道具'))
+  assert.ok(pagePrompt.includes('复古风格只改变背景、线条上色和元素风格，不改版式结构'))
+  assert.ok(pagePrompt.includes('版式结构锁（必须严格保持不变）'))
+  assert.ok(pagePrompt.includes('清晰端庄的毛笔楷书/行楷题字风格'))
+  assert.ok(!pagePrompt.includes('纯白或极浅暖白干净背景'))
+  assert.ok(!pagePrompt.includes('水彩/手绘插画区'))
+
+  const coverPlan = {
+    ...pagePlan,
+    index: 0,
+    role: 'cover',
+    textLines: ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV'],
+    structure: {
+      layout: '封面金句整页',
+      panelCount: 1,
+      panels: [{ position: '整页', content: '封面主视觉', textLineIndexes: [0, 1] }],
+      textPlacement: '整页顶部大标题区，下方主视觉插画',
+    },
+  }
+  const coverPrompt = buildLinkImagePrompt(source, coverPlan, config, undefined, [], 'cover', false, undefined, 0)
+  assert.ok(coverPrompt.includes('全幅浅米黄旧纸底'))
+  assert.ok(coverPrompt.includes('手绘线稿 + 彩铅/淡彩平涂的复古科普插画区'))
+  assert.ok(!coverPrompt.includes('第4集 | 500个生活冷知识第四集。'))
+  assert.ok(coverPrompt.includes('禁止绘制平台原标题'))
+  assert.ok(!coverPrompt.includes('纯白或极浅暖白干净背景'))
 })
 
 test('cover prompt keeps an episode-prefixed original title while content lines still filter noise', () => {

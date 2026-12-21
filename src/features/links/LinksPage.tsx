@@ -1,5 +1,5 @@
 import '@xyflow/react/style.css'
-import { Eye, History, Link2, Play, Plus, RefreshCw, Square } from 'lucide-react'
+import { Eye, History, Link2, Play, Plus, RefreshCw, RotateCcw, Square } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Badge, Button, Input, PageHeader, Spinner } from '@/components/ui'
@@ -41,6 +41,7 @@ export function LinksPage() {
   const setUrl = useLinkWorkflow((state) => state.setUrl)
   const select = useLinkWorkflow((state) => state.select)
   const start = useLinkWorkflow((state) => state.start)
+  const restart = useLinkWorkflow((state) => state.restart)
   const continueRun = useLinkWorkflow((state) => state.continueRun)
   const stop = useLinkWorkflow((state) => state.stop)
   const stopImage = useLinkWorkflow((state) => state.stopImage)
@@ -59,6 +60,7 @@ export function LinksPage() {
   const applyCoverMode = useLinkWorkflow((state) => state.applyCoverMode)
   const rebuildCardPlans = useLinkWorkflow((state) => state.rebuildCardPlans)
   const setCoverLayout = useLinkWorkflow((state) => state.setCoverLayout)
+  const setContentLayout = useLinkWorkflow((state) => state.setContentLayout)
   const setCardDeliverySelected = useLinkWorkflow((state) => state.setCardDeliverySelected)
   const confirmCover = useLinkWorkflow((state) => state.confirmCover)
   const confirmSample = useLinkWorkflow((state) => state.confirmSample)
@@ -76,6 +78,8 @@ export function LinksPage() {
   const saveCurrent = useLinkWorkflow((state) => state.saveCurrent)
 
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [restartArmed, setRestartArmed] = useState(false)
+  const restartTimer = useRef<number | null>(null)
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedProject = searchParams.get('project')
   const bootstrapped = useRef(false)
@@ -121,6 +125,28 @@ export function LinksPage() {
     window.addEventListener('pagehide', onPageHide)
     return () => window.removeEventListener('pagehide', onPageHide)
   }, [saveCurrent])
+
+  useEffect(
+    () => () => {
+      if (restartTimer.current !== null) window.clearTimeout(restartTimer.current)
+    },
+    [],
+  )
+
+  const armRestart = () => {
+    if (restartTimer.current !== null) window.clearTimeout(restartTimer.current)
+    if (restartArmed) {
+      restartTimer.current = null
+      setRestartArmed(false)
+      void restart()
+      return
+    }
+    setRestartArmed(true)
+    restartTimer.current = window.setTimeout(() => {
+      restartTimer.current = null
+      setRestartArmed(false)
+    }, 3000)
+  }
 
   const healthLabel = health === null ? '检查环境…' : health.ego ? 'ego-browser 可用' : 'ego-browser 未安装'
 
@@ -217,6 +243,21 @@ export function LinksPage() {
                 className="h-7 px-2.5"
               >
                 重新生成
+              </Button>
+              <Button
+                size="sm"
+                variant={restartArmed ? 'danger' : 'secondary'}
+                leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
+                disabled={running || !draft.url}
+                title={
+                  restartArmed
+                    ? '再点一次确认清空当前结果并从头抓取'
+                    : '清空当前解析、封面、样图和生成结果，从当前链接重新抓取并自动推进'
+                }
+                onClick={armRestart}
+                className="h-7 px-2.5"
+              >
+                {restartArmed ? '确认重新开始' : '重新开始'}
               </Button>
             </>
           ) : (
@@ -317,6 +358,7 @@ export function LinksPage() {
             onRestoreOriginalCover={() => restoreOriginalCover()}
             onApplyCoverMode={(mode) => void applyCoverMode(mode)}
             onSetCoverLayout={(layout) => setCoverLayout(layout)}
+            onSetContentLayout={(layout) => setContentLayout(layout)}
             onRebuildCardPlans={() => void rebuildCardPlans()}
             onSetDeliverySelected={(index, selected) => setCardDeliverySelected(index, selected)}
             onConfirmCover={() => confirmCover()}

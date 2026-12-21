@@ -76,9 +76,11 @@ import {
   XHS_PUBLISH_SPEC,
 } from '@/lib/link/publish-spec'
 import {
+  DEFAULT_CONTENT_LAYOUT,
   DEFAULT_COVER_LAYOUT,
   DEFAULT_GENERATION_CONFIG,
   type GenerationConfig,
+  type LinkContentLayout,
   type LinkCoverDetection,
   type LinkCoverLayout,
   type LinkCoverMode,
@@ -189,6 +191,12 @@ function coverLayoutOf(draft: LinkDraft): LinkCoverLayout {
   return draft.coverLayout === 'two-panel' ? 'two-panel' : DEFAULT_COVER_LAYOUT
 }
 
+function contentLayoutOf(draft: LinkDraft): LinkContentLayout {
+  return draft.contentLayout === 'single' || draft.contentLayout === 'double'
+    ? draft.contentLayout
+    : DEFAULT_CONTENT_LAYOUT
+}
+
 function originalCoverTitleOf(source: Pick<LinkSource, 'title' | 'caption' | 'tags'> | null | undefined): string {
   if (!source) return ''
   const cleaned = cleanLinkSource({
@@ -258,6 +266,24 @@ function layoutDraftPlans(draft: LinkDraft, pages: PlanSeed[], cover?: Partial<P
 /** 旧数据或解析异常导致 imagePlan 丢失时，用已解析的图片补回基础计划，避免出图只剩 0 张。 */
 function plansFromNoteContent(draft: LinkDraft): LinkImagePlan[] {
   return layoutDraftPlans(draft, sourcePlanSeeds(draft))
+}
+
+/** 金句卡草稿计划丢失时只补封面槽位，内容页交给 ensureImagePlans 重新规划，避免留下没有版式结构的旧式内容页。 */
+function quoteCardCoverPlans(draft: LinkDraft): LinkImagePlan[] {
+  const mode = coverModeOf(draft)
+  return layoutCardPlans({
+    mode,
+    cards: [],
+    cover: {
+      sourceUrl: mode === 'first-image-cover' ? (draft.source?.imageUrls[0] ?? '') : externalCoverUrl(draft),
+      illustration: '',
+      textLines: [],
+    },
+  })
+}
+
+function fallbackPlansFor(draft: LinkDraft): LinkImagePlan[] {
+  return isQuoteCardDraft(draft) ? quoteCardCoverPlans(draft) : plansFromNoteContent(draft)
 }
 
 function sameStructure(left: LinkImagePlan['structure'], right: LinkImagePlan['structure']): boolean {
@@ -473,6 +499,7 @@ export function createEmptyLinkDraft(): LinkDraft {
     coverSource: null,
     coverDetection: null,
     coverLayout: DEFAULT_COVER_LAYOUT,
+    contentLayout: DEFAULT_CONTENT_LAYOUT,
     coverPromptRevision: COVER_PROMPT_REVISION,
     planVersion: 4,
     noteVisionVersion: '',
@@ -612,6 +639,8 @@ export interface LinkWorkflowState {
   setUrl: (value: string) => void
   select: (id: LinkNodeId) => void
   start: (inputUrl?: string) => Promise<void>
+  /** 清空当前项目的解析/封面/样图/生成结果，从当前链接重新抓取并自动推进 */
+  restart: () => Promise<void>
   continueRun: () => Promise<void>
   stop: () => void
   /** 停止单张图片生成，不影响其他图片 */
@@ -635,6 +664,8 @@ export interface LinkWorkflowState {
   rebuildCardPlans: () => Promise<void>
   /** 切换封面内部版式：默认独立 / 可选上下双格 */
   setCoverLayout: (layout: LinkCoverLayout) => void
+  /** 切换内容卡全局版式：默认跟随解析 / 只用单格 / 上下双格 */
+  setContentLayout: (layout: LinkContentLayout) => void
   /** 勾选/取消某张内容卡片是否参与最终交付和导出 */
   setCardDeliverySelected: (index: number, selected: boolean) => void
   confirmCover: () => void
@@ -773,7 +804,9 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     }
     if (isQuoteCardDraft(draft)) {
       const existing = draft.imagePlan.slice()
-      if (pagePlansOf(existing).length > 0) return existing
+      const existingPages = pagePlansOf(existing)
+      // 旧数据可能只带内容页但缺 structure，必须重新规划，否则批量生成会被版式校验拦住。
+      if (existingPages.length > 0 && existingPages.every((plan) => Boolean(plan.structure))) return existing
       if (!draft.source || !draft.noteContent) return existing
       const mode = coverModeOf(draft)
       const cards = await buildFactCards({
@@ -781,6 +814,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         noteContent: draft.noteContent,
         authorTerms: draft.authorTerms,
         excludeImageIndexes: mode === 'first-image-cover' ? [0] : [],
+        contentLayout: contentLayoutOf(draft),
         signal: input.signal,
         onProgress: input.onProgress,
       })
@@ -1542,6 +1576,58 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       if (await waitUntilPipelineIdle()) await autoAdvance()
     },
 
+    restart: async () => {
+      if (get().runningZh || get().autoRunning || get().pipelineRunning || get().restoring) {
+        set({ error: '当前任务还在运行，先点「停止」再重新开始', statusMessage: '任务运行中' })
+        return
+      }
+      if (hasActiveImageTasks()) {
+        set({ error: '图片还在生成中，先停止或等待完成', statusMessage: '图片生成中' })
+        return
+      }
+      const current = get().draft
+      const parsed = parseLinkInput(current.url)
+      if (parsed.error) {
+        set({ error: parsed.error, selected: 'link' })
+        return
+      }
+      nextEpoch()
+      abortAll()
+      revokeGeneratedUrls()
+      const draft: LinkDraft = {
+        ...createEmptyLinkDraft(),
+        id: current.id,
+        projectName: current.projectName,
+        generationConfig: { ...current.generationConfig },
+        coverLayout: current.coverLayout,
+        platform: parsed.platform,
+        url: parsed.url || current.url,
+        createdAt: current.createdAt,
+        updatedAt: nowIso(),
+      }
+      set({
+        draft,
+        run: {},
+        selected: 'link',
+        images: [],
+        generated: {},
+        generatedPartial: {},
+        jobId: null,
+        runningZh: false,
+        autoRunning: false,
+        pipelineRunning: false,
+        restoring: false,
+        previewOpen: false,
+        statusMessage: '',
+        error: null,
+      })
+      await deleteLinkImagesByDraft(current.id)
+      const saved = await persistDraft()
+      if (!saved) return
+      await beginJob(draft)
+      if (await waitUntilPipelineIdle()) await autoAdvance()
+    },
+
     continueRun: async () => {
       if (get().runningZh || get().autoRunning || get().pipelineRunning || get().restoring) {
         set({ error: '当前任务还在运行，先点「停止」再继续', statusMessage: '任务运行中' })
@@ -2021,6 +2107,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
                 noteContent: content,
                 authorTerms: result.authorTerms,
                 excludeImageIndexes: detected.mode === 'first-image-cover' ? [0] : [],
+                contentLayout: contentLayoutOf(current),
                 signal,
                 onProgress: planProgress.push,
               }),
@@ -2187,9 +2274,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           coverSource: null,
           sampleCheck: null,
           imagePlan:
-            state.draft.imagePlan.length > 0
-              ? resetPlanOutputs(state.draft.imagePlan)
-              : plansFromNoteContent(state.draft),
+            state.draft.imagePlan.length > 0 ? resetPlanOutputs(state.draft.imagePlan) : fallbackPlansFor(state.draft),
           sampleVersion: '',
           confirmedSampleVersion: '',
           confirmedVersion: '',
@@ -2353,7 +2438,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           selectedIndex === null
             ? preferredTitle || originalCoverTitleOf(source)
             : (effectiveTitles[selectedIndex] ?? '')
-        const mergedCoverLines = mergeCoverLines(brief.coverLines, sourceLines, selectedTitle, episodeCount, {
+        const mergedCoverLines = mergeCoverLines(brief.coverLines, sourceLines, selectedTitle, {
           preserveTitleCount: selectedIndex === null && Boolean(preferredTitle),
         })
         const merged = {
@@ -2506,7 +2591,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       if (!brief || !source) return
       const preferredTitle = preferredOriginalCoverTitle(source.lines)
       const title = preferredTitle || coverLineTitleOf(brief, current.source?.title ?? '')
-      const lines = mergeCoverLines([], source.lines, title, null, {
+      const lines = mergeCoverLines([], source.lines, title, {
         preserveTitleCount: Boolean(preferredTitle),
       })
       const next = { ...brief, coverLines: lines, coverLine: lines[0]?.text ?? brief.coverLine }
@@ -2594,6 +2679,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             noteContent: current.noteContent,
             authorTerms: current.authorTerms,
             excludeImageIndexes: mode === 'first-image-cover' ? [0] : [],
+            contentLayout: contentLayoutOf(current),
           })
           const plans = layoutCardPlans({
             mode,
@@ -2792,6 +2878,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           noteContent: current.noteContent,
           authorTerms: current.authorTerms,
           excludeImageIndexes: mode === 'first-image-cover' ? [0] : [],
+          contentLayout: contentLayoutOf(current),
         })
         if (!isCurrentRun(epoch, draftId)) return
         const existingCover = coverPlanOf(current.imagePlan)
@@ -2893,6 +2980,44 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       void persistDraft()
     },
 
+    setContentLayout: (layout) => {
+      const current = get().draft
+      const nextLayout: LinkContentLayout = layout === 'single' || layout === 'double' ? layout : DEFAULT_CONTENT_LAYOUT
+      if (contentLayoutOf(current) === nextLayout) return
+      const label = nextLayout === 'single' ? '只用单格' : nextLayout === 'double' ? '上下双格' : '跟随解析'
+      const canPlan = Boolean(current.source && current.noteContent)
+      const canRebuild =
+        canPlan && !hasActiveImageTasks() && !get().runningZh && !get().pipelineRunning && !get().restoring
+      set((state) => ({
+        draft: {
+          ...state.draft,
+          contentLayout: nextLayout,
+          imagePlan: canRebuild ? state.draft.imagePlan : state.draft.imagePlan.filter((plan) => plan.role === 'cover'),
+          sampleVersion: '',
+          confirmedSampleVersion: '',
+          sampleCheck: null,
+          previewedAt: '',
+          updatedAt: nowIso(),
+        },
+        generated: {},
+        generatedPartial: {},
+        run: {
+          ...state.run,
+          sample: undefined,
+          batch: undefined,
+          preview: undefined,
+        },
+        error: null,
+        statusMessage: canRebuild
+          ? `内容卡版式已切换为${label}，正在重新整理卡片计划`
+          : canPlan
+            ? `内容卡版式已切换为${label}，请等当前任务结束后重新整理卡片计划`
+            : `内容卡版式已切换为${label}，解析完成后按该版式规划`,
+      }))
+      void persistDraft()
+      if (canRebuild) void get().rebuildCardPlans()
+    },
+
     setCardDeliverySelected: (index, selected) => {
       const current = get().draft
       const target = current.imagePlan.find((plan) => plan.index === index)
@@ -2953,7 +3078,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         if (fallback) textLines.push(fallback)
       }
       const mode = coverModeOf(current)
-      const basePlans = current.imagePlan.length > 0 ? current.imagePlan : plansFromNoteContent(current)
+      const basePlans = current.imagePlan.length > 0 ? current.imagePlan : fallbackPlansFor(current)
       const existingCover = coverPlanOf(basePlans)
       const hasOriginalCover =
         mode === 'first-image-cover' || (current.source ? hasExternalCover(current.source) : false)
@@ -3223,6 +3348,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           analysisVersion: current.analysisVersion,
           config: get().draft.generationConfig,
           coverLayout: coverLayoutOf(current),
+          contentLayout: contentLayoutOf(current),
           plans: nextPlans,
         })
         set((state) => ({
@@ -3321,6 +3447,11 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         return
       }
       if (pagePlansOf(plansFor(current)).some((plan) => !plan.structure)) {
+        if (isQuoteCardDraft(current) && current.source && current.noteContent) {
+          // 旧草稿的内容页没有版式结构：直接重建金句卡计划，避免卡在批量生成入口。
+          await get().rebuildCardPlans()
+          return
+        }
         set({ error: '画面计划缺少版式结构，请重新生成并确认样图后再试', selected: 'sample' })
         return
       }

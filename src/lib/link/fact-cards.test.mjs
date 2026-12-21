@@ -317,7 +317,7 @@ test('merges duplicate facts and keeps all source images', () => {
   assert.deepEqual(facts[0]?.sourceImageIndexes, [0, 1])
 })
 
-test('splits long clauses into independent candidates without losing characters', () => {
+test('filters overlong clauses instead of splitting them into candidates', () => {
   const facts = collectFactCandidates(
     noteContent({
       images: [
@@ -326,16 +326,34 @@ test('splits long clauses into independent candidates without losing characters'
             type: 'paragraph',
             text: '这是一条很长的冷知识事实，用来检查折行时不会丢字也不会改字，还会继续补充更多细节，以及其他很多内容。',
           },
+          { type: 'paragraph', text: '保留这条短事实。' },
         ]),
       ],
     }),
   )
-  assert.ok(facts.length > 1)
-  assert.equal(
-    facts.map((fact) => fact.text).join(''),
-    '这是一条很长的冷知识事实用来检查折行时不会丢字也不会改字还会继续补充更多细节以及其他很多内容',
+  assert.deepEqual(
+    facts.map((fact) => fact.text),
+    ['保留这条短事实'],
   )
-  assert.ok(facts.every((fact) => Array.from(fact.text).length <= 42))
+})
+
+test('filters a 42-character clause whose only line breaks start with punctuation', () => {
+  const blocked = '跟你在一起，会跟你的父母一样：担心你晚上出门会不安全、操心你和谁一起出去，是不是靠谱'
+  assert.equal(Array.from(blocked).length, 42)
+  const facts = collectFactCandidates(
+    noteContent({
+      images: [
+        imageFixture([
+          { type: 'paragraph', text: `${blocked}。` },
+          { type: 'paragraph', text: '保留这条短事实。' },
+        ]),
+      ],
+    }),
+  )
+  assert.deepEqual(
+    facts.map((fact) => fact.text),
+    ['保留这条短事实'],
+  )
 })
 
 test('wrapFactLines keeps punctuation off line starts and avoids orphan tails', () => {
@@ -538,7 +556,7 @@ test('rebalances a title to avoid splitting a numeral and measure phrase', () =>
   assert.deepEqual(cards[0]?.textLines, ['海湾战争时平均', '十万发子弹打死一人'])
 })
 
-test('rejects multi-fact panels, bad ordering and invalid title line breaks', () => {
+test('rejects multi-fact panels and bad ordering, and repairs title line breaks from source text', () => {
   const facts = candidates(3)
   const single = (panel) => JSON.stringify({ pages: [{ layout: 'single', panels: [panel] }] })
   assert.throws(
@@ -621,21 +639,54 @@ test('rejects multi-fact panels, bad ordering and invalid title line breaks', ()
   assert.ok(repairedLength.textLines.every((line) => Array.from(line).length <= 14))
   assert.equal(repairedLength.textLines.join(''), fifteen)
 
-  assert.throws(
-    () =>
-      parseFactCards(single({ factId: 'fact-1', lines: ['一', '二', '三', '四'], illustration: '画面' }), [
-        { ...facts[0], text: '一二三四五', lines: ['一二三四五'] },
-      ]),
-    /标题必须为 1-3 行/,
-  )
-  assert.throws(
-    () => parseFactCards(single({ factId: 'fact-1', lines: ['。改写原文'], illustration: '画面' }), [facts[0]]),
-    /不能以标点开头/,
-  )
-  assert.throws(
-    () => parseFactCards(single({ factId: 'fact-1', lines: ['改写了原文'], illustration: '画面' }), [facts[0]]),
-    /改动了原文或漏字/,
-  )
+  // 28 字原文按 14/14 切分时第 15 字是冒号：自动改成 3 行，避免第二行以标点开头。
+  const colonText = '甲乙丙丁戊己庚辛壬癸子丑寅卯：担心你晚上出门会不安全、操'
+  const colonRepaired = parseFactCards(
+    single({
+      factId: 'fact-1',
+      lines: ['甲乙丙丁戊己庚辛壬癸子丑寅卯', '：担心你晚上出门会不安全、操'],
+      illustration: '画面',
+    }),
+    [{ ...facts[0], text: colonText, lines: [colonText] }],
+  )[0]
+  assert.ok(colonRepaired)
+  assert.ok(colonRepaired.textLines.length <= 3)
+  assert.ok(colonRepaired.textLines.every((line) => Array.from(line).length <= 14))
+  assert.ok(colonRepaired.textLines.every((line) => !/^[，,。．.；;、：:！!？?…]/.test(line)))
+  assert.equal(colonRepaired.textLines.join(''), colonText)
+
+  // 模型重复写了一个行首冒号但正文一致：按原文重新折行，不因标点噪声失败。
+  const extraColonRepaired = parseFactCards(
+    single({
+      factId: 'fact-1',
+      lines: ['甲乙丙丁戊己庚辛壬癸子丑寅卯', '：：担心你晚上出门会不安全、操'],
+      illustration: '画面',
+    }),
+    [{ ...facts[0], text: colonText, lines: [colonText] }],
+  )[0]
+  assert.ok(extraColonRepaired)
+  assert.equal(extraColonRepaired.textLines.join(''), colonText)
+
+  const fourLines = parseFactCards(
+    single({ factId: 'fact-1', lines: ['一', '二', '三', '四'], illustration: '画面' }),
+    [{ ...facts[0], text: '一二三四五', lines: ['一二三四五'] }],
+  )[0]
+  assert.ok(fourLines)
+  assert.deepEqual(fourLines.textLines, ['一二三四五'])
+  assert.equal(fourLines.textLines.join(''), '一二三四五')
+
+  const leadingPunct = parseFactCards(single({ factId: 'fact-1', lines: ['。改写原文'], illustration: '画面' }), [
+    facts[0],
+  ])[0]
+  assert.ok(leadingPunct)
+  assert.equal(leadingPunct.textLines.join(''), facts[0].text)
+
+  const altered = parseFactCards(single({ factId: 'fact-1', lines: ['改写了原文'], illustration: '画面' }), [
+    facts[0],
+  ])[0]
+  assert.ok(altered)
+  assert.equal(altered.textLines.join(''), facts[0].text)
+
   assert.throws(
     () =>
       parseFactCards(single({ factId: 'fact-1', lines: ['第1条金句。'], illustration: '画面' }), [
@@ -643,6 +694,95 @@ test('rejects multi-fact panels, bad ordering and invalid title line breaks', ()
       ]),
     /行尾不能是句末标点/,
   )
+})
+
+test('repairs fact-4 title line breaks on page 2 double panel without changing source text', () => {
+  const facts = candidates(4)
+  const pages = [
+    {
+      layout: 'double',
+      panels: [
+        { factId: 'fact-1', lines: ['第1条金句'], illustration: '上格一' },
+        { factId: 'fact-2', lines: ['第2条金句'], illustration: '下格一' },
+      ],
+    },
+    {
+      layout: 'double',
+      panels: [
+        { factId: 'fact-3', lines: ['第3条金句'], illustration: '上格二' },
+        { factId: 'fact-4', lines: ['第4条金句漏了字'], illustration: '下格二' },
+      ],
+    },
+  ]
+  const cards = parseFactCards(JSON.stringify({ pages }), facts)
+  const second = cards[1]
+  assert.ok(second)
+  assert.equal(second.structure.layout, '金句上下双格')
+  assert.equal(second.structure.panelCount, 2)
+  assert.equal(second.structure.panels[1]?.source?.factId, 'fact-4')
+  assert.equal(second.textLines.join(''), facts[2].text + facts[3].text)
+  const lastIndexes = second.structure.panels[1]?.textLineIndexes ?? []
+  assert.ok(lastIndexes.length >= 1)
+  assert.equal(lastIndexes.map((index) => second.textLines[index]).join(''), facts[3].text)
+})
+
+test('content layout modes follow parsed layout, force single, or allow double with trailing single', () => {
+  const facts = candidates(3)
+  const mixed = {
+    pages: [
+      {
+        layout: 'double',
+        panels: [
+          { factId: 'fact-1', lines: ['第1条金句'], illustration: '上格' },
+          { factId: 'fact-2', lines: ['第2条金句'], illustration: '下格' },
+        ],
+      },
+      {
+        layout: 'single',
+        panels: [{ factId: 'fact-3', lines: ['第3条金句'], illustration: '整页' }],
+      },
+    ],
+  }
+  const followed = parseFactCards(JSON.stringify(mixed), facts, 'follow')
+  assert.deepEqual(
+    followed.map((card) => card.structure.layout),
+    ['金句上下双格', '金句整页'],
+  )
+  assert.throws(() => parseFactCards(JSON.stringify(mixed), facts, 'single'), /当前只用单格/)
+  const doubled = parseFactCards(JSON.stringify(mixed), facts, 'double')
+  assert.deepEqual(
+    doubled.map((card) => card.structure.layout),
+    ['金句上下双格', '金句整页'],
+  )
+  assert.equal(doubled[0]?.structure.panelCount, 2)
+  assert.equal(doubled[1]?.structure.panelCount, 1)
+
+  const nonTrailingSingle = {
+    pages: [
+      { layout: 'single', panels: [{ factId: 'fact-1', lines: ['第1条金句'], illustration: '整页' }] },
+      {
+        layout: 'double',
+        panels: [
+          { factId: 'fact-2', lines: ['第2条金句'], illustration: '上格' },
+          { factId: 'fact-3', lines: ['第3条金句'], illustration: '下格' },
+        ],
+      },
+    ],
+  }
+  assert.throws(
+    () => parseFactCards(JSON.stringify(nonTrailingSingle), facts, 'double'),
+    /仅事实总数为奇数时最后一页可用单格/,
+  )
+
+  const allSingle = {
+    pages: facts.map((fact) => ({
+      layout: 'single',
+      panels: [{ factId: fact.id, lines: [fact.text], illustration: '整页' }],
+    })),
+  }
+  const singleCards = parseFactCards(JSON.stringify(allSingle), facts, 'single')
+  assert.equal(singleCards.length, 3)
+  assert.ok(singleCards.every((card) => card.structure.layout === '金句整页' && card.structure.panelCount === 1))
 })
 
 test('allows more than 34 facts and leaves delivery selection to the user', () => {

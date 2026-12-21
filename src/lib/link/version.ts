@@ -1,5 +1,12 @@
 /** 样图版本：把生成配置和图片计划压成一个可比较的字符串。 */
-import type { GenerationConfig, LinkCoverBrief, LinkCoverLayout, LinkDraft, LinkImagePlan } from './types'
+import type {
+  GenerationConfig,
+  LinkContentLayout,
+  LinkCoverBrief,
+  LinkCoverLayout,
+  LinkDraft,
+  LinkImagePlan,
+} from './types'
 
 /** 轻量 FNV-1a，用来给生成配置和计划做版本号。 */
 function configHash(input: unknown): string {
@@ -13,16 +20,17 @@ function configHash(input: unknown): string {
 }
 
 /** 渲染链路版本：适配方式、署名叠加等绘制逻辑变化时递增，让旧样图确认失效。 */
-const LINK_IMAGE_RENDER_REVISION = 'quote-card-mix-v11'
+const LINK_IMAGE_RENDER_REVISION = 'quote-card-mix-v12'
 
 /** 封面生图提示词版本：提示词结构变化时递增，读库时只失效旧封面样图与封面计划。 */
-export const COVER_PROMPT_REVISION = 'cover-title-v2'
+export const COVER_PROMPT_REVISION = 'cover-title-v3'
 
 export interface SampleVersionInput {
   analysisVersion: string
   config: GenerationConfig
   plans: Array<Pick<LinkImagePlan, 'index' | 'illustration' | 'textLines' | 'structure'>>
   coverLayout?: LinkCoverLayout
+  contentLayout?: LinkContentLayout
 }
 
 export function sampleVersionOf(input: SampleVersionInput): string {
@@ -34,6 +42,7 @@ export function sampleVersionOf(input: SampleVersionInput): string {
     // 保持原有哈希载荷里的语言常量，避免已有中文样图版本全部失效。
     language: 'zh',
     ...(input.coverLayout ? { coverLayout: input.coverLayout } : {}),
+    ...(input.contentLayout && input.contentLayout !== 'follow' ? { contentLayout: input.contentLayout } : {}),
     plans: input.plans.map((plan) => ({
       index: plan.index,
       illustration: plan.illustration,
@@ -48,6 +57,7 @@ export function computeSampleVersion(draft: LinkDraft): string {
     analysisVersion: draft.analysisVersion,
     config: draft.generationConfig,
     coverLayout: draft.coverLayout,
+    contentLayout: draft.contentLayout,
     plans: draft.imagePlan,
   })
 }

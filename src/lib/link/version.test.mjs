@@ -137,3 +137,13 @@ test('cover layout and panel source changes change the sample version', () => {
   )
   assert.notEqual(cardVersion, changedSource)
 })
+test('contentLayout changes the sample version when not following parsed layout', () => {
+  const base = computeSampleVersion(draft({ contentLayout: 'follow' }))
+  const fallback = computeSampleVersion(draft())
+  assert.equal(base, fallback)
+  const single = computeSampleVersion(draft({ contentLayout: 'single' }))
+  const double = computeSampleVersion(draft({ contentLayout: 'double' }))
+  assert.notEqual(single, base)
+  assert.notEqual(double, base)
+  assert.notEqual(single, double)
+})

@@ -35,7 +35,7 @@ function parseCoverLines(value: unknown, tagsOut: string[] = []): LinkCoverLine[
     const raw = readText(record ? record.text : item, 60)
     if (!raw) continue
     tagsOut.push(...extractHashtags(raw))
-    const text = stripHashtags(raw).slice(0, 40)
+    const text = stripEpisodeCountLabel(stripHashtags(raw).slice(0, 40))
     if (!text || isNoiseCoverLine(text)) continue
     lines.push({ role: record ? readRole(record.role) : 'other', text, fromSource: record?.fromSource === true })
     if (lines.length >= 6) break
@@ -113,7 +113,7 @@ export function coverLineTitleOf(brief: LinkCoverBrief | null | undefined, sourc
 
 /** 编辑封面某一行；改到主标题行时同步候选标题，保证交付标题与封面文字一致。 */
 export function editCoverLine(brief: LinkCoverBrief, index: number, text: string): LinkCoverBrief {
-  const cleanText = stripHashtags(text)
+  const cleanText = stripEpisodeCountLabel(stripHashtags(text))
   const lines = brief.coverLines.map((line, itemIndex) => {
     if (itemIndex !== index) return line
     const limit = line.role === 'title' ? XHS_PUBLISH_SPEC.titleMax : 40
@@ -185,10 +185,11 @@ export function countEpisodeFacts(texts: string[]): number | null {
   return max
 }
 
-/** 去掉所有「本期 N 条」；有可信条数时再补一条，模型自己写的数字一律不认。 */
-function normalizeCountText(text: string): string {
+/** 全局移除封面上的「本期 N 条」文案；仅用于清理文案，不再补写条数。 */
+export function stripEpisodeCountLabel(text: string): string {
   return text
     .replace(/\s*[·•]?\s*本期\s*\d+\s*[条个]/g, '')
+    .replace(/(?:\s*[·•]\s*){2,}/g, ' · ')
     .replace(/^[·•\s]+|[·•\s]+$/g, '')
     .trim()
 }
@@ -307,35 +308,30 @@ export function groundCoverTitles(titles: string[], facts: string[]): string[] {
   return out.slice(0, 3)
 }
 
-function applyVerifiedCount(lines: LinkCoverLine[], count: number | null): LinkCoverLine[] {
-  const cleaned = lines.map((line) => ({ ...line, text: normalizeCountText(line.text) })).filter((line) => line.text)
-  if (!count) return cleaned
-  const label = `本期${count}条`
-  const badgeIndex = cleaned.findIndex((line) => line.role === 'badge')
-  if (badgeIndex >= 0) {
-    const badge = cleaned[badgeIndex]
-    if (badge) cleaned[badgeIndex] = { ...badge, text: `${badge.text}·${label}` }
-    return cleaned
+function cleanEpisodeCountLines(lines: LinkCoverLine[]): LinkCoverLine[] {
+  const cleaned: LinkCoverLine[] = []
+  for (const line of lines) {
+    const text = stripEpisodeCountLabel(line.text)
+    if (!text) continue
+    cleaned.push(text === line.text ? line : { ...line, text })
   }
-  cleaned.push({ role: 'badge', text: label, fromSource: false })
   return cleaned
 }
 
 /**
  * 把模型给的主标题和原封面的结构行合并成最终绘制行。
- * 原封面的系列名/期数优先保留；条数只用正文里数出来的 episodeCount，模型写的本期 N 条会被清掉。
+ * 原封面的系列名/期数优先保留；「本期 N 条」不生成，模型或原封面里已有的也会被清掉。
  */
 export function mergeCoverLines(
   generated: LinkCoverLine[],
   sourceLines: string[],
   title: string,
-  episodeCount: number | null = null,
   options: { preserveTitleCount?: boolean } = {},
 ): LinkCoverLine[] {
-  const source = stripAuthorLines(sourceLines, '', [])
+  const source = stripAuthorLines(sourceLines, '', []).map(stripEpisodeCountLabel).filter(Boolean)
   const generatedTitle = generated.find((line) => line.role === 'title') ?? generated[0]
   // 选中的候选标题优先，避免候选列表与封面图上绘制的标题各用一套文案。
-  const mainTitle = title.trim() || generatedTitle?.text.trim() || ''
+  const mainTitle = stripEpisodeCountLabel(title.trim() || generatedTitle?.text.trim() || '')
   const titleKey = lineKey(mainTitle)
   const structural = source.filter(isStructuralCoverLine).filter((line) => {
     const key = lineKey(line)
@@ -346,9 +342,9 @@ export function mergeCoverLines(
   const raw: LinkCoverLine[] = [
     ...(mainTitle ? [{ role: 'title' as const, text: mainTitle, fromSource: false }] : []),
     ...structural.map((text) => ({ role: roleOfSourceLine(text), text, fromSource: true })),
-    ...generated
-      .filter((line) => line !== generatedTitle && line.role !== 'title')
-      .map((line) => ({ ...line, fromSource: line.fromSource })),
+    ...cleanEpisodeCountLines(generated.filter((line) => line !== generatedTitle && line.role !== 'title')).map(
+      (line) => ({ ...line, fromSource: line.fromSource }),
+    ),
   ]
   const scoped = options.preserveTitleCount ? raw : scopeTitleCount(raw)
   const scopedTitleKey = lineKey(scoped.find((line) => line.role === 'title')?.text ?? mainTitle)
@@ -359,7 +355,7 @@ export function mergeCoverLines(
     // 副标题或结构行已经把主标题的意思重复一遍时丢掉，避免图上出现重复的一行。
     return !(scopedTitleKey.includes(key) || key.includes(scopedTitleKey))
   })
-  return dedupeCoverLines(applyVerifiedCount(withoutTitleDuplicates, episodeCount))
+  return dedupeCoverLines(cleanEpisodeCountLines(withoutTitleDuplicates))
 }
 
 export function parseCoverBrief(raw: string): LinkCoverBrief {
@@ -387,7 +383,7 @@ export function parseCoverBrief(raw: string): LinkCoverBrief {
   }
   const coverLineTags: string[] = []
   const coverLines = dedupeCoverLines(
-    applyVerifiedCount(scopeTitleCount(parseCoverLines(record.coverLines, coverLineTags)), null),
+    cleanEpisodeCountLines(scopeTitleCount(parseCoverLines(record.coverLines, coverLineTags))),
   )
   const hookSplit = splitTitleAndTags(readText(record.hook, 200))
   const hook = hookSplit.title
@@ -418,7 +414,7 @@ export function parseCoverBrief(raw: string): LinkCoverBrief {
   if (missing.length > 0) {
     throw new AppError({ kind: 'validation', message: `封面建议不完整，缺少：${missing.join('、')}` })
   }
-  const modelCoverLine = splitTitleAndTags(readText(record.coverLine, 60)).title
+  const modelCoverLine = stripEpisodeCountLabel(splitTitleAndTags(readText(record.coverLine, 60)).title)
   return {
     titles,
     coverLine: modelCoverLine && !isNoiseCoverLine(modelCoverLine) ? modelCoverLine : coverLines[0]?.text || '',

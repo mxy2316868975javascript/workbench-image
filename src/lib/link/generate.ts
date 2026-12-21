@@ -7,7 +7,7 @@ import type { ChatContentPart, ChatMessage } from '../openai'
 import { extractJson } from '../openai/extract-json.ts'
 import { imageToDataUrl, streamImage } from '../openai/images.ts'
 import { type ChatJsonProgress, chatJson } from '../openai/json.ts'
-import { parseCoverBrief } from './cover-brief.ts'
+import { parseCoverBrief, stripEpisodeCountLabel } from './cover-brief.ts'
 import { buildLinkImagePrompt, surfaceVariationHint } from './image-prompt.ts'
 import { parsePageContent, quoteCardPanelCount } from './page-structure.ts'
 import { type LinkPromptOverrides, type OptimizedLinkPrompt, parseOptimizedLinkPrompt } from './policy-retry.ts'
@@ -159,7 +159,7 @@ const COVER_SYSTEM_PROMPT = `你在给小红书图文笔记做发布前的封面
   "coverLines": [
     { "role": "title", "text": "重写的主标题" },
     { "role": "series", "text": "原封面的系列名" },
-    { "role": "badge", "text": "原封面的期数或条数" }
+    { "role": "badge", "text": "原封面的期数" }
   ],
   "coverVisual": "重新设计的封面画面方案",
   "hook": "正文第一句",
@@ -170,9 +170,9 @@ const COVER_SYSTEM_PROMPT = `你在给小红书图文笔记做发布前的封面
 规则：
 - titles 每条不超过 20 个汉字，是小红书发布标题，必须落在「真实素材」里的一条事实上：可以原样引用，也可以围绕该事实提问；不许引入素材没有的数字、人物、结论。
 - 三条标题必须围绕同一个核心事实或主张，只换说法、语气或切入点；不要分别写三条互不相关的事实，否则选中任意一条都会和正文、封面脱节。素材不足时直接用该事实原句，不要硬凑清单或编造数字。
-- titles 里的数字只能来自素材或「本期条数」；没给就不要写「N个/N条/第N条」。
+- titles 里的数字只能来自素材或正文编号统计出的条数；没给就不要写「N个/N条/第N条」。
 - coverLines 是真正画进封面的行，2-4 行，每行不超过 24 字，顺序就是从上到下的版式顺序；role=title 的主标题行不超过 20 字并与候选标题保持同一主张。
-- coverLines 里 title 只放与候选标题同一主张的主标题，**不要写「N条」**；badge 只写期数（第X集/第X期），**不要写本期条数**，条数由系统从正文统计后补充。
+- coverLines 里 title 只放与候选标题同一主张的主标题，**不要写「N条」**；badge 只写期数（第X集/第X期）。封面任何一行都不要出现「本期 N 条」「共N条」或任何条数徽标，条数不会被补写。
 - 原封面已有的系列名、期数、副标题按原封面结构保留，只允许重写 role 为 title 的那一行；不许删掉原封面上的有效信息。
 - 系列名只写一行，不要中英文各写一遍；英文副标放 subtitle。
 - coverVisual 是封面插画的新画面方案，不是原封面复述：保留原封面的 3-6 个核心主体（角色或物品），但必须重新设计构图、镜头、场景、背景、配色和装饰元素，不能沿用原封面的分镜、版式或背景；要明确写出新的画面安排，必须给出且不能为空，不要只写一个主体；主体和场景安排在标题区下方和画面中下部，顶部留出干净标题区，不要让任何人物、头发或道具遮挡/进入标题文字区域；不要写文字。
@@ -193,7 +193,7 @@ export async function buildCoverBrief(input: {
   coverText?: string[]
   /** 原封面的画面描述 */
   coverDescription?: string
-  /** 从正文编号统计出的本期条数；null 表示数不出来，不能编 */
+  /** 从正文编号统计出的条数，仅用于校准候选标题里的数字；不写进封面文案 */
   episodeCount?: number | null
   /** 正文里可直接引用的事实行 */
   facts?: string[]
@@ -212,13 +212,13 @@ export async function buildCoverBrief(input: {
         `摘要：${input.summary?.trim() || '无'}`,
         '原封面文字：',
         (input.coverText ?? [])
-          .map((line) => stripHashtags(line))
+          .map((line) => stripEpisodeCountLabel(stripHashtags(line)))
           .filter(Boolean)
           .slice(0, 12)
           .join('\n') || '无',
         '原封面画面（仅供理解题材，不要照抄构图）：',
         input.coverDescription?.trim() || '无',
-        `本期条数：${input.episodeCount ? `${input.episodeCount} 条（已从正文编号统计）` : '未统计，不要写具体条数或第N条'}`,
+        `正文编号条数（仅用于校准标题里的数字，禁止写进封面文案或输出「本期N条」）：${input.episodeCount ? `${input.episodeCount} 条（已从正文编号统计）` : '未统计，不要写具体条数或第N条'}`,
         '真实素材（标题只能基于这些事实）：',
         (input.facts ?? []).length > 0
           ? (input.facts ?? []).map((fact) => `- ${stripHashtags(fact)}`).join('\n')

@@ -489,17 +489,16 @@ test('旧封面把平台原标题放首行时读库迁移为原封面标题并�
   assert.ok(record)
   assert.deepEqual(
     record.draft.coverBrief?.coverLines.map((line) => line.text),
-    ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV', '本期50条'],
+    ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV'],
   )
+  assert.ok(!record.draft.coverBrief?.coverLines.some((line) => /本期/.test(line.text)))
   assert.equal(record.draft.confirmedCoverVersion, '')
   assert.notEqual(record.draft.coverVersion, 'c-old')
-  assert.deepEqual(record.draft.imagePlan[0]?.textLines, [
-    '500个生活冷知识(第四集)',
-    '500 Life Trivia · Volume IV',
-    '本期50条',
-  ])
+  assert.deepEqual(record.draft.imagePlan[0]?.textLines, ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV'])
+  assert.deepEqual(record.draft.imagePlan[0]?.structure?.panels[0]?.textLineIndexes, [0, 1])
   assert.equal(record.draft.imagePlan[0]?.status, 'idle')
   assert.equal(record.draft.imagePlan[0]?.imageId, null)
+  assert.ok(record.draft.warnings.includes('已移除封面「本期 N 条」文案，请重新确认封面并生成样图'))
   assert.equal(record.draft.sampleVersion, '')
   assert.equal(record.draft.confirmedSampleVersion, '')
   assert.equal(record.draft.previewedAt, '')
@@ -573,20 +572,32 @@ test('封面提示词版本升级时只重置封面样图并保留内容卡', ()
     },
   })
   assert.ok(record)
-  assert.equal(record.draft.coverPromptRevision, 'cover-title-v2')
+  assert.equal(record.draft.coverPromptRevision, 'cover-title-v3')
   assert.equal(record.draft.imagePlan[0]?.status, 'idle')
   assert.equal(record.draft.imagePlan[0]?.imageId, null)
-  assert.deepEqual(record.draft.imagePlan[0]?.textLines, [
-    '500个生活冷知识(第四集)',
-    '500 Life Trivia · Volume IV',
-    '本期50条',
-  ])
+  assert.deepEqual(record.draft.imagePlan[0]?.textLines, ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV'])
+  assert.deepEqual(record.draft.imagePlan[0]?.structure?.panels[0]?.textLineIndexes, [0, 1])
+  assert.ok(!record.draft.coverBrief?.coverLines.some((line) => /本期/.test(line.text)))
   assert.equal(record.draft.imagePlan[1]?.status, 'done')
   assert.equal(record.draft.imagePlan[1]?.imageId, 'page-image-1')
   assert.equal(record.draft.sampleVersion, '')
   assert.equal(record.draft.confirmedSampleVersion, '')
   assert.equal(record.draft.sampleCheck, null)
   assert.equal(record.draft.previewedAt, '')
-  assert.equal(record.draft.confirmedCoverVersion, 'c1')
   assert.ok(record.draft.warnings.includes('封面提示词已更新，请重新生成样图'))
+  assert.ok(record.draft.warnings.includes('已移除封面「本期 N 条」文案，请重新确认封面并生成样图'))
+})
+test('清洗保留内容卡版式并在非法值时回退跟随解析', () => {
+  const base = { id: 'p9', schemaVersion: 3, draft: { id: 'p9', planVersion: 4 } }
+  const doubleRecord = sanitizeLinkProject({ ...base, draft: { ...base.draft, contentLayout: 'double' } })
+  assert.equal(doubleRecord?.draft.contentLayout, 'double')
+
+  const singleRecord = sanitizeLinkProject({ ...base, draft: { ...base.draft, contentLayout: 'single' } })
+  assert.equal(singleRecord?.draft.contentLayout, 'single')
+
+  const invalidRecord = sanitizeLinkProject({ ...base, draft: { ...base.draft, contentLayout: 'bogus' } })
+  assert.equal(invalidRecord?.draft.contentLayout, 'follow')
+
+  const defaultRecord = sanitizeLinkProject(base)
+  assert.equal(defaultRecord?.draft.contentLayout, 'follow')
 })

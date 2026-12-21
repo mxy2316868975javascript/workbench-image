@@ -579,6 +579,10 @@ export function buildReviewDetails(draft: LinkDraft): DetailSection[] {
   )
 }
 
+function contentLayoutLabel(layout: LinkDraft['contentLayout']): string {
+  return layout === 'single' ? '只用单格' : layout === 'double' ? '上下双格' : '跟随解析'
+}
+
 function planStructureLines(structure: LinkImagePlan['structure']): string[] {
   if (!structure) return []
   return [
@@ -633,6 +637,7 @@ export function buildPlanDetails(draft: LinkDraft): DetailSection[] {
         entry(undefined, [
           field('发布规格', '小红书 3:4（1080×1440）'),
           field('生成尺寸', draft.generationConfig.size),
+          field('内容卡版式', contentLayoutLabel(draft.contentLayout)),
           field('样图版本', draft.sampleVersion),
           field('已确认', isSampleConfirmed(draft) ? '是' : '否'),
         ]),

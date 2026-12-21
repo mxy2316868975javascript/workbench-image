@@ -1,6 +1,11 @@
 /** 链接拆解仓储：草稿整条存，作品信息和分析都在 draft 里；读取时做一次清洗。 */
 
-import { isNoiseCoverLine, mergeCoverLines, preferredOriginalCoverTitle } from '../link/cover-brief.ts'
+import {
+  isNoiseCoverLine,
+  mergeCoverLines,
+  preferredOriginalCoverTitle,
+  stripEpisodeCountLabel,
+} from '../link/cover-brief.ts'
 import { coverStructureOf } from '../link/page-structure.ts'
 import {
   cleanLinkSource,
@@ -14,6 +19,7 @@ import {
   DEFAULT_GENERATION_CONFIG,
   type GenerationConfig,
   type LinkAnalysis,
+  type LinkContentLayout,
   type LinkCoverBrief,
   type LinkCoverDetection,
   type LinkCoverLayout,
@@ -246,7 +252,7 @@ function sanitizeCoverLines(value: unknown, tagsOut: string[] = []): LinkCoverLi
     if (!isRecord(item)) continue
     const raw = readString(item.text).trim()
     tagsOut.push(...extractHashtags(raw))
-    const text = stripHashtags(raw).slice(0, 40)
+    const text = stripEpisodeCountLabel(stripHashtags(raw).slice(0, 40))
     const role = roles.includes(item.role as LinkCoverLineRole) ? (item.role as LinkCoverLineRole) : 'other'
     if (!text || (role !== 'title' && isNoiseCoverLine(text))) continue
     lines.push({ role, text, fromSource: item.fromSource === true })
@@ -259,7 +265,7 @@ function sanitizeCoverSource(value: unknown): LinkDraft['coverSource'] {
   if (!isRecord(value)) return null
   const ocrVersion = readString(value.ocrVersion)
   return {
-    lines: readStringArray(value.lines).slice(0, 40),
+    lines: readStringArray(value.lines).map(stripEpisodeCountLabel).filter(Boolean).slice(0, 40),
     illustration: readString(value.illustration).slice(0, 600),
     ...(ocrVersion ? { ocrVersion } : {}),
   }
@@ -290,7 +296,7 @@ function sanitizeCoverBrief(value: unknown): LinkCoverBrief | null {
   const coverLines = sanitizeCoverLines(value.coverLines, extractedTags)
   const rawCoverLine = readString(value.coverLine)
   extractedTags.push(...extractHashtags(rawCoverLine))
-  const coverLine = stripHashtags(rawCoverLine).slice(0, 40)
+  const coverLine = stripEpisodeCountLabel(stripHashtags(rawCoverLine).slice(0, 40))
   const rawHook = readString(value.hook)
   extractedTags.push(...extractHashtags(rawHook))
   const hook = stripHashtags(rawHook).slice(0, 200)
@@ -336,9 +342,15 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
     warnings.unshift('已切换为小红书 3:4 发布规格，请重新生成样图和内容页')
   }
   const coverLayout: LinkCoverLayout = value.coverLayout === 'two-panel' ? 'two-panel' : 'independent'
+  const contentLayout: LinkContentLayout =
+    value.contentLayout === 'single' || value.contentLayout === 'double' ? value.contentLayout : 'follow'
   const planVersion =
     Number.isInteger(Number(value.planVersion)) && Number(value.planVersion) > 0 ? Number(value.planVersion) : 1
   const coverSource = sanitizeCoverSource(value.coverSource)
+  const rawCoverBrief = isRecord(value.coverBrief) ? value.coverBrief : null
+  const hadCoverBriefCount = /本期\s*\d+\s*[条个]/.test(
+    JSON.stringify([rawCoverBrief?.coverLines ?? [], rawCoverBrief?.coverLine ?? '']),
+  )
   let coverBrief = sanitizeCoverBrief(value.coverBrief)
   let coverMigrated = false
   if (coverBrief && coverSource && coverBrief.selectedTitle === null) {
@@ -352,16 +364,10 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
       titleLine.text.trim() === sourceTitle &&
       preferredTitle !== titleLine.text.trim()
     ) {
-      const countMatch = coverBrief.coverLines
-        .map((line) => line.text)
-        .join(' ')
-        .match(/本期\s*(\d{1,3})\s*条/)
-      const episodeCount = countMatch ? Number(countMatch[1]) : null
       const nextLines = mergeCoverLines(
         coverBrief.coverLines.filter((line) => line.role !== 'title'),
         coverSource.lines,
         preferredTitle,
-        episodeCount,
         { preserveTitleCount: true },
       )
       if (nextLines.length > 0) {
@@ -375,11 +381,30 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
       }
     }
   }
-  const preparedPlans = legacyImageSpec ? rawImagePlan.map(resetPlan) : rawImagePlan
+  let coverPlanCountCleaned = false
+  const countCleanedPlans = rawImagePlan.map((plan) => {
+    if (plan.role !== 'cover') return plan
+    const textLines = plan.textLines.map(stripEpisodeCountLabel).filter(Boolean)
+    if (
+      textLines.length === plan.textLines.length &&
+      textLines.every((line, index) => line === plan.textLines[index])
+    ) {
+      return plan
+    }
+    coverPlanCountCleaned = true
+    return {
+      ...plan,
+      textLines,
+      structure: plan.structure ? coverStructureOf(textLines, coverLayout, planVersion < 4) : plan.structure,
+      imageId: null,
+      status: 'idle' as const,
+    }
+  })
+  const preparedPlans = legacyImageSpec ? countCleanedPlans.map(resetPlan) : countCleanedPlans
   const coverPromptStale = readString(value.coverPromptRevision) !== COVER_PROMPT_REVISION
   const needsCoverRefresh =
     coverPromptStale &&
-    preparedPlans.some(
+    rawImagePlan.some(
       (plan) =>
         plan.role === 'cover' &&
         (plan.status === 'sample' || plan.status === 'done' || plan.status === 'error' || plan.imageId !== null),
@@ -387,7 +412,11 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
   if (needsCoverRefresh && !coverMigrated) {
     warnings.unshift('封面提示词已更新，请重新生成样图')
   }
-  const resetCoverOutput = coverMigrated || needsCoverRefresh
+  const coverCountCleaned = hadCoverBriefCount || coverPlanCountCleaned
+  if (coverCountCleaned) {
+    warnings.unshift('已移除封面「本期 N 条」文案，请重新确认封面并生成样图')
+  }
+  const resetCoverOutput = coverMigrated || needsCoverRefresh || coverCountCleaned
   const imagePlan =
     resetCoverOutput && preparedPlans.some((plan) => plan.role === 'cover')
       ? preparedPlans.map((plan) => {
@@ -424,6 +453,7 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
     coverSource,
     coverDetection: sanitizeCoverDetection(value.coverDetection),
     coverLayout,
+    contentLayout,
     coverPromptRevision: COVER_PROMPT_REVISION,
     planVersion,
     noteVisionVersion: readString(value.noteVisionVersion),

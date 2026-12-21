@@ -82,6 +82,11 @@ export type LinkCoverLayout = 'independent' | 'two-panel'
 
 export const DEFAULT_COVER_LAYOUT: LinkCoverLayout = 'independent'
 
+/** 内容金句卡全局版式：默认严格跟随解析结果，可选强制只用单格或上下双格。 */
+export type LinkContentLayout = 'follow' | 'single' | 'double'
+
+export const DEFAULT_CONTENT_LAYOUT: LinkContentLayout = 'follow'
+
 export type LinkImageRole = 'cover' | 'page'
 
 /** 封面布局：首图就是独立封面时沿用替换首张；否则保留全部原图并额外生成封面。 */
@@ -182,6 +187,8 @@ export interface LinkDraft {
   coverDetection: LinkCoverDetection | null
   /** 封面内部版式：默认独立封面，可选上下双格；与首图/额外封面来源模式正交 */
   coverLayout?: LinkCoverLayout
+  /** 内容卡全局版式：默认跟随解析，可选只用单格或上下双格 */
+  contentLayout?: LinkContentLayout
   /** 封面生图提示词版本；升级后仅让旧封面样图失效并按需重置封面计划 */
   coverPromptRevision?: string
   /** 计划格式版本：1=旧版一原图一页，2=旧版上下双格事实卡，3=旧版金句卡，4=清洗后一格一标题金句卡 */

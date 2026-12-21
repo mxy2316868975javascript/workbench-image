@@ -64,12 +64,12 @@ test('default cover uses the original cover title and keeps its English subtitle
   const title = preferredOriginalCoverTitle(sourceLines)
   assert.equal(title, '500个生活冷知识(第四集)')
   assert.equal(preferredOriginalCoverTitle(['500 Life Trivia · Volume IV']), '')
-  const lines = mergeCoverLines([{ role: 'title', text: title, fromSource: false }], sourceLines, title, 50, {
+  const lines = mergeCoverLines([{ role: 'title', text: title, fromSource: false }], sourceLines, title, {
     preserveTitleCount: true,
   })
   assert.deepEqual(
     lines.map((line) => line.text),
-    ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV', '本期50条'],
+    ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV'],
   )
 })
 
@@ -105,18 +105,47 @@ test('strips an invented episode count and keeps one series line', () => {
   assert.equal(lines.filter((line) => line.role === 'series').length, 1)
 })
 
-test('adds the episode count only when正文编号能数出来', () => {
+test('never adds 本期N条 even when numbered facts can be counted', () => {
   assert.equal(countEpisodeFacts(['1. 忘忧草是黄花菜', '2. 雪莲不是莲', '3. 章鱼有三颗心脏']), 3)
   assert.equal(countEpisodeFacts(['500 风油精', 'Stomach Size', '第一集']), null)
   assert.equal(countEpisodeFacts(['1. 只有一条']), null)
 
   const lines = mergeCoverLines(
-    [{ role: 'title', text: '这些冷知识', fromSource: false }],
-    ['500个生活冷知识(第二集)'],
+    [
+      { role: 'title', text: '这些冷知识', fromSource: false },
+      { role: 'badge', text: '第二集 · 本期5条', fromSource: false },
+    ],
+    ['500个生活冷知识(第二集)', '本期5条'],
     '这些冷知识',
-    5,
   )
-  assert.ok(lines.some((line) => line.text === '本期5条'))
+  const texts = lines.map((line) => line.text)
+  assert.ok(!texts.some((text) => /本期\s*\d+\s*[条个]/.test(text)))
+  assert.ok(texts.includes('第二集'))
+})
+
+test('parseCoverBrief strips 本期N条 from model output', () => {
+  const brief = parseCoverBrief(
+    JSON.stringify({
+      titles: ['第一条标题', '第二条标题'],
+      coverLine: '本期21条',
+      coverLines: [
+        { role: 'title', text: '重写的主标题' },
+        { role: 'badge', text: '第二集 · 本期21条' },
+        { role: 'series', text: '本期21条' },
+      ],
+      coverVisual: '画面',
+      hook: '开头',
+      caption: ['第一段'],
+      cta: '结尾',
+      tags: ['冷知识'],
+    }),
+  )
+  assert.ok(!brief.coverLines.some((line) => /本期/.test(line.text)))
+  assert.deepEqual(
+    brief.coverLines.map((line) => `${line.role}:${line.text}`),
+    ['title:重写的主标题', 'badge:第二集'],
+  )
+  assert.equal(brief.coverLine, '重写的主标题')
 })
 
 test('dedupes cover lines and ignores blank text', () => {
@@ -366,10 +395,9 @@ test('keeps the original episode-prefixed title and original cover subtitle when
     ],
     ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV'],
     '第4集 | 500个生活冷知识第四集。',
-    50,
   )
   assert.deepEqual(
     merged.map((line) => `${line.role}:${line.text}`),
-    ['title:第4集 | 500个生活冷知识第四集。', 'subtitle:500 Life Trivia · Volume IV', 'badge:本期50条'],
+    ['title:第4集 | 500个生活冷知识第四集。', 'subtitle:500 Life Trivia · Volume IV'],
   )
 })

@@ -10,7 +10,14 @@ import { formatDateTime } from '@/lib/date-time'
 import { coverPlanOf, isDeliverySelected, planRoleLabel } from '@/lib/link/plan-layout'
 import { XHS_CONTENT_CARD_MAX } from '@/lib/link/publish-spec'
 import { LINK_STYLE_PRESETS, stylePresetOf } from '@/lib/link/style-presets'
-import type { GenerationConfig, LinkCoverLayout, LinkCoverMode, LinkDraft, LinkHealth } from '@/lib/link/types'
+import type {
+  GenerationConfig,
+  LinkContentLayout,
+  LinkCoverLayout,
+  LinkCoverMode,
+  LinkDraft,
+  LinkHealth,
+} from '@/lib/link/types'
 import { platformLabel } from '@/lib/link/types'
 import { AnalysisPanels } from '../components/AnalysisPanels'
 import { DetailSections } from '../components/DetailSections'
@@ -79,6 +86,7 @@ export interface LinkInspectorProps {
   onRestoreOriginalCover: () => void
   onApplyCoverMode: (mode: LinkCoverMode) => void | Promise<void>
   onSetCoverLayout: (layout: LinkCoverLayout) => void
+  onSetContentLayout: (layout: LinkContentLayout) => void
   onRebuildCardPlans: () => void | Promise<void>
   onSetDeliverySelected: (index: number, selected: boolean) => void
   onConfirmCover: () => void
@@ -119,6 +127,7 @@ export const LinkInspector = memo(function LinkInspector({
   onRestoreOriginalCover,
   onApplyCoverMode,
   onSetCoverLayout,
+  onSetContentLayout,
   onRebuildCardPlans,
   onSetDeliverySelected,
   onConfirmCover,
@@ -433,7 +442,7 @@ export const LinkInspector = memo(function LinkInspector({
           title: '主标题',
           subtitle: '副标题',
           series: '系列',
-          badge: '期数/条数',
+          badge: '期数',
           other: '其他',
         }
         const showOriginalCover = mode === 'first-image-cover' || externalCover
@@ -815,6 +824,43 @@ export const LinkInspector = memo(function LinkInspector({
                 」的红色粗体落款；模型不绘制，留空不显示。
               </p>
             </div>
+            <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
+              <p className="text-[10px] font-medium text-ink">内容卡版式</p>
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { value: 'follow', label: '跟随解析' },
+                    { value: 'single', label: '只用单格' },
+                    { value: 'double', label: '上下双格' },
+                  ] as const
+                ).map((item) => {
+                  const active = (draft.contentLayout ?? 'follow') === item.value
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      disabled={busy || running}
+                      onClick={() => onSetContentLayout(item.value)}
+                      className={`rounded-lg border px-2 py-1 text-[10px] transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        active
+                          ? 'border-accent/60 bg-accent-soft/40 text-ink'
+                          : 'border-line bg-panel-soft text-ink-2 hover:border-accent/40'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  )
+                })}
+              </div>
+              <p className="text-[9px] leading-4 text-ink-3">
+                {draft.contentLayout === 'single'
+                  ? '只用单格：每条事实独立成整页单格，1 页 1 格。'
+                  : draft.contentLayout === 'double'
+                    ? '上下双格：每两条相邻事实配一页上下双格，事实总数为奇数时最后一页用整页单格。'
+                    : '跟随解析：严格按解析出的单/双格结构出图，不擅自改版式。'}
+                切换会重新整理内容卡计划，并清空样图确认与已生成内容图。
+              </p>
+            </div>
             <DetailSections sections={planSections} />
             {sampleImage ? (
               <LinkImageGrid
@@ -1112,7 +1158,8 @@ export const LinkInspector = memo(function LinkInspector({
               「继续生成剩余」只补当前勾选且未完成的卡片；「重新生成已选」重做封面样图和当前勾选且已生成/失败的内容卡片，未勾选与待生成卡片不动。
             </p>
             <p className="text-[9px] leading-4 text-ink-3">
-              金句卡按原文事实规划，单格整页/上下双格由模型按内容节奏分配；先确认样图，再生成剩余卡片。
+              金句卡按原文事实规划，内容卡版式可在样图节点选择：跟随解析 / 只用单格 /
+              上下双格；先确认样图，再生成剩余卡片。
             </p>
           </div>
         )
