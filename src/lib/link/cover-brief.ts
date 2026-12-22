@@ -3,7 +3,11 @@ import { AppError } from '../errors.ts'
 import { extractJson } from '../openai/extract-json.ts'
 import { stripAuthorLines } from './author-filter.ts'
 import {
+  charCount,
   extractHashtags,
+  formatMarkdownPublishBody,
+  formatXhsTagsLine,
+  LINK_COPY_MAX_CHARS,
   mergeXhsTags,
   normalizeXhsTags,
   splitTitleAndTags,
@@ -14,9 +18,18 @@ import type { LinkCoverBrief, LinkCoverLine, LinkCoverLineRole } from './types'
 
 const COVER_LINE_ROLES: LinkCoverLineRole[] = ['title', 'subtitle', 'series', 'badge', 'other']
 const MAX_COVER_LINES = 4
+const MAX_CAPTION_ITEMS = 4
 
 function readText(value: unknown, maxLength: number): string {
   return typeof value === 'string' ? value.trim().slice(0, maxLength) : ''
+}
+
+/** 模型偶尔自己加粗或加列表符号时去掉，排版统一由程序生成。 */
+function stripMarkdownWrapper(text: string): string {
+  return text
+    .replace(/^\*\*(.+)\*\*$/u, '$1')
+    .replace(/^\s*[-*+]\s+/u, '')
+    .trim()
 }
 
 function readRole(value: unknown): LinkCoverLineRole {
@@ -385,15 +398,15 @@ export function parseCoverBrief(raw: string): LinkCoverBrief {
   const coverLines = dedupeCoverLines(
     cleanEpisodeCountLines(scopeTitleCount(parseCoverLines(record.coverLines, coverLineTags))),
   )
-  const hookSplit = splitTitleAndTags(readText(record.hook, 200))
-  const hook = hookSplit.title
+  const hookSplit = splitTitleAndTags(readText(record.hook, 80))
+  const hook = stripMarkdownWrapper(hookSplit.title)
   const captionSplits = (Array.isArray(record.caption) ? record.caption : [])
-    .map((item) => splitTitleAndTags(readText(item, 200)))
+    .map((item) => splitTitleAndTags(readText(item, 120)))
     .filter((item) => item.title)
-    .slice(0, 4)
-  const caption = captionSplits.map((item) => item.title)
-  const ctaSplit = splitTitleAndTags(readText(record.cta, 200))
-  const cta = ctaSplit.title
+    .slice(0, MAX_CAPTION_ITEMS)
+  const caption = captionSplits.map((item) => stripMarkdownWrapper(item.title)).filter(Boolean)
+  const ctaSplit = splitTitleAndTags(readText(record.cta, 60))
+  const cta = stripMarkdownWrapper(ctaSplit.title)
   const tags = mergeXhsTags(
     normalizeTags(record.tags),
     titleTags,
@@ -407,12 +420,20 @@ export function parseCoverBrief(raw: string): LinkCoverBrief {
   if (coverLines.length === 0) missing.push('coverLines')
   if (!hook) missing.push('hook')
   if (caption.length === 0) missing.push('caption')
-  if (!cta) missing.push('cta')
   if (tags.length === 0) missing.push('tags')
   // 输出被截断时 extractJson 会修成半截 JSON，这里必须拦住并让 chatJson 提预算重试。
   // coverVisual 允许为空：确认封面时会回退到原封面的画面描述。
   if (missing.length > 0) {
     throw new AppError({ kind: 'validation', message: `封面建议不完整，缺少：${missing.join('、')}` })
+  }
+  const markdownParts = formatMarkdownPublishBody({ hook, paragraphs: caption, cta })
+  const publishBody = [...markdownParts, formatXhsTagsLine(tags)].filter(Boolean).join('\n\n')
+  const publishChars = charCount(publishBody)
+  if (publishChars > LINK_COPY_MAX_CHARS) {
+    throw new AppError({
+      kind: 'validation',
+      message: `发布正文 ${publishChars} 字，超过 ${LINK_COPY_MAX_CHARS} 字上限，请压缩标题、要点和标签`,
+    })
   }
   const modelCoverLine = stripEpisodeCountLabel(splitTitleAndTags(readText(record.coverLine, 60)).title)
   return {

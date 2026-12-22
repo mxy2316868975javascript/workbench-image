@@ -401,3 +401,30 @@ test('keeps the original episode-prefixed title and original cover subtitle when
     ['title:第4集 | 500个生活冷知识第四集。', 'subtitle:500 Life Trivia · Volume IV'],
   )
 })
+
+test('rejects publish body over 100 chars and allows empty cta', () => {
+  const base = {
+    titles: ['标题一'],
+    coverLines: [{ role: 'title', text: '标题一' }],
+    coverVisual: '画面',
+    hook: '开头',
+    cta: '结尾',
+    tags: ['冷知识'],
+  }
+  const ok = parseCoverBrief(
+    JSON.stringify({
+      ...base,
+      hook: '**开头**',
+      caption: ['- 要点一', '- 要点二', '- 要点三'],
+      cta: '',
+    }),
+  )
+  assert.equal(ok.hook, '开头')
+  assert.deepEqual(ok.caption, ['要点一', '要点二', '要点三'])
+  assert.equal(ok.cta, '')
+
+  assert.throws(
+    () => parseCoverBrief(JSON.stringify({ ...base, caption: ['字'.repeat(60), '字'.repeat(60)] })),
+    /发布正文.*超过 100 字上限/,
+  )
+})

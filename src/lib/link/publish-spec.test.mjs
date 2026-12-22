@@ -127,3 +127,32 @@ test('defaults to selecting the first 3 content cards within the 17-card deliver
   assert.equal(XHS_DEFAULT_CONTENT_CARDS, 3)
   assert.equal(XHS_CONTENT_CARD_MAX, 17)
 })
+
+test('formats generated markdown publish body with bold title and bullets', () => {
+  const publish = buildLinkPublish({
+    title: '标题',
+    hook: '一句话核心',
+    paragraphs: ['要点一', '要点二'],
+    cta: '看合集',
+    tags: ['冷知识', '科普'],
+    imageCount: 1,
+    markdown: true,
+  })
+  assert.equal(publish.body, '**一句话核心**\n\n- 要点一\n- 要点二\n\n看合集')
+  assert.equal(publish.bodyWithTags, `${publish.body}\n\n#冷知识 #科普`)
+  assert.equal(publish.counts.bodyWithTags, Array.from(publish.bodyWithTags).length)
+  assert.ok(!publish.warnings.some((item) => item.includes('超过 100 字目标')))
+})
+
+test('warns when generated markdown publish body exceeds 100 chars', () => {
+  const publish = buildLinkPublish({
+    title: '标题',
+    hook: '标'.repeat(50),
+    paragraphs: ['字'.repeat(60)],
+    tags: ['冷知识'],
+    imageCount: 1,
+    markdown: true,
+  })
+  assert.ok(publish.counts.bodyWithTags > 100)
+  assert.ok(publish.warnings.some((item) => item.includes('超过 100 字目标')))
+})

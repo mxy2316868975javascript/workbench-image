@@ -16,6 +16,9 @@ export const XHS_PUBLISH_SPEC = {
   outputSize: '1080x1440',
 }
 
+/** 链接拆解交付正文的字数目标：整段含话题和 Markdown 符号不超过 100 字。 */
+export const LINK_COPY_MAX_CHARS = 100
+
 /** 单篇封面固定占 1 张，因此最多可选 17 张内容卡片参与交付。 */
 export const XHS_CONTENT_CARD_MAX = XHS_PUBLISH_SPEC.imageMax - 1
 
@@ -51,6 +54,8 @@ export interface LinkPublishSource {
   imageCount?: number
   missingImages?: number
   extraWarnings?: string[]
+  /** 封面建议生成的正文按「加粗标题 + 要点列表」的 Markdown 排版 */
+  markdown?: boolean
 }
 
 export interface NormalizedTagsResult {
@@ -224,6 +229,22 @@ export function formatXhsTagsLine(tags: readonly string[]): string {
     .join(' ')
 }
 
+/** 生成正文的 Markdown 排版：加粗标题 + 要点列表 + 可选收尾。 */
+export function formatMarkdownPublishBody(input: {
+  hook?: string
+  paragraphs?: readonly string[]
+  cta?: string
+}): string[] {
+  const parts: string[] = []
+  const hook = input.hook?.trim()
+  if (hook) parts.push(`**${hook}**`)
+  const bullets = (input.paragraphs ?? []).map((item) => item.trim()).filter(Boolean)
+  if (bullets.length > 0) parts.push(bullets.map((item) => `- ${item}`).join('\n'))
+  const cta = input.cta?.trim()
+  if (cta) parts.push(cta)
+  return parts
+}
+
 function truncateChars(text: string, max: number): string {
   if (max <= 0) return ''
   const chars = Array.from(text)
@@ -310,7 +331,10 @@ export function buildLinkPublish(input: LinkPublishSource): LinkPublishPayload {
   const tags = cleaned.tags
   const tagsLine = tags.map((tag) => `#${tag}`).join(' ')
 
-  const leadParts = [cleaned.hook, ...cleaned.paragraphs].filter(Boolean)
+  const markdown = input.markdown === true
+  const leadParts = markdown
+    ? formatMarkdownPublishBody({ hook: cleaned.hook, paragraphs: cleaned.paragraphs })
+    : [cleaned.hook, ...cleaned.paragraphs].filter(Boolean)
   const cta = cleaned.cta
   let lead = joinBodyParts(leadParts)
   let body = joinBodyParts([lead, cta])
@@ -347,6 +371,10 @@ export function buildLinkPublish(input: LinkPublishSource): LinkPublishPayload {
       bodyWithTags = truncateChars(bodyWithTags, XHS_PUBLISH_SPEC.bodyMax)
       body = truncateChars(body, Math.min(charCount(body), XHS_PUBLISH_SPEC.bodyMax))
     }
+  }
+
+  if (markdown && charCount(bodyWithTags) > LINK_COPY_MAX_CHARS) {
+    warnings.push(`发布正文 ${charCount(bodyWithTags)} 字，超过 ${LINK_COPY_MAX_CHARS} 字目标，请精简标题、要点或标签`)
   }
 
   const imageCount = Math.max(0, Math.trunc(input.imageCount ?? 0))

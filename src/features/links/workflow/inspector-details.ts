@@ -11,7 +11,12 @@ import {
 import { isPlanComplete } from '../../../lib/link/plan-state.ts'
 import { buildDelivery } from '../../../lib/link/preview.ts'
 import { normalizeLinkUrl } from '../../../lib/link/project-key.ts'
-import { cleanLinkSource, normalizeXhsTags, stripHashtags } from '../../../lib/link/publish-spec.ts'
+import {
+  cleanLinkSource,
+  LINK_COPY_MAX_CHARS,
+  normalizeXhsTags,
+  stripHashtags,
+} from '../../../lib/link/publish-spec.ts'
 import type { LinkDraft, LinkHealth, LinkImagePlan, LinkSource } from '../../../lib/link/types.ts'
 import { platformLabel } from '../../../lib/link/types.ts'
 import {
@@ -748,7 +753,7 @@ export function buildDeliveryDetails(draft: LinkDraft): DetailSection[] {
       entry(undefined, [
         field('标题', delivery.publish.title || delivery.title),
         field('标题字数', `${delivery.publish.counts.title}/20`),
-        field('正文字数', `${delivery.publish.counts.bodyWithTags}/1000`),
+        field('正文字数', `${delivery.publish.counts.bodyWithTags}/${LINK_COPY_MAX_CHARS}`),
         field('话题标签', `${delivery.publish.counts.tags}/10`),
         field(
           '发布校验',

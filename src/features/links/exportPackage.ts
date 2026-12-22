@@ -82,7 +82,7 @@ async function createPackage(draft: LinkDraft): Promise<{ result: ExportLinkResu
   }
 
   entries.push({ path: 'publish/title.txt', data: delivery.publish.title })
-  entries.push({ path: 'publish/body.txt', data: delivery.publish.bodyWithTags })
+  entries.push({ path: 'publish/body.md', data: delivery.publish.bodyWithTags })
   entries.push({ path: 'publish/tags.txt', data: delivery.publish.tagsLine })
   entries.push({
     path: 'publish/publish.md',

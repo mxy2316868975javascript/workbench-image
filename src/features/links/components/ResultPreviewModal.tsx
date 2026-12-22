@@ -1,6 +1,7 @@
 import { Check, Copy } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useImageViewer } from '@/components/image-viewer'
+import { MarkdownText } from '@/components/MarkdownText'
 import { Button, EmptyState, Modal } from '@/components/ui'
 import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/cn'
@@ -8,6 +9,7 @@ import { formatDateOnly } from '@/lib/date-time'
 import { messageOf } from '@/lib/errors'
 import { isDeliverySelected } from '@/lib/link/plan-layout'
 import { buildDelivery, buildJsonFromDelivery, buildMarkdownFromDelivery } from '@/lib/link/preview'
+import { LINK_COPY_MAX_CHARS } from '@/lib/link/publish-spec'
 import type { LinkDraft } from '@/lib/link/types'
 import { useAppStore } from '@/store/appStore'
 import { downloadLinkPackage } from '../exportPackage'
@@ -222,7 +224,7 @@ export function ResultPreviewModal({ open, draft, images, generated, onClose }: 
           </Button>
           <span className="text-[10px] text-ink-3">
             {delivery.paragraphs.length} 段正文 · 标题 {delivery.publish.counts.title}/20 · 正文{' '}
-            {delivery.publish.counts.bodyWithTags}/1000 · 标签 {delivery.publish.counts.tags}/10 · 图片{' '}
+            {delivery.publish.counts.bodyWithTags}/{LINK_COPY_MAX_CHARS} · 标签 {delivery.publish.counts.tags}/10 · 图片{' '}
             {delivery.publish.counts.images}/18
           </span>
         </div>
@@ -283,15 +285,15 @@ export function ResultPreviewModal({ open, draft, images, generated, onClose }: 
                   <span
                     className={cn(
                       'text-[9px] tabular-nums',
-                      delivery.publish.counts.bodyWithTags > 1000 ? 'text-warn' : 'text-ink-3',
+                      delivery.publish.counts.bodyWithTags > LINK_COPY_MAX_CHARS ? 'text-warn' : 'text-ink-3',
                     )}
                   >
-                    {delivery.publish.counts.bodyWithTags}/1000 字
+                    {delivery.publish.counts.bodyWithTags}/{LINK_COPY_MAX_CHARS} 字
                   </span>
                 </div>
-                <p className="whitespace-pre-wrap rounded-md border border-line bg-panel px-2.5 py-2 text-[11px] leading-5 text-ink-2">
-                  {delivery.publish.bodyWithTags}
-                </p>
+                <div className="rounded-md border border-line bg-panel px-2.5 py-2">
+                  <MarkdownText text={delivery.publish.bodyWithTags} />
+                </div>
               </section>
             ) : null}
 

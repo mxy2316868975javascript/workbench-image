@@ -502,3 +502,48 @@ test('delivery only includes cards selected for delivery', () => {
   )
   assert.equal(delivery.publish.counts.images, 3)
 })
+
+test('generated cover brief publishes markdown body with bold title and bullets', () => {
+  const base = draft()
+  const withCover = {
+    ...base,
+    coverBrief: {
+      titles: ['候选标题'],
+      coverLine: '候选标题',
+      coverLines: [{ role: 'title', text: '候选标题', fromSource: false }],
+      coverVisual: '画面',
+      hook: '一句话核心',
+      caption: ['要点一', '要点二'],
+      cta: '看合集',
+      tags: ['冷知识', '科普'],
+      selectedTitle: 0,
+    },
+  }
+  const delivery = buildDelivery(withCover)
+  assert.equal(delivery.publish.body, '**一句话核心**\n\n- 要点一\n- 要点二\n\n看合集')
+  assert.equal(delivery.publish.bodyWithTags, '**一句话核心**\n\n- 要点一\n- 要点二\n\n看合集\n\n#冷知识 #科普')
+  assert.deepEqual(delivery.tags, ['冷知识', '科普'])
+  assert.ok(delivery.publish.counts.bodyWithTags <= 100)
+})
+
+test('generated markdown publish body ignores hashtags from source title and source tags', () => {
+  const base = draft()
+  base.source = { ...base.source, title: '原标题 #冷知识 #科普', tags: ['谐音梗'] }
+  const withCover = {
+    ...base,
+    coverBrief: {
+      titles: ['候选标题'],
+      coverLine: '候选标题',
+      coverLines: [{ role: 'title', text: '候选标题', fromSource: false }],
+      coverVisual: '画面',
+      hook: '一句话核心',
+      caption: ['要点一'],
+      cta: '',
+      tags: ['动物科普'],
+      selectedTitle: 0,
+    },
+  }
+  const delivery = buildDelivery(withCover)
+  assert.deepEqual(delivery.tags, ['动物科普'])
+  assert.equal(delivery.publish.bodyWithTags, '**一句话核心**\n\n- 要点一\n\n#动物科普')
+})
