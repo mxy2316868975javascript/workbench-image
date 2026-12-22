@@ -9,13 +9,14 @@ import { WorkflowInspectorSection } from '@/components/workflow/WorkflowInspecto
 import { formatDateTime } from '@/lib/date-time'
 import { coverPlanOf, isDeliverySelected, planRoleLabel } from '@/lib/link/plan-layout'
 import { isPlanComplete } from '@/lib/link/plan-state'
-import { XHS_CONTENT_CARD_MAX } from '@/lib/link/publish-spec'
+import { xhsContentCardMax } from '@/lib/link/publish-spec'
 import { LINK_STYLE_PRESETS, stylePresetOf } from '@/lib/link/style-presets'
 import type {
   GenerationConfig,
   LinkContentLayout,
   LinkCoverLayout,
   LinkCoverMode,
+  LinkDeliveryConfig,
   LinkDraft,
   LinkHealth,
   RoleReplaceConfig,
@@ -101,6 +102,7 @@ export interface LinkInspectorProps {
   onUpdateConfig: (patch: Partial<GenerationConfig>) => void
   onUpdateRoleReplace: (patch: Partial<RoleReplaceConfig>) => void
   onRunRoleReplace: () => void
+  onUpdateDeliveryConfig: (patch: Partial<LinkDeliveryConfig>) => void
   onPreview: () => void
   onNew: () => void
 }
@@ -144,6 +146,7 @@ export const LinkInspector = memo(function LinkInspector({
   onUpdateConfig,
   onUpdateRoleReplace,
   onRunRoleReplace,
+  onUpdateDeliveryConfig,
   onPreview,
   onNew,
 }: LinkInspectorProps) {
@@ -1016,6 +1019,7 @@ export const LinkInspector = memo(function LinkInspector({
         const sections = buildBatchDetails(draft)
         const selectedPages = currentPlans.filter((plan) => plan.role === 'page' && isDeliverySelected(plan))
         const selectedDeliveryCount = selectedPages.length
+        const contentCardMax = xhsContentCardMax(draft.deliveryConfig?.appendOutro === true)
         const selectedDoneCount = selectedPages.filter(isPlanComplete).length
         const singleReady = canGenerateSingleImage(draft)
         const imageGenerating = currentPlans.some((plan) => plan.status === 'generating')
@@ -1080,7 +1084,7 @@ export const LinkInspector = memo(function LinkInspector({
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
                   <p className="text-[10px] font-medium text-ink">
-                    卡片计划 · 交付已选 {selectedDeliveryCount}/{XHS_CONTENT_CARD_MAX}
+                    卡片计划 · 交付已选 {selectedDeliveryCount}/{contentCardMax}
                   </p>
                   {draft.noteContent ? (
                     <Button size="sm" variant="ghost" disabled={busy} onClick={() => void onRebuildCardPlans()}>
@@ -1089,7 +1093,7 @@ export const LinkInspector = memo(function LinkInspector({
                   ) : null}
                 </div>
                 <p className="text-[9px] leading-4 text-ink-3">
-                  封面固定参与交付；默认勾选前 3 张内容卡片，最多选 {XHS_CONTENT_CARD_MAX}{' '}
+                  封面固定参与交付；默认勾选前 3 张内容卡片，最多选 {contentCardMax}{' '}
                   张，批量生成、预览和导出只包含勾选的卡片。
                 </p>
                 {(draft.planVersion ?? 1) < 4 ? (
@@ -1126,7 +1130,7 @@ export const LinkInspector = memo(function LinkInspector({
                             ? '继续生成'
                             : '生成这张'
                     const checked = isDeliverySelected(plan)
-                    const atDeliveryLimit = !checked && selectedDeliveryCount >= XHS_CONTENT_CARD_MAX
+                    const atDeliveryLimit = !checked && selectedDeliveryCount >= contentCardMax
                     const disabledReason =
                       busy || imageGenerating
                         ? '当前任务运行中，先停止或等待完成'
@@ -1155,7 +1159,7 @@ export const LinkInspector = memo(function LinkInspector({
                                 busy
                                   ? '生成中，暂时不能调整勾选'
                                   : atDeliveryLimit
-                                    ? `最多勾选 ${XHS_CONTENT_CARD_MAX} 张内容卡片`
+                                    ? `最多勾选 ${contentCardMax} 张内容卡片`
                                     : undefined
                               }
                               onChange={(event) => onSetDeliverySelected(plan.index, event.target.checked)}
@@ -1286,13 +1290,16 @@ export const LinkInspector = memo(function LinkInspector({
       case 'preview': {
         const sections = buildDeliveryDetails(draft)
         const ready = deliveryState.ready
+        const appendOutro = draft.deliveryConfig?.appendOutro === true
         const title = ready
           ? '结果已经备好'
           : deliveryState.failed > 0
             ? `有 ${deliveryState.failed} 张生成失败`
             : deliveryState.generating > 0
               ? `还有 ${deliveryState.generating} 张正在生成`
-              : `还有 ${deliveryState.missing} 张未完成`
+              : deliveryState.missing > 0
+                ? `还有 ${deliveryState.missing} 张未完成`
+                : (deliveryState.reason ?? '暂不可导出')
         return (
           <div className="space-y-4">
             <div
@@ -1307,10 +1314,24 @@ export const LinkInspector = memo(function LinkInspector({
                 <p className="text-[12px] font-medium text-ink">{title}</p>
               </div>
               <p className="mt-1 text-[10px] leading-4 text-ink-3">
-                已选交付 {deliveryState.done}/{deliveryState.total} 张（含封面）。弹窗里可以查看图片、复制 Markdown /
-                JSON，并在全部已选图片完成后导出 ZIP。
+                已选交付 {deliveryState.done}/{deliveryState.total} 张（含封面
+                {appendOutro ? '，另加 1 张固定收尾图' : ''}
+                ）。弹窗里可以查看图片、复制 Markdown / JSON，并在全部已选图片完成后导出 ZIP。
               </p>
             </div>
+            <label className="flex items-start gap-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2 text-[10px] leading-4 text-ink-2">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={appendOutro}
+                disabled={busy}
+                onChange={(event) => onUpdateDeliveryConfig({ appendOutro: event.target.checked })}
+              />
+              <span>
+                <span className="block font-medium text-ink">附加固定收尾图</span>
+                开启后作为最后一张追加到交付图和导出包，计入 18 张上限；默认不启用。
+              </span>
+            </label>
             {draft.previewedAt ? (
               <p className="text-[9px] text-ink-3">上次打开：{formatDateTime(draft.previewedAt)}</p>
             ) : null}

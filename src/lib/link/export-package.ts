@@ -51,8 +51,10 @@ export function pickGenerated<T extends ImageRecordLike>(
 
 export interface ManifestImageFile {
   index: number
-  role: 'cover' | 'page'
+  role: 'cover' | 'page' | 'outro'
   file: string
+  /** 固定静态资源（如收尾图），不是模型生成图 */
+  fixed?: boolean
   layout?: string
   panelCount?: number
   sourceIndexes?: number[]

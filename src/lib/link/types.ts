@@ -77,6 +77,16 @@ export const DEFAULT_ROLE_REPLACE_CONFIG: RoleReplaceConfig = {
   prompt: '',
 }
 
+/** 交付配置：只影响交付/预览/导出，不参与生图计划和样图版本。 */
+export interface LinkDeliveryConfig {
+  /** 是否在交付图片最后追加一张固定收尾图；默认关闭 */
+  appendOutro: boolean
+}
+
+export const DEFAULT_DELIVERY_CONFIG: LinkDeliveryConfig = {
+  appendOutro: false,
+}
+
 export function roleReplaceReferenceIds(config: RoleReplaceConfig): string[] {
   return [...new Set(config.referenceImageIds.map((id) => id.trim()).filter(Boolean))].slice(0, 3)
 }
@@ -194,6 +204,8 @@ export interface LinkDraft {
   roleReplace: RoleReplaceConfig
   /** 替换完成时对应的内容/配置版本，变化后旧替换结果失效 */
   roleReplaceVersion: string
+  /** 交付层可选配置（固定收尾图等），不影响生成结果 */
+  deliveryConfig: LinkDeliveryConfig
   platform: LinkPlatform | null
   url: string
   source: LinkSource | null

@@ -69,6 +69,7 @@ export function LinksPage() {
   const updateGenerationConfig = useLinkWorkflow((state) => state.updateGenerationConfig)
   const updateRoleReplaceConfig = useLinkWorkflow((state) => state.updateRoleReplaceConfig)
   const runRoleReplace = useLinkWorkflow((state) => state.runRoleReplace)
+  const updateDeliveryConfig = useLinkWorkflow((state) => state.updateDeliveryConfig)
   const previewOpen = useLinkWorkflow((state) => state.previewOpen)
   const openPreview = useLinkWorkflow((state) => state.openPreview)
   const closePreview = useLinkWorkflow((state) => state.closePreview)
@@ -380,6 +381,7 @@ export function LinksPage() {
             onUpdateConfig={updateGenerationConfig}
             onUpdateRoleReplace={(patch) => void updateRoleReplaceConfig(patch)}
             onRunRoleReplace={() => void runRoleReplace()}
+            onUpdateDeliveryConfig={(patch) => updateDeliveryConfig(patch)}
             onPreview={() => void openPreview()}
             onNew={newDraft}
           />
@@ -395,6 +397,7 @@ export function LinksPage() {
         draft={draft}
         images={images}
         generated={generated}
+        onUpdateDeliveryConfig={(patch) => updateDeliveryConfig(patch)}
         onClose={closePreview}
       />
 

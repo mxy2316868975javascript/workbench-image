@@ -41,7 +41,7 @@ export const LinkWorkflowNode = memo(function LinkWorkflowNode({ data, selected 
       progress={node.progress}
       targetHandles={targetHandles}
       sourceHandles={sourceHandles}
-      className="w-[288px]"
+      className="w-[238px]"
     />
   )
 })

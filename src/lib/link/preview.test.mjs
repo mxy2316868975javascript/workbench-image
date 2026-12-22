@@ -547,3 +547,55 @@ test('generated markdown publish body ignores hashtags from source title and sou
   assert.deepEqual(delivery.tags, ['动物科普'])
   assert.equal(delivery.publish.bodyWithTags, '**一句话核心**\n\n- 要点一\n\n#动物科普')
 })
+
+test('outro image is appended last only when delivery config enables it', () => {
+  const base = draft()
+  const donePlans = base.imagePlan.map((plan) => ({ ...plan, status: 'done', imageId: 'img' }))
+  const without = buildDelivery({ ...base, imagePlan: donePlans })
+  assert.equal(
+    without.images.some((image) => image.role === 'outro'),
+    false,
+  )
+  assert.equal(without.publish.counts.images, 2)
+
+  const withOutro = buildDelivery(
+    { ...base, imagePlan: donePlans, deliveryConfig: { appendOutro: true } },
+    { outroFile: '03-outro.png' },
+  )
+  const last = withOutro.images.at(-1)
+  assert.equal(withOutro.images.length, 3)
+  assert.equal(last.role, 'outro')
+  assert.equal(last.index, null)
+  assert.equal(last.fixed, true)
+  assert.equal(last.label, '收尾图')
+  assert.equal(last.generated, '03-outro.png')
+  assert.equal(withOutro.publish.counts.images, 3)
+  assert.equal(withOutro.publish.errors.length, 0)
+  assert.equal(
+    withOutro.publish.warnings.some((item) => item.includes('未生成')),
+    false,
+  )
+
+  const defaultName = buildDelivery({ ...base, imagePlan: donePlans, deliveryConfig: { appendOutro: true } })
+  assert.equal(defaultName.images.at(-1).generated, 'outro.png')
+})
+
+test('outro counts toward the 18-image publish limit', () => {
+  const base = draft()
+  const cover = { ...base.imagePlan[0], status: 'done' }
+  const pages = Array.from({ length: 17 }, (_, index) => ({
+    ...base.imagePlan[1],
+    index: index + 1,
+    role: 'page',
+    sourceIndex: index,
+    status: 'done',
+    imageId: `img-${index}`,
+  }))
+  const withOutro = buildDelivery({
+    ...base,
+    imagePlan: [cover, ...pages],
+    deliveryConfig: { appendOutro: true },
+  })
+  assert.equal(withOutro.publish.counts.images, 19)
+  assert.ok(withOutro.publish.errors.some((error) => error.includes('18')))
+})

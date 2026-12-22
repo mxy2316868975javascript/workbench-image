@@ -11,6 +11,7 @@ import {
   XHS_CONTENT_CARD_MAX,
   XHS_DEFAULT_CONTENT_CARDS,
   XHS_PUBLISH_SPEC,
+  xhsContentCardMax,
   xhsImageFileName,
 } from './publish-spec.ts'
 
@@ -85,6 +86,7 @@ test('reports image limit errors and image filenames in order', () => {
   assert.equal(xhsImageFileName(0, 'cover', 'png'), '01-cover.png')
   assert.equal(xhsImageFileName(1, 'page', 'jpg'), '02-page-01.jpg')
   assert.equal(xhsImageFileName(2, 'page', 'webp'), '03-page-02.webp')
+  assert.equal(xhsImageFileName(3, 'outro', 'png'), '04-outro.png')
 })
 
 test('splits hashtags out of titles and moves them to publish body only once', () => {
@@ -126,6 +128,8 @@ test('supports full-width hashtags, adjacent hashtags and xhs topic markup', () 
 test('defaults to selecting the first 3 content cards within the 17-card delivery cap', () => {
   assert.equal(XHS_DEFAULT_CONTENT_CARDS, 3)
   assert.equal(XHS_CONTENT_CARD_MAX, 17)
+  assert.equal(xhsContentCardMax(false), 17)
+  assert.equal(xhsContentCardMax(true), 16)
 })
 
 test('formats generated markdown publish body with bold title and bullets', () => {

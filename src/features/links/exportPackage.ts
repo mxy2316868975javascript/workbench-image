@@ -3,6 +3,7 @@ import { listLinkImages } from '@/lib/db/linkImages'
 import type { LinkImageRecord } from '@/lib/db/types'
 import { AppError } from '@/lib/errors'
 import { buildManifest, extensionFor, packageFilename, pickGenerated } from '@/lib/link/export-package'
+import { outroEnabled, outroImageUrl } from '@/lib/link/outro'
 import { isDeliverySelected, sortPlansByOutputOrder } from '@/lib/link/plan-layout'
 import {
   buildDelivery,
@@ -63,6 +64,23 @@ async function createPackage(draft: LinkDraft): Promise<{ result: ExportLinkResu
       message: `小红书单篇最多 ${XHS_PUBLISH_SPEC.imageMax} 张图片，当前有 ${imageFiles.length} 张，请拆分成多篇`,
     })
   }
+  let tailFile: string | null = null
+  let tailBlob: Blob | null = null
+  if (outroEnabled(draft)) {
+    const total = imageFiles.length + 1
+    if (total > XHS_PUBLISH_SPEC.imageMax) {
+      throw new AppError({
+        kind: 'validation',
+        message: `小红书单篇最多 ${XHS_PUBLISH_SPEC.imageMax} 张图片，附加收尾图后当前有 ${total} 张，请取消 1 张内容卡片`,
+      })
+    }
+    tailFile = xhsImageFileName(imageFiles.length, 'outro', 'png')
+    const response = await fetch(outroImageUrl(import.meta.env.BASE_URL))
+    if (!response.ok) {
+      throw new AppError({ kind: 'network', message: '固定收尾图读取失败，请刷新后重试' })
+    }
+    tailBlob = await response.blob()
+  }
 
   const entries: ZipEntry[] = []
   for (const item of imageFiles) {
@@ -71,12 +89,22 @@ async function createPackage(draft: LinkDraft): Promise<{ result: ExportLinkResu
       data: new Uint8Array(await item.record.blob.arrayBuffer()),
     })
   }
+  if (tailFile && tailBlob) {
+    entries.push({
+      path: `images/${tailFile}`,
+      data: new Uint8Array(await tailBlob.arrayBuffer()),
+    })
+  }
 
   const exportedAt = Date.now()
   // buildDelivery 使用原始 plan.index 查图，生成文件名使用交付连续序号（01-cover、02-page-01...）。
   const deliveryIndexes = new Set(imageFiles.map((item) => item.planIndex))
   const generatedFiles = Object.fromEntries(imageFiles.map((item) => [item.planIndex, item.file]))
-  const delivery = buildDelivery(draft, { generatedIndexes: deliveryIndexes, generatedFiles })
+  const delivery = buildDelivery(draft, {
+    generatedIndexes: deliveryIndexes,
+    generatedFiles,
+    ...(tailFile ? { outroFile: tailFile } : {}),
+  })
   if (delivery.publish.errors.length > 0) {
     throw new AppError({ kind: 'validation', message: delivery.publish.errors.join('；') })
   }
@@ -97,7 +125,21 @@ async function createPackage(draft: LinkDraft): Promise<{ result: ExportLinkResu
     data: buildJsonFromDelivery(delivery),
   })
 
-  const imageNames = imageFiles.map((item) => item.file)
+  const imageNames = [...imageFiles.map((item) => item.file), ...(tailFile ? [tailFile] : [])]
+  const manifestImageFiles = [
+    ...imageFiles.map(({ index, planIndex, role, file }) => {
+      const deliveryImage = delivery.images.find((image) => image.index === planIndex)
+      return {
+        index,
+        role,
+        file,
+        ...(deliveryImage?.layout ? { layout: deliveryImage.layout } : {}),
+        ...(deliveryImage?.panels ? { panelCount: deliveryImage.panels.length, panels: deliveryImage.panels } : {}),
+        ...(deliveryImage?.sourceIndexes ? { sourceIndexes: deliveryImage.sourceIndexes } : {}),
+      }
+    }),
+    ...(tailFile ? [{ index: imageFiles.length, role: 'outro' as const, file: tailFile, fixed: true }] : []),
+  ]
   entries.push({
     path: 'manifest.json',
     data: JSON.stringify(
@@ -110,17 +152,7 @@ async function createPackage(draft: LinkDraft): Promise<{ result: ExportLinkResu
         coverLines: delivery.coverLines,
         images: imageNames,
         missing: picked.missing.map((index) => deliveryOrder.get(index) ?? index),
-        imageFiles: imageFiles.map(({ index, planIndex, role, file }) => {
-          const deliveryImage = delivery.images.find((image) => image.index === planIndex)
-          return {
-            index,
-            role,
-            file,
-            ...(deliveryImage?.layout ? { layout: deliveryImage.layout } : {}),
-            ...(deliveryImage?.panels ? { panelCount: deliveryImage.panels.length, panels: deliveryImage.panels } : {}),
-            ...(deliveryImage?.sourceIndexes ? { sourceIndexes: deliveryImage.sourceIndexes } : {}),
-          }
-        }),
+        imageFiles: manifestImageFiles,
         publish: {
           title: delivery.publish.title,
           bodyWithTags: delivery.publish.bodyWithTags,
@@ -139,7 +171,7 @@ async function createPackage(draft: LinkDraft): Promise<{ result: ExportLinkResu
     title: delivery.title || draft.source?.title || '',
     result: {
       blob: buildZip(entries),
-      exported: imageFiles.length,
+      exported: imageFiles.length + (tailFile ? 1 : 0),
       missing: picked.missing.map((index) => deliveryOrder.get(index) ?? index),
       exportedAt,
     },

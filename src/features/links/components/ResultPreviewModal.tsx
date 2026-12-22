@@ -7,10 +7,11 @@ import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/cn'
 import { formatDateOnly } from '@/lib/date-time'
 import { messageOf } from '@/lib/errors'
+import { OUTRO_IMAGE_LABEL, outroEnabled, outroImageUrl } from '@/lib/link/outro'
 import { isDeliverySelected } from '@/lib/link/plan-layout'
 import { buildDelivery, buildJsonFromDelivery, buildMarkdownFromDelivery } from '@/lib/link/preview'
-import { LINK_COPY_MAX_CHARS } from '@/lib/link/publish-spec'
-import type { LinkDraft } from '@/lib/link/types'
+import { LINK_COPY_MAX_CHARS, XHS_PUBLISH_SPEC } from '@/lib/link/publish-spec'
+import type { LinkDeliveryConfig, LinkDraft } from '@/lib/link/types'
 import { useAppStore } from '@/store/appStore'
 import { downloadLinkPackage } from '../exportPackage'
 import { deliveryExportState } from '../workflow/model'
@@ -54,10 +55,18 @@ export interface ResultPreviewModalProps {
   draft: LinkDraft
   images: string[]
   generated: Record<number, string>
+  onUpdateDeliveryConfig: (patch: Partial<LinkDeliveryConfig>) => void
   onClose: () => void
 }
 
-export function ResultPreviewModal({ open, draft, images, generated, onClose }: ResultPreviewModalProps) {
+export function ResultPreviewModal({
+  open,
+  draft,
+  images,
+  generated,
+  onUpdateDeliveryConfig,
+  onClose,
+}: ResultPreviewModalProps) {
   const [tab, setTab] = useState<Tab>('delivery')
   const [copied, setCopied] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -76,6 +85,8 @@ export function ResultPreviewModal({ open, draft, images, generated, onClose }: 
     [draft.imagePlan],
   )
   const generatedIndexes = useMemo(() => new Set(Object.keys(currentGenerated).map(Number)), [currentGenerated])
+  const appendOutro = outroEnabled(draft)
+  const outroSrc = outroImageUrl(import.meta.env.BASE_URL)
   const exportState = deliveryExportState(draft)
   const selectedGeneratedCount = currentPlans.filter((plan) => Boolean(currentGenerated[plan.index])).length
   const delivery = useMemo(() => buildDelivery(draft, { generatedIndexes }), [draft, generatedIndexes])
@@ -103,26 +114,35 @@ export function ResultPreviewModal({ open, draft, images, generated, onClose }: 
     [currentPlans, draft.source?.imageUrls, images],
   )
 
-  const generatedItems = useMemo(
-    () =>
-      currentPlans
-        .map((plan): LinkImageItem | null => {
-          const src = currentGenerated[plan.index]
-          const label = previewGeneratedLabel(plan)
-          const deliveryImage = delivery.images.find((item) => item.index === plan.index)
-          return src
-            ? {
-                id: `preview-generated-${plan.index}`,
-                src,
-                label,
-                alt: label,
-                downloadName: deliveryImage?.generated ?? `generated-${plan.index + 1}.png`,
-              }
-            : null
-        })
-        .filter((item): item is LinkImageItem => item !== null),
-    [currentPlans, currentGenerated, delivery.images],
-  )
+  const generatedItems = useMemo(() => {
+    const items = currentPlans
+      .map((plan): LinkImageItem | null => {
+        const src = currentGenerated[plan.index]
+        const label = previewGeneratedLabel(plan)
+        const deliveryImage = delivery.images.find((item) => item.index === plan.index)
+        return src
+          ? {
+              id: `preview-generated-${plan.index}`,
+              src,
+              label,
+              alt: label,
+              downloadName: deliveryImage?.generated ?? `generated-${plan.index + 1}.png`,
+            }
+          : null
+      })
+      .filter((item): item is LinkImageItem => item !== null)
+    if (appendOutro) {
+      const deliveryImage = delivery.images.find((item) => item.role === 'outro')
+      items.push({
+        id: 'preview-generated-outro',
+        src: outroSrc,
+        label: OUTRO_IMAGE_LABEL,
+        alt: OUTRO_IMAGE_LABEL,
+        downloadName: deliveryImage?.generated ?? 'outro.png',
+      })
+    }
+    return items
+  }, [appendOutro, currentPlans, currentGenerated, delivery.images, outroSrc])
 
   const openSource = (planIndex: number) => {
     const target = sourceItems.findIndex((item) => item.id === `preview-source-${planIndex}`)
@@ -131,6 +151,11 @@ export function ResultPreviewModal({ open, draft, images, generated, onClose }: 
 
   const openGenerated = (planIndex: number) => {
     const target = generatedItems.findIndex((item) => item.id === `preview-generated-${planIndex}`)
+    if (target >= 0) viewer.open(generatedItems, target, { allowDownload: true })
+  }
+
+  const openOutro = () => {
+    const target = generatedItems.findIndex((item) => item.id === 'preview-generated-outro')
     if (target >= 0) viewer.open(generatedItems, target, { allowDownload: true })
   }
 
@@ -222,10 +247,19 @@ export function ResultPreviewModal({ open, draft, images, generated, onClose }: 
           >
             导出 ZIP
           </Button>
+          <label className="flex items-center gap-1.5 text-[10px] text-ink-2">
+            <input
+              type="checkbox"
+              checked={appendOutro}
+              disabled={exporting}
+              onChange={(event) => onUpdateDeliveryConfig({ appendOutro: event.target.checked })}
+            />
+            附加收尾图
+          </label>
           <span className="text-[10px] text-ink-3">
             {delivery.paragraphs.length} 段正文 · 标题 {delivery.publish.counts.title}/20 · 正文{' '}
             {delivery.publish.counts.bodyWithTags}/{LINK_COPY_MAX_CHARS} · 标签 {delivery.publish.counts.tags}/10 · 图片{' '}
-            {delivery.publish.counts.images}/18
+            {delivery.publish.counts.images}/{XHS_PUBLISH_SPEC.imageMax}
           </span>
         </div>
 
@@ -378,6 +412,7 @@ export function ResultPreviewModal({ open, draft, images, generated, onClose }: 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[10px] text-ink-3">
                 已生成 {selectedGeneratedCount} / {currentPlans.length} 张（含封面）
+                {appendOutro ? ' + 1 张固定收尾图' : ''}
                 {!exportState.ready && exportState.reason ? ` · ${exportState.reason}` : ''}
               </span>
             </div>
@@ -457,6 +492,25 @@ export function ResultPreviewModal({ open, draft, images, generated, onClose }: 
                     </div>
                   )
                 })}
+                {appendOutro ? (
+                  <div className="rounded-lg border border-line bg-subtle/20 p-2">
+                    <figure>
+                      <button type="button" className="block w-full cursor-zoom-in" onClick={openOutro}>
+                        <img src={outroSrc} alt={OUTRO_IMAGE_LABEL} className="w-full rounded-md object-contain" />
+                      </button>
+                      <figcaption className="mt-1 flex items-center justify-between text-[9px] text-ink-3">
+                        <span>{OUTRO_IMAGE_LABEL}（固定）</span>
+                        <a
+                          href={outroSrc}
+                          download={delivery.images.find((item) => item.role === 'outro')?.generated ?? 'outro.png'}
+                          className="text-accent hover:underline"
+                        >
+                          下载
+                        </a>
+                      </figcaption>
+                    </figure>
+                  </div>
+                ) : null}
               </div>
             )}
           </div>

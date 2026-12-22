@@ -704,3 +704,34 @@ test('旧草稿补默认角色替换配置并清洗非法字段', () => {
   assert.equal(cleaned.draft.roleReplace.prompt.length, 4_000)
   assert.equal(cleaned.draft.roleReplaceVersion, 'rr1-x')
 })
+
+test('旧草稿补默认交付配置，开启收尾图时内容卡片上限收紧到 16 张', () => {
+  const legacy = sanitizeLinkProject({ id: 'p-o1', draft: { id: 'p-o1' } })
+  assert.ok(legacy)
+  assert.deepEqual(legacy.draft.deliveryConfig, { appendOutro: false })
+
+  const imagePlan = Array.from({ length: 17 }, (_, index) => ({
+    index: index + 1,
+    role: 'page',
+    sourceIndex: index,
+    illustration: '画面',
+    textLines: ['标题'],
+    imageId: null,
+    status: 'idle',
+    deliverySelected: true,
+  }))
+  const withOutro = sanitizeLinkProject({
+    id: 'p-o2',
+    draft: {
+      id: 'p-o2',
+      planVersion: 4,
+      imagePlan,
+      deliveryConfig: { appendOutro: true },
+    },
+  })
+  assert.ok(withOutro)
+  assert.equal(withOutro.draft.deliveryConfig.appendOutro, true)
+  const selected = withOutro.draft.imagePlan.filter((plan) => plan.deliverySelected !== false)
+  assert.equal(selected.length, 16)
+  assert.ok(withOutro.draft.warnings.some((warning) => warning.includes('16')))
+})

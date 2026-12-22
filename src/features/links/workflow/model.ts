@@ -17,9 +17,10 @@ import {
 import type { WorkflowStage } from '../../../components/workflow/WorkflowStage.ts'
 import type { WorkflowStatusKey } from '../../../components/workflow/WorkflowStatus.ts'
 import { coverTitleOf } from '../../../lib/link/cover-brief.ts'
+import { outroEnabled } from '../../../lib/link/outro.ts'
 import { coverPlanOf, isDeliverySelected } from '../../../lib/link/plan-layout.ts'
 import { isPlanComplete } from '../../../lib/link/plan-state.ts'
-import { XHS_CONTENT_CARD_MAX } from '../../../lib/link/publish-spec.ts'
+import { XHS_PUBLISH_SPEC, xhsContentCardMax } from '../../../lib/link/publish-spec.ts'
 import type { LinkDraft, LinkImagePlan } from '../../../lib/link/types.ts'
 import { isRoleReplaceReady, platformLabel } from '../../../lib/link/types.ts'
 import { computeSampleVersion, roleReplaceVersionOf } from '../../../lib/link/version.ts'
@@ -402,6 +403,9 @@ export function deliveryExportState(draft: LinkDraft): DeliveryExportState {
   else if (progress.generating > 0) reason = `还有 ${progress.generating} 张正在生成`
   else if (progress.failed > 0) reason = `有 ${progress.failed} 张生成失败`
   else if (!progress.complete) reason = `还有 ${progress.missing} 张未生成`
+  else if (outroEnabled(draft) && progress.total + 1 > XHS_PUBLISH_SPEC.imageMax) {
+    reason = `小红书单篇最多 ${XHS_PUBLISH_SPEC.imageMax} 张图片，附加收尾图后请取消 1 张内容卡片`
+  }
   return { ...progress, ready: reason === null, reason }
 }
 
@@ -421,8 +425,9 @@ export function batchReadiness(draft: LinkDraft): { ready: boolean; reason: stri
       targets: [],
     }
   }
-  if (deliveryPagePlans(draft).length > XHS_CONTENT_CARD_MAX) {
-    return { ready: false, reason: `已选内容卡片超过 ${XHS_CONTENT_CARD_MAX} 张上限`, targets: [] }
+  const contentCardMax = xhsContentCardMax(outroEnabled(draft))
+  if (deliveryPagePlans(draft).length > contentCardMax) {
+    return { ready: false, reason: `已选内容卡片超过 ${contentCardMax} 张上限`, targets: [] }
   }
   if (targets.length === 0) return { ready: false, reason: '没有待继续生成的内容卡片', targets: [] }
   return { ready: true, reason: null, targets }
@@ -633,14 +638,15 @@ function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
     }
     case 'preview': {
       const progress = deliveryProgress(draft)
+      const outroSuffix = outroEnabled(draft) ? ' · 含收尾图' : ''
       if (!progress.complete) {
-        if (progress.failed > 0) return `有 ${progress.failed} 张生成失败`
-        if (progress.generating > 0) return `${progress.done}/${progress.total} 张 · 生成中`
-        return `${progress.done}/${progress.total} 张 · 还有 ${progress.missing} 张未完成`
+        if (progress.failed > 0) return `有 ${progress.failed} 张生成失败${outroSuffix}`
+        if (progress.generating > 0) return `${progress.done}/${progress.total} 张 · 生成中${outroSuffix}`
+        return `${progress.done}/${progress.total} 张 · 还有 ${progress.missing} 张未完成${outroSuffix}`
       }
-      if (draft.previewedAt) return '已打开预览'
-      if (replaceMode) return '替换结果已就绪，打开预览'
-      return isConfirmed(draft) ? '结果已就绪，打开预览' : '等待确认'
+      if (draft.previewedAt) return `已打开预览${outroSuffix}`
+      if (replaceMode) return `替换结果已就绪，打开预览${outroSuffix}`
+      return isConfirmed(draft) ? `结果已就绪，打开预览${outroSuffix}` : '等待确认'
     }
   }
 }

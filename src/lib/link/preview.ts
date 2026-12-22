@@ -1,6 +1,7 @@
 /** 链接拆解交付物：派生标题、正文段落、标签、图片和摘要。 */
 import { formatDateTime } from '../date-time.ts'
 import { coverTitleOf } from './cover-brief.ts'
+import { OUTRO_DEFAULT_FILE, OUTRO_IMAGE_LABEL, outroEnabled } from './outro.ts'
 import { isCardStructure, quoteCardLayoutLabel } from './page-structure.ts'
 import { isDeliverySelected, planSourceIndexes } from './plan-layout.ts'
 import {
@@ -24,8 +25,10 @@ export interface LinkDeliveryPanel {
 }
 
 export interface LinkDeliveryImage {
-  index: number
-  role: LinkImageRole
+  index: number | null
+  role: LinkImageRole | 'outro'
+  /** 固定资源（如收尾图），不参与生成进度和缺图统计 */
+  fixed?: boolean
   /** 输出页 layout（金句整页 / 金句上下双格 / 旧版上下双格等） */
   layout?: string
   /** 主要来源下标（取第一格来源；合成封面/无来源为 null） */
@@ -72,6 +75,8 @@ export interface DeliveryOptions {
   generatedIndexes?: Set<number>
   /** 实际导出文件名（index → 文件名），让 Markdown/JSON 与 ZIP 内文件名一致 */
   generatedFiles?: Record<number, string>
+  /** 固定收尾图在导出包里的文件名 */
+  outroFile?: string
 }
 
 function deliveryLabel(plan: LinkImagePlan): string {
@@ -169,7 +174,7 @@ function finalizePublish(
     cta: cleaned.cta,
     tags,
     imageCount: images.length,
-    missingImages: images.filter((image) => !image.generated).length,
+    missingImages: images.filter((image) => !image.generated && !image.fixed).length,
     extraWarnings: [...extraWarnings, ...cleaned.warnings],
     markdown,
   })
@@ -210,6 +215,18 @@ export function buildDelivery(draft: LinkDraft, options: DeliveryOptions = {}): 
     : segments.length > 0
       ? segments
       : captionParagraphs
+  const deliveryImagesList = deliveryImages(images, plan, options.generatedIndexes, options.generatedFiles)
+  if (outroEnabled(draft)) {
+    deliveryImagesList.push({
+      index: null,
+      role: 'outro',
+      fixed: true,
+      sourceIndex: null,
+      label: OUTRO_IMAGE_LABEL,
+      sourceUrl: '',
+      generated: options.outroFile ?? OUTRO_DEFAULT_FILE,
+    })
+  }
   return finalizePublish(
     draft,
     {
@@ -226,7 +243,7 @@ export function buildDelivery(draft: LinkDraft, options: DeliveryOptions = {}): 
       tags: coverBrief?.tags.length ? coverBrief.tags : (source?.tags ?? []),
       summary: draft.analysis?.summary ?? '',
       insights: draft.analysis?.insights ?? [],
-      images: deliveryImages(images, plan, options.generatedIndexes, options.generatedFiles),
+      images: deliveryImagesList,
       warnings: draft.warnings,
     },
     { markdown: Boolean(coverBrief?.caption.length) },

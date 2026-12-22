@@ -48,6 +48,7 @@ import {
 } from '@/lib/link/generate'
 import { applyImageSignature, findSignatureMentions } from '@/lib/link/image-signature'
 import { analyzeLinkText, isLinkLlmConfigured } from '@/lib/link/llm'
+import { outroEnabled } from '@/lib/link/outro'
 import { coverStructureOf, isCardStructure, isQuoteCardStructure, quoteCardPanelCount } from '@/lib/link/page-structure'
 import {
   coverPlanOf,
@@ -72,15 +73,16 @@ import {
 import {
   cleanLinkSource,
   stripHashtags,
-  XHS_CONTENT_CARD_MAX,
   XHS_DEFAULT_CONTENT_CARDS,
   XHS_PUBLISH_SPEC,
+  xhsContentCardMax,
 } from '@/lib/link/publish-spec'
 import { generateRoleReplaceImage } from '@/lib/link/role-replace'
 import { buildRoleReplacePlans, effectiveRoleReplacePrompt } from '@/lib/link/role-replace-prompt'
 import {
   DEFAULT_CONTENT_LAYOUT,
   DEFAULT_COVER_LAYOUT,
+  DEFAULT_DELIVERY_CONFIG,
   DEFAULT_GENERATION_CONFIG,
   DEFAULT_ROLE_REPLACE_CONFIG,
   type GenerationConfig,
@@ -89,6 +91,7 @@ import {
   type LinkCoverDetection,
   type LinkCoverLayout,
   type LinkCoverMode,
+  type LinkDeliveryConfig,
   type LinkDraft,
   type LinkHealth,
   type LinkImagePlan,
@@ -501,6 +504,7 @@ export function createEmptyLinkDraft(): LinkDraft {
     generationConfig: { ...DEFAULT_GENERATION_CONFIG },
     roleReplace: { ...DEFAULT_ROLE_REPLACE_CONFIG },
     roleReplaceVersion: '',
+    deliveryConfig: { ...DEFAULT_DELIVERY_CONFIG },
     platform: null,
     url: '',
     source: null,
@@ -692,6 +696,8 @@ export interface LinkWorkflowState {
   updateGenerationConfig: (patch: Partial<GenerationConfig>) => void
   /** 修改角色替换开关/角色卡/参考图/提示词，并清理旧替换结果 */
   updateRoleReplaceConfig: (patch: Partial<RoleReplaceConfig>) => void
+  /** 修改交付层配置（固定收尾图等），不影响已生成图片 */
+  updateDeliveryConfig: (patch: Partial<LinkDeliveryConfig>) => void
   /** 按原帖图片逐张执行角色替换 */
   runRoleReplace: () => Promise<LinkBatchRunResult>
   generateSample: () => Promise<void>
@@ -1635,6 +1641,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         projectName: current.projectName,
         generationConfig: { ...current.generationConfig },
         roleReplace: { ...current.roleReplace },
+        deliveryConfig: { ...current.deliveryConfig },
         coverLayout: current.coverLayout,
         platform: parsed.platform,
         url: parsed.url || current.url,
@@ -3208,9 +3215,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       if (target?.role !== 'page') return
       if (isDeliverySelected(target) === selected) return
       const selectedCount = pagePlansOf(current.imagePlan).filter(isDeliverySelected).length
-      if (selected && selectedCount >= XHS_CONTENT_CARD_MAX) {
+      const contentCardMax = xhsContentCardMax(outroEnabled(current))
+      if (selected && selectedCount >= contentCardMax) {
         set({
-          error: `小红书单篇最多交付 ${XHS_CONTENT_CARD_MAX} 张内容卡片（加 1 张封面共 ${XHS_CONTENT_CARD_MAX + 1} 张），请先取消其他卡片`,
+          error: `小红书单篇最多交付 ${contentCardMax} 张内容卡片（${outroEnabled(current) ? '封面和收尾图占 2 张' : '加 1 张封面'}共 ${contentCardMax + (outroEnabled(current) ? 2 : 1)} 张），请先取消其他卡片`,
         })
         return
       }
@@ -3450,6 +3458,37 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       }))
       await deleteLinkImagesByKinds(current.id, ['sample', 'generated'])
       schedulePersist()
+    },
+
+    updateDeliveryConfig: (patch) => {
+      const current = get().draft
+      const prev = current.deliveryConfig ?? DEFAULT_DELIVERY_CONFIG
+      const next: LinkDeliveryConfig = { ...prev, ...patch }
+      if (next.appendOutro === prev.appendOutro) return
+      if (next.appendOutro) {
+        const selectedPages = current.imagePlan.filter(
+          (plan) => plan.role === 'page' && isDeliverySelected(plan),
+        ).length
+        const contentCardMax = xhsContentCardMax(true)
+        if (selectedPages > contentCardMax) {
+          set({
+            error: `附加收尾图后最多交付 ${contentCardMax} 张内容卡片，请先取消 ${selectedPages - contentCardMax} 张内容卡片`,
+          })
+          return
+        }
+      }
+      set((state) => ({
+        draft: {
+          ...state.draft,
+          deliveryConfig: next,
+          previewedAt: '',
+          updatedAt: nowIso(),
+        },
+        run: { ...state.run, preview: undefined },
+        statusMessage: next.appendOutro ? '已开启固定收尾图，将作为最后一张追加到交付图' : '已关闭固定收尾图',
+        error: null,
+      }))
+      void persistDraft()
     },
 
     runRoleReplace: async () => {
@@ -4041,8 +4080,9 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       }
       const allPlans = plansFor(current)
       const selectedPages = pagePlansOf(allPlans).filter(isDeliverySelected)
-      if (selectedPages.length > XHS_CONTENT_CARD_MAX) {
-        set({ error: `小红书单篇最多交付 ${XHS_CONTENT_CARD_MAX} 张内容卡片，请先取消部分勾选` })
+      const contentCardMax = xhsContentCardMax(outroEnabled(current))
+      if (selectedPages.length > contentCardMax) {
+        set({ error: `小红书单篇最多交付 ${contentCardMax} 张内容卡片，请先取消部分勾选` })
         return empty()
       }
       const requestedIndexes = options?.planIndexes ? new Set(options.planIndexes) : null

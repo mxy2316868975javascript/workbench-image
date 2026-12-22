@@ -51,7 +51,7 @@ test('changed visual fields replace only that node and preserve measured size', 
   })
   const entries = [toCanvasNodeEntry(link), toCanvasNodeEntry(analyze)]
   const initial = syncFlowNodes([], entries, 'link')
-  initial[1] = { ...initial[1], measured: { width: 288, height: 140 } }
+  initial[1] = { ...initial[1], measured: { width: 238, height: 140 } }
   const updatedEntries = [
     entries[0],
     toCanvasNodeEntry({ ...analyze, status: 'running', progress: { done: 1, total: 3 } }),
@@ -60,7 +60,7 @@ test('changed visual fields replace only that node and preserve measured size', 
   assert.notEqual(next, initial)
   assert.equal(next[0], initial[0])
   assert.notEqual(next[1], initial[1])
-  assert.deepEqual(next[1].measured, { width: 288, height: 140 })
+  assert.deepEqual(next[1].measured, { width: 238, height: 140 })
   assert.equal(next[1].data.node.progress.done, 1)
 })
 

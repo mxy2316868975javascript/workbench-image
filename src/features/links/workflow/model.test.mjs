@@ -997,6 +997,27 @@ test('delivery progress and export gate count cover plus selected pages only', (
   assert.equal(deliveryProgress(allSelectedDone).total, 5)
 })
 
+test('outro does not change progress but counts toward the 18-image export cap', () => {
+  const ready = resumableDraft()
+  const cover = { ...ready.imagePlan[0], status: 'done', imageId: 'cover-img' }
+  const pages = Array.from({ length: 17 }, (_, index) => ({
+    ...ready.imagePlan[1],
+    index: index + 1,
+    role: 'page',
+    sourceIndex: index,
+    status: 'done',
+    imageId: `page-${index}`,
+    deliverySelected: true,
+  }))
+  const withOutro = { ...ready, imagePlan: [cover, ...pages], deliveryConfig: { appendOutro: true } }
+  const withoutOutro = { ...withOutro, deliveryConfig: { appendOutro: false } }
+  assert.equal(deliveryProgress(withOutro).total, 18)
+  assert.equal(deliveryExportState(withoutOutro).ready, true)
+  const blocked = deliveryExportState(withOutro)
+  assert.equal(blocked.ready, false)
+  assert.match(blocked.reason ?? '', /18|取消/)
+})
+
 test('node status surfaces sample and batch failures and honors stopped plans', () => {
   const ready = resumableDraft()
   const failedSample = {

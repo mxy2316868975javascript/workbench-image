@@ -22,6 +22,11 @@ export const LINK_COPY_MAX_CHARS = 100
 /** 单篇封面固定占 1 张，因此最多可选 17 张内容卡片参与交付。 */
 export const XHS_CONTENT_CARD_MAX = XHS_PUBLISH_SPEC.imageMax - 1
 
+/** 附加固定收尾图时，内容卡片上限再减 1 张（封面 + 收尾图占 2 张）。 */
+export function xhsContentCardMax(appendOutro: boolean): number {
+  return XHS_CONTENT_CARD_MAX - (appendOutro ? 1 : 0)
+}
+
 /** 新计划默认只勾选前 3 张内容卡片参与交付，先快速看效果；用户可在批量节点勾选更多。 */
 export const XHS_DEFAULT_CONTENT_CARDS = 3
 
@@ -411,9 +416,10 @@ export function isXhsOutputSize(size: string | undefined): boolean {
 }
 
 /** 输出包里的图片顺序名：01-cover、02-page-01、03-page-02…… */
-export function xhsImageFileName(index: number, role: 'cover' | 'page', extension: string): string {
+export function xhsImageFileName(index: number, role: 'cover' | 'page' | 'outro', extension: string): string {
   const position = String(index + 1).padStart(2, '0')
   if (role === 'cover') return `${position}-cover.${extension}`
+  if (role === 'outro') return `${position}-outro.${extension}`
   const page = String(Math.max(0, index - 1) + 1).padStart(2, '0')
   return `${position}-page-${page}.${extension}`
 }

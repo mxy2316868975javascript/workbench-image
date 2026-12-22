@@ -76,3 +76,27 @@ test('picks extra cover plus all content pages in output slot order', () => {
   )
   assert.deepEqual(result.missing, [3])
 })
+
+test('manifest can include a fixed outro image as the last file', () => {
+  const manifest = buildManifest({
+    title: '标题',
+    author: '作者',
+    platform: 'xhs',
+    url: 'https://example.com',
+    images: ['01-cover.png', '02-page-01.png', '03-outro.png'],
+    missing: [],
+    imageFiles: [
+      { index: 0, role: 'cover', file: '01-cover.png' },
+      { index: 1, role: 'page', file: '02-page-01.png' },
+      { index: 2, role: 'outro', file: '03-outro.png', fixed: true },
+    ],
+    exportedAt: Date.parse('2026-12-12T01:00:00.000Z'),
+  })
+  assert.deepEqual(manifest.images, ['01-cover.png', '02-page-01.png', '03-outro.png'])
+  assert.deepEqual(manifest.imageFiles?.at(-1), {
+    index: 2,
+    role: 'outro',
+    file: '03-outro.png',
+    fixed: true,
+  })
+})

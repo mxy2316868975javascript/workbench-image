@@ -13,10 +13,11 @@ import {
   mergeXhsTags,
   splitTitleAndTags,
   stripHashtags,
-  XHS_CONTENT_CARD_MAX,
+  xhsContentCardMax,
 } from '../link/publish-spec.ts'
 import type { TextVerifyResult } from '../link/text-compare.ts'
 import {
+  DEFAULT_DELIVERY_CONFIG,
   DEFAULT_GENERATION_CONFIG,
   DEFAULT_ROLE_REPLACE_CONFIG,
   type GenerationConfig,
@@ -28,6 +29,7 @@ import {
   type LinkCoverLine,
   type LinkCoverLineRole,
   type LinkCoverMode,
+  type LinkDeliveryConfig,
   type LinkDraft,
   type LinkImagePlan,
   type LinkImageRole,
@@ -267,6 +269,13 @@ function sanitizeRoleReplace(value: unknown): RoleReplaceConfig {
   }
 }
 
+function sanitizeDeliveryConfig(value: unknown): LinkDeliveryConfig {
+  if (!isRecord(value)) return { ...DEFAULT_DELIVERY_CONFIG }
+  return {
+    appendOutro: value.appendOutro === true,
+  }
+}
+
 function sanitizeCoverLines(value: unknown, tagsOut: string[] = []): LinkCoverLine[] {
   if (!Array.isArray(value)) return []
   const roles: LinkCoverLineRole[] = ['title', 'subtitle', 'series', 'badge', 'other']
@@ -458,15 +467,17 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
           }
         })
       : preparedPlans
+  const deliveryConfig = sanitizeDeliveryConfig(value.deliveryConfig)
+  const contentCardMax = xhsContentCardMax(deliveryConfig.appendOutro)
   let selectedPageCount = 0
   const cappedPlan = imagePlan.map((plan) => {
     if (plan.role !== 'page' || plan.deliverySelected === false) return plan
     selectedPageCount += 1
-    if (selectedPageCount <= XHS_CONTENT_CARD_MAX) return plan
+    if (selectedPageCount <= contentCardMax) return plan
     return { ...plan, deliverySelected: false }
   })
-  if (selectedPageCount > XHS_CONTENT_CARD_MAX) {
-    warnings.unshift(`已选内容卡片超过 ${XHS_CONTENT_CARD_MAX} 张上限，已自动取消多出的勾选`)
+  if (selectedPageCount > contentCardMax) {
+    warnings.unshift(`已选内容卡片超过 ${contentCardMax} 张上限，已自动取消多出的勾选`)
   }
   const invalidateSample = legacyImageSpec || resetCoverOutput
   return {
@@ -475,6 +486,7 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
     generationConfig: sanitizeGenerationConfig(value.generationConfig),
     roleReplace: sanitizeRoleReplace(value.roleReplace),
     roleReplaceVersion: readString(value.roleReplaceVersion),
+    deliveryConfig,
     platform,
     url: readString(value.url),
     source,
