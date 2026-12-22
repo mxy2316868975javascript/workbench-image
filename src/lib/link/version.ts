@@ -6,6 +6,7 @@ import type {
   LinkCoverLayout,
   LinkDraft,
   LinkImagePlan,
+  RoleReplaceConfig,
 } from './types'
 
 /** 轻量 FNV-1a，用来给生成配置和计划做版本号。 */
@@ -84,5 +85,22 @@ export function coverVersionOf(brief: LinkCoverBrief | null, coverLayout: LinkCo
     tags: brief.tags,
     selectedTitle: brief.selectedTitle,
     coverLayout,
+  })}`
+}
+
+/** 角色替换版本：内容、配置或原图列表变化后，旧的替换结果失效。 */
+export function roleReplaceVersionOf(input: {
+  contentVersion: string
+  config: RoleReplaceConfig
+  imageUrls: string[]
+}): string {
+  if (!input.config.enabled) return ''
+  return `rr1-${configHash({
+    contentVersion: input.contentVersion,
+    enabled: input.config.enabled,
+    characterId: input.config.characterId,
+    referenceImageIds: input.config.referenceImageIds,
+    prompt: input.config.prompt,
+    imageUrls: input.imageUrls,
   })}`
 }

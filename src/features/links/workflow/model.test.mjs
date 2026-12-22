@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { computeSampleVersion } from '../../../lib/link/version.ts'
+import { computeSampleVersion, roleReplaceVersionOf } from '../../../lib/link/version.ts'
 import {
   batchReadiness,
   canContinueGeneration,
@@ -15,11 +15,13 @@ import {
   hasValidSampleConfirmation,
   isConfirmed,
   isPreviewed,
+  isRoleReplaceComplete,
   LINK_EDGES,
   LINK_NODE_IDS,
   needsCoverOcr,
   nextAutoLinkStep,
   nextLinkStep,
+  previewDisabledFor,
   selectedGenerationTargets,
   unfinishedDeliveryTargets,
 } from './model.ts'
@@ -406,9 +408,9 @@ test('batch completes when every plan is generated', () => {
   assert.equal(view(done, 'batch').status, 'success')
 })
 
-test('workflow keeps 10 chinese-only nodes in one chain', () => {
-  assert.equal(LINK_NODE_IDS.length, 10)
-  assert.deepEqual(LINK_NODE_IDS.slice(7), ['sample', 'batch', 'preview'])
+test('workflow keeps 11 chinese-only nodes in one chain', () => {
+  assert.equal(LINK_NODE_IDS.length, 11)
+  assert.deepEqual(LINK_NODE_IDS.slice(5), ['replace', 'analyze', 'cover', 'sample', 'batch', 'preview'])
 })
 
 test('analyze flows through the merged confirmation node', () => {
@@ -425,7 +427,8 @@ test('workflow has one chinese chain with no english forks', () => {
     'login->content',
     'content->clean',
     'clean->vision',
-    'vision->analyze',
+    'vision->replace',
+    'replace->analyze',
     'analyze->cover',
     'cover->sample',
     'sample->batch',
@@ -433,6 +436,82 @@ test('workflow has one chinese chain with no english forks', () => {
   ])
   assert.equal(LINK_EDGES.filter((item) => item.source === 'cover').length, 1)
   assert.equal(LINK_EDGES.filter((item) => item.target === 'batch').length, 1)
+})
+
+test('role replace disabled keeps the original chain untouched', () => {
+  const base = draft({
+    source: source(),
+    noteContent: noteContent(),
+    roleReplace: { enabled: false, characterId: null, referenceImageIds: [], prompt: '' },
+  })
+  const nodes = deriveLinkNodes({ draft: base, run: {} })
+  assert.equal(view(nodes, 'replace').status, 'skipped')
+  assert.equal(view(nodes, 'analyze').status, 'ready')
+  assert.equal(view(nodes, 'preview').status, 'idle')
+})
+
+test('role replace enabled runs vision -> replace -> preview and skips card generation', () => {
+  const config = { enabled: true, characterId: 'char-1', referenceImageIds: ['ref-1'], prompt: '' }
+  const sourceData = source()
+  const plans = [
+    {
+      index: 0,
+      role: 'cover',
+      sourceIndex: 0,
+      sourceUrl: sourceData.imageUrls[0],
+      illustration: '',
+      textLines: [],
+      imageId: 'img-1',
+      status: 'done',
+    },
+    {
+      index: 1,
+      role: 'page',
+      sourceIndex: 1,
+      sourceUrl: 'https://example.com/2.webp',
+      illustration: '',
+      textLines: [],
+      imageId: 'img-2',
+      status: 'done',
+    },
+  ]
+  const withSource = draft({
+    source: { ...sourceData, imageUrls: ['https://example.com/1.webp', 'https://example.com/2.webp'] },
+    noteContent: noteContent(),
+    roleReplace: config,
+  })
+  assert.deepEqual(nextLinkStep(withSource), { kind: 'action', action: 'replace', node: 'replace' })
+  const nodes = deriveLinkNodes({ draft: withSource, run: {} })
+  assert.equal(view(nodes, 'replace').status, 'ready')
+  assert.equal(view(nodes, 'analyze').status, 'skipped')
+  assert.equal(view(nodes, 'cover').status, 'skipped')
+  assert.equal(view(nodes, 'sample').status, 'skipped')
+  assert.equal(view(nodes, 'batch').status, 'skipped')
+  assert.equal(view(nodes, 'preview').status, 'idle')
+
+  const version = roleReplaceVersionOf({
+    contentVersion: withSource.contentVersion,
+    config,
+    imageUrls: withSource.source.imageUrls,
+  })
+  const done = draft({ ...withSource, imagePlan: plans, roleReplaceVersion: version })
+  assert.equal(isRoleReplaceComplete(done), true)
+  assert.equal(nextLinkStep(done).kind, 'wait')
+  assert.equal(nextLinkStep(done).node, 'preview')
+  assert.equal(previewDisabledFor(done), false)
+  assert.equal(view(deriveLinkNodes({ draft: done, run: {} }), 'preview').status, 'ready')
+})
+
+test('role replace waits for character reference before running', () => {
+  const base = draft({
+    source: source(),
+    noteContent: noteContent(),
+    roleReplace: { enabled: true, characterId: null, referenceImageIds: [], prompt: '' },
+  })
+  const step = nextLinkStep(base)
+  assert.equal(step.kind, 'wait')
+  assert.equal(step.node, 'replace')
+  assert.equal(previewDisabledFor(base), true)
 })
 
 test('sample image only follows the cover plan role', () => {

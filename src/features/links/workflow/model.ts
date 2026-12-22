@@ -9,6 +9,7 @@ import {
   Link2,
   LogIn,
   type LucideIcon,
+  Replace,
   ScanText,
   Sparkles,
   UserCheck,
@@ -20,8 +21,8 @@ import { coverPlanOf, isDeliverySelected } from '../../../lib/link/plan-layout.t
 import { isPlanComplete } from '../../../lib/link/plan-state.ts'
 import { XHS_CONTENT_CARD_MAX } from '../../../lib/link/publish-spec.ts'
 import type { LinkDraft, LinkImagePlan } from '../../../lib/link/types.ts'
-import { platformLabel } from '../../../lib/link/types.ts'
-import { computeSampleVersion } from '../../../lib/link/version.ts'
+import { isRoleReplaceReady, platformLabel } from '../../../lib/link/types.ts'
+import { computeSampleVersion, roleReplaceVersionOf } from '../../../lib/link/version.ts'
 
 export const LINK_NODE_IDS = [
   'link',
@@ -29,6 +30,7 @@ export const LINK_NODE_IDS = [
   'content',
   'clean',
   'vision',
+  'replace',
   'analyze',
   'cover',
   'sample',
@@ -120,59 +122,70 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     handles: { target: 'right', source: 'left' },
     substeps: [sub('ocr', '逐图识别'), sub('structure', '整理文案'), sub('plan', '整理画面')],
   },
+  replace: {
+    id: 'replace',
+    index: 6,
+    title: '角色替换',
+    hint: '可选：把原帖人物替换成角色 IP',
+    stage: 'generate',
+    icon: Replace,
+    position: { x: 0, y: 180 },
+    handles: { target: 'right', source: 'bottom' },
+    substeps: [sub('ref', '准备角色参考'), sub('generate', '逐张替换')],
+  },
   analyze: {
     id: 'analyze',
-    index: 6,
+    index: 7,
     title: '内容拆解',
     hint: '规则摘要 + 模型洞察',
     stage: 'analyze',
     icon: Sparkles,
-    position: { x: 0, y: 180 },
-    handles: { target: 'right', source: 'bottom' },
+    position: { x: 0, y: 360 },
+    handles: { target: 'top', source: 'right' },
     substeps: [sub('rules', '规则分析'), sub('llm', '模型洞察')],
   },
   cover: {
     id: 'cover',
-    index: 7,
+    index: 8,
     title: '封面文案',
     hint: '默认沿用原标题，可停止后修改',
     stage: 'generate',
     icon: UserCheck,
-    position: { x: 0, y: 360 },
-    handles: { target: 'top', source: 'right' },
+    position: { x: 360, y: 360 },
+    handles: { target: 'left', source: 'right' },
     substeps: [sub('ocr', '识别封面'), sub('brief', '生成文案'), sub('select', '选择标题'), sub('confirm', '确认文案')],
   },
   sample: {
     id: 'sample',
-    index: 8,
+    index: 9,
     title: '样图',
     hint: '自动生成并检查，可停止后确认',
     stage: 'generate',
     icon: ImagePlus,
-    position: { x: 360, y: 360 },
-    handles: { target: 'left', source: 'right' },
+    position: { x: 720, y: 360 },
+    handles: { target: 'left', source: 'bottom' },
     substeps: [sub('plan', '整理画面'), sub('generate', '生成样图'), sub('confirm', '确认样图')],
   },
   batch: {
     id: 'batch',
-    index: 9,
+    index: 10,
     title: '批量生成',
     hint: '按金句卡逐张生成',
     stage: 'generate',
     icon: Images,
-    position: { x: 720, y: 360 },
-    handles: { target: 'left', source: 'bottom' },
+    position: { x: 720, y: 540 },
+    handles: { target: 'top', source: 'left' },
     substeps: [sub('generate', '逐张生成')],
   },
   preview: {
     id: 'preview',
-    index: 10,
+    index: 11,
     title: '结果预览',
     hint: '自动打开预览，可复制或导出',
     stage: 'deliver',
     icon: Eye,
     position: { x: 360, y: 540 },
-    handles: { target: 'top', source: null },
+    handles: { target: 'right', source: null },
     substeps: [sub('open', '打开预览'), sub('copy', '复制结果')],
   },
 }
@@ -201,7 +214,8 @@ export const LINK_EDGES: LinkEdgeDefinition[] = [
   edge('login', 'content'),
   edge('content', 'clean'),
   edge('clean', 'vision'),
-  edge('vision', 'analyze'),
+  edge('vision', 'replace'),
+  edge('replace', 'analyze'),
   edge('analyze', 'cover'),
   edge('cover', 'sample'),
   edge('sample', 'batch'),
@@ -258,6 +272,30 @@ export function isConfirmed(draft: LinkDraft): boolean {
 
 export function isPreviewed(draft: LinkDraft): boolean {
   return Boolean(draft.previewedAt)
+}
+
+/** 角色替换模式：启用后跳过内容拆解/封面/样图/批量生成，直接交付替换后的原帖图。 */
+export function isRoleReplaceMode(draft: LinkDraft): boolean {
+  return draft.roleReplace?.enabled === true
+}
+
+export function isRoleReplaceComplete(draft: LinkDraft): boolean {
+  if (!isRoleReplaceMode(draft) || !draft.source) return false
+  const imageUrls = draft.source.imageUrls
+  if (imageUrls.length === 0 || draft.imagePlan.length !== imageUrls.length) return false
+  const expected = roleReplaceVersionOf({
+    contentVersion: draft.contentVersion,
+    config: draft.roleReplace,
+    imageUrls,
+  })
+  if (!expected || draft.roleReplaceVersion !== expected) return false
+  return draft.imagePlan.every(
+    (plan, index) =>
+      plan.index === index &&
+      plan.sourceIndex === index &&
+      plan.role === (index === 0 ? 'cover' : 'page') &&
+      isPlanComplete(plan),
+  )
 }
 
 export function hasStaleAnalysis(draft: LinkDraft): boolean {
@@ -413,6 +451,14 @@ export function canRunNode(id: LinkNodeId, draft: LinkDraft): boolean {
       return Boolean(draft.source)
     case 'vision':
       return Boolean(draft.source && draft.source.imageUrls.length > 0)
+    case 'replace':
+      return Boolean(
+        draft.roleReplace &&
+          isRoleReplaceReady(draft.roleReplace) &&
+          draft.source &&
+          draft.source.imageUrls.length > 0 &&
+          draft.noteContent,
+      )
     case 'analyze':
       return Boolean(draft.noteContent || draft.source)
     case 'cover':
@@ -422,11 +468,12 @@ export function canRunNode(id: LinkNodeId, draft: LinkDraft): boolean {
     case 'batch':
       return hasValidSampleConfirmation(draft)
     case 'preview':
+      if (isRoleReplaceMode(draft)) return isRoleReplaceComplete(draft)
       return Boolean(draft.analysis) && isConfirmed(draft) && !hasStaleAnalysis(draft)
   }
 }
 
-export type LinkNextAction = 'vision' | 'analyze' | 'cover' | 'sample' | 'batch'
+export type LinkNextAction = 'vision' | 'analyze' | 'cover' | 'sample' | 'batch' | 'replace'
 
 export type LinkNextStep =
   | { kind: 'action'; action: LinkNextAction; node: LinkNodeId }
@@ -446,6 +493,21 @@ export function nextLinkStep(draft: LinkDraft): LinkNextStep {
     return draft.source.imageUrls.length > 0
       ? { kind: 'action', action: 'vision', node: 'vision' }
       : { kind: 'action', action: 'analyze', node: 'analyze' }
+  }
+  if (isRoleReplaceMode(draft)) {
+    if (!isRoleReplaceReady(draft.roleReplace)) {
+      return { kind: 'wait', node: 'replace', message: '先选择角色卡和参考图，再开始替换' }
+    }
+    if (!isRoleReplaceComplete(draft)) {
+      if (draft.imagePlan.some((plan) => plan.status === 'error')) {
+        return { kind: 'wait', node: 'replace', message: '有图片替换失败，检查后重试' }
+      }
+      return { kind: 'action', action: 'replace', node: 'replace' }
+    }
+    if (!isPreviewed(draft)) {
+      return { kind: 'wait', node: 'preview', message: '替换完成，打开预览' }
+    }
+    return { kind: 'done' }
   }
   if (!draft.analysis || hasStaleAnalysis(draft)) {
     return { kind: 'action', action: 'analyze', node: 'analyze' }
@@ -496,6 +558,8 @@ function hasDoneData(id: LinkNodeId, draft: LinkDraft): boolean {
       return Boolean(draft.source)
     case 'vision':
       return Boolean(draft.noteContent)
+    case 'replace':
+      return isRoleReplaceComplete(draft)
     case 'analyze':
       return Boolean(draft.analysis)
     case 'cover':
@@ -511,6 +575,7 @@ function hasDoneData(id: LinkNodeId, draft: LinkDraft): boolean {
 
 function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
   const source = draft.source
+  const replaceMode = isRoleReplaceMode(draft)
   switch (id) {
     case 'link':
       if (!draft.url) return '粘贴链接开始'
@@ -526,11 +591,22 @@ function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
     case 'vision':
       if (!draft.noteContent) return '等待解析'
       return `${draft.noteContent.images.length} 张图 · ${draft.noteContent.segments.length} 段文案`
+    case 'replace': {
+      if (!replaceMode) return '未启用'
+      if (!isRoleReplaceReady(draft.roleReplace)) return '选择角色卡和参考图'
+      if (isRoleReplaceComplete(draft)) return `已替换 ${draft.imagePlan.length} 张`
+      const done = draft.imagePlan.filter((plan) => isPlanComplete(plan)).length
+      const total = draft.imagePlan.length || (source?.imageUrls.length ?? 0)
+      if (draft.imagePlan.some((plan) => plan.status === 'error')) return `已替换 ${done}/${total} 张 · 有失败`
+      return done > 0 ? `已替换 ${done}/${total} 张` : '等待替换'
+    }
     case 'analyze': {
+      if (replaceMode) return '角色替换模式已跳过'
       if (!draft.analysis) return '等待分析'
       return `${draft.analysis.insights.length} 条观察`
     }
     case 'cover': {
+      if (replaceMode) return '角色替换模式已跳过'
       const brief = draft.coverBrief
       if (hasStaleAnalysis(draft)) return '分析已过期，重新分析'
       if (!brief) return draft.analysis ? '等待生成标题' : '等待分析'
@@ -540,12 +616,14 @@ function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
       return title ? `已确认：${title.slice(0, 16)}` : '已确认：沿用原标题'
     }
     case 'sample': {
+      if (replaceMode) return '角色替换模式已跳过'
       if (!hasSampleImage(draft)) {
         return coverPlanOf(draft.imagePlan)?.status === 'error' ? '样图生成失败，请重试' : '等待生成'
       }
       return hasValidSampleConfirmation(draft) ? '已确认样图' : '等待确认'
     }
     case 'batch': {
+      if (replaceMode) return '角色替换模式已跳过'
       const generation = generationProgress(draft)
       const selected = deliveryPagePlans(draft)
       const failed = selected.filter((plan) => plan.status === 'error').length
@@ -561,6 +639,7 @@ function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
         return `${progress.done}/${progress.total} 张 · 还有 ${progress.missing} 张未完成`
       }
       if (draft.previewedAt) return '已打开预览'
+      if (replaceMode) return '替换结果已就绪，打开预览'
       return isConfirmed(draft) ? '结果已就绪，打开预览' : '等待确认'
     }
   }
@@ -572,10 +651,24 @@ function nodeStatus(id: LinkNodeId, draft: LinkDraft, run: LinkNodeRun | undefin
   if (run?.status === 'error') return 'error'
   if (run?.status === 'aborted') return canRunNode(id, draft) ? 'ready' : 'idle'
 
+  const replaceMode = isRoleReplaceMode(draft)
+  if (replaceMode && (id === 'analyze' || id === 'cover' || id === 'sample' || id === 'batch')) return 'skipped'
+  if (!replaceMode && id === 'replace') return 'skipped'
+
   const done = hasDoneData(id, draft)
   const stale = hasStaleAnalysis(draft)
 
+  if (id === 'replace') {
+    if (isRoleReplaceComplete(draft)) return 'success'
+    if (draft.imagePlan.some((plan) => plan.status === 'error')) return 'error'
+    return canRunNode(id, draft) ? 'ready' : 'idle'
+  }
   if (id === 'preview') {
+    if (replaceMode) {
+      const complete = isRoleReplaceComplete(draft)
+      if (draft.previewedAt) return complete ? 'success' : 'warning'
+      return complete ? 'ready' : 'idle'
+    }
     const progress = deliveryProgress(draft)
     if (draft.previewedAt) return stale ? 'warning' : progress.complete ? 'success' : 'ready'
     return canRunNode(id, draft) ? 'ready' : 'idle'
@@ -637,6 +730,10 @@ function substepStatus(
 
 function nodeError(id: LinkNodeId, draft: LinkDraft, run: LinkNodeRun | undefined): string | null {
   if (run?.status === 'error') return run.error ?? '运行失败'
+  if (id === 'replace') {
+    const failed = draft.imagePlan.filter((plan) => plan.status === 'error')
+    if (failed.length > 0) return failed.find((plan) => plan.error)?.error ?? `有 ${failed.length} 张图片替换失败`
+  }
   if (id === 'sample') {
     const cover = coverPlanOf(draft.imagePlan)
     if (cover?.status === 'error' && !hasSampleImage(draft)) return cover.error ?? '样图生成失败，请重新生成'
@@ -687,6 +784,7 @@ export function defaultSelectedNodeId(nodes: LinkNodeView[]): LinkNodeId {
 
 /** 预览按钮是否应禁用，供 LinksPage 和 inspector preview 节点共享。 */
 export function previewDisabledFor(draft: LinkDraft): boolean {
+  if (isRoleReplaceMode(draft)) return !isRoleReplaceComplete(draft)
   return !isConfirmed(draft) || hasStaleAnalysis(draft)
 }
 

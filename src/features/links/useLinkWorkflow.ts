@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { getCharacterImage, listCharacters } from '@/lib/characters'
 import { upsertLinkHistory } from '@/lib/db/linkHistory'
 import {
   deleteLegacyEnglishLinkImages,
@@ -75,11 +76,15 @@ import {
   XHS_DEFAULT_CONTENT_CARDS,
   XHS_PUBLISH_SPEC,
 } from '@/lib/link/publish-spec'
+import { generateRoleReplaceImage } from '@/lib/link/role-replace'
+import { buildRoleReplacePlans, effectiveRoleReplacePrompt } from '@/lib/link/role-replace-prompt'
 import {
   DEFAULT_CONTENT_LAYOUT,
   DEFAULT_COVER_LAYOUT,
   DEFAULT_GENERATION_CONFIG,
+  DEFAULT_ROLE_REPLACE_CONFIG,
   type GenerationConfig,
+  isRoleReplaceReady,
   type LinkContentLayout,
   type LinkCoverDetection,
   type LinkCoverLayout,
@@ -90,6 +95,8 @@ import {
   type LinkJobResult,
   type LinkJobSnapshot,
   type LinkSource,
+  type RoleReplaceConfig,
+  roleReplaceReferenceIds,
 } from '@/lib/link/types'
 import { parseLinkInput } from '@/lib/link/url'
 import { findUnexpectedText, type TextVerifyResult, verifyImageText } from '@/lib/link/verify'
@@ -98,6 +105,7 @@ import {
   computeSampleVersion,
   coverVersionOf,
   isSampleVersionStale,
+  roleReplaceVersionOf,
   sampleVersionOf,
 } from '@/lib/link/version'
 import { parseLinkCoverImage, runLinkVision } from '@/lib/link/vision'
@@ -114,6 +122,8 @@ import {
   hasValidSampleConfirmation,
   isConfirmed,
   isCoverConfirmed,
+  isRoleReplaceComplete,
+  isRoleReplaceMode,
   type LinkNodeId,
   type LinkNodeRun,
   type LinkNodeRunStatus,
@@ -461,7 +471,7 @@ async function migrateCoverDraft(raw: LinkDraft): Promise<{
  * 刷新清洗后样图版本哈希变化，导致重生成/批量误报“样图与当前配置不一致”。
  */
 function normalizeCoverPlanStructures(draft: LinkDraft): LinkDraft {
-  if (!isCoverConfirmed(draft)) return draft
+  if (isRoleReplaceMode(draft) || !isCoverConfirmed(draft)) return draft
   const legacy = !isQuoteCardDraft(draft)
   let changed = false
   const imagePlan = draft.imagePlan.map((plan) => {
@@ -489,6 +499,8 @@ export function createEmptyLinkDraft(): LinkDraft {
     id: crypto.randomUUID(),
     projectName: '',
     generationConfig: { ...DEFAULT_GENERATION_CONFIG },
+    roleReplace: { ...DEFAULT_ROLE_REPLACE_CONFIG },
+    roleReplaceVersion: '',
     platform: null,
     url: '',
     source: null,
@@ -583,6 +595,7 @@ interface ActiveImageTask {
 /** 每张图独立的任务控制器：同一张图同时只跑一个任务，不同图互不影响。 */
 const activeImageTasks = new Map<number, ActiveImageTask>()
 let batchRunController: AbortController | null = null
+let roleReplaceController: AbortController | null = null
 
 function withoutKey<T>(record: Record<number, T>, index: number): Record<number, T> {
   const next = { ...record }
@@ -677,6 +690,10 @@ export interface LinkWorkflowState {
   confirmCover: () => void
   confirmAnalysis: () => Promise<void>
   updateGenerationConfig: (patch: Partial<GenerationConfig>) => void
+  /** 修改角色替换开关/角色卡/参考图/提示词，并清理旧替换结果 */
+  updateRoleReplaceConfig: (patch: Partial<RoleReplaceConfig>) => void
+  /** 按原帖图片逐张执行角色替换 */
+  runRoleReplace: () => Promise<LinkBatchRunResult>
   generateSample: () => Promise<void>
   confirmSample: () => void
   runBatch: (options?: LinkBatchRunOptions) => Promise<LinkBatchRunResult>
@@ -1426,6 +1443,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       draft.analysisVersion,
       draft.coverVersion,
       draft.sampleVersion,
+      draft.roleReplaceVersion,
       draft.confirmedVersion,
       draft.confirmedCoverVersion,
       draft.confirmedSampleVersion,
@@ -1450,7 +1468,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         if (get().error) return
         if (get().restoring) return
         if (get().pipelineRunning || get().runningZh) return
-        if (current.noteContent && (current.planVersion ?? 1) < 4) {
+        if (current.noteContent && (current.planVersion ?? 1) < 4 && !isRoleReplaceMode(current)) {
           await get().rebuildCardPlans()
           if (get().error) return
           continue
@@ -1503,6 +1521,9 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             break
           case 'batch':
             await get().runBatch()
+            break
+          case 'replace':
+            await get().runRoleReplace()
             break
           case 'preview':
             await get().openPreview()
@@ -1613,6 +1634,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         id: current.id,
         projectName: current.projectName,
         generationConfig: { ...current.generationConfig },
+        roleReplace: { ...current.roleReplace },
         coverLayout: current.coverLayout,
         platform: parsed.platform,
         url: parsed.url || current.url,
@@ -1714,6 +1736,8 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       if (jobId) void cancelLinkJob(jobId)
       batchRunController?.abort()
       batchRunController = null
+      roleReplaceController?.abort()
+      roleReplaceController = null
       for (const task of activeImageTasks.values()) task.controller.abort()
       set((state) => {
         const run: LinkRunMap = { ...state.run }
@@ -1810,6 +1834,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       }
       if (id === 'batch') {
         void get().continueRun()
+        return
+      }
+      if (id === 'replace') {
+        void get().runRoleReplace()
         return
       }
       if (id === 'preview') {
@@ -2075,6 +2103,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         if (!isCurrentRun(epoch, draftId)) return
         const content = stripNoteContent(result.content)
         const warnings = [...result.warnings]
+        const replaceMode = isRoleReplaceMode(current)
         let cardDrafts: FactCardDraft[] = []
         let planError: string | null = null
         let coverDetection: LinkCoverDetection = {
@@ -2083,61 +2112,63 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           reason: '封面自动判断失败，已按保护内容页处理',
           contentVersion: current.contentVersion,
         }
-        set((state) => ({
-          run: {
-            ...state.run,
-            vision: runEntry('running', 'plan', {
-              startedAt: state.run.vision?.startedAt ?? Date.now(),
-            }),
-          },
-          statusMessage: '整理画面计划与封面判断',
-        }))
-        try {
-          const source = current.source
-          const planProgress = createProgressThrottle<ChatJsonProgress>((progress) => {
-            set((state) => ({
-              run: {
-                ...state.run,
-                vision: runEntry('running', 'plan', {
-                  detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
-                  startedAt: state.run.vision?.startedAt ?? Date.now(),
-                }),
-              },
-              statusMessage: `整理画面 · 已接收 ${progress.contentChars} 字`,
-            }))
-          })
-          const detected = await classifyCoverMode({
-            source,
-            images: result.images,
-            signal,
-          })
-          if (detected.warning) warnings.push(detected.warning)
-          coverDetection = {
-            mode: detected.mode,
-            source: 'auto',
-            reason: detected.reason,
-            ...(detected.confidence > 0 ? { confidence: detected.confidence } : {}),
-            contentVersion: current.contentVersion,
-          }
-          try {
-            cardDrafts = await withProgress(planProgress, () =>
-              buildFactCards({
-                source,
-                noteContent: content,
-                authorTerms: result.authorTerms,
-                excludeImageIndexes: detected.mode === 'first-image-cover' ? [0] : [],
-                contentLayout: contentLayoutOf(current),
-                signal,
-                onProgress: planProgress.push,
+        if (!replaceMode) {
+          set((state) => ({
+            run: {
+              ...state.run,
+              vision: runEntry('running', 'plan', {
+                startedAt: state.run.vision?.startedAt ?? Date.now(),
               }),
-            )
-          } catch (cardError) {
-            if (isAbort(cardError) || signal.aborted) throw cardError
-            planError = messageOf(cardError)
+            },
+            statusMessage: '整理画面计划与封面判断',
+          }))
+          try {
+            const source = current.source
+            const planProgress = createProgressThrottle<ChatJsonProgress>((progress) => {
+              set((state) => ({
+                run: {
+                  ...state.run,
+                  vision: runEntry('running', 'plan', {
+                    detail: `已接收 ${progress.contentChars} 字 · ${formatSeconds(progress.elapsedMs)}`,
+                    startedAt: state.run.vision?.startedAt ?? Date.now(),
+                  }),
+                },
+                statusMessage: `整理画面 · 已接收 ${progress.contentChars} 字`,
+              }))
+            })
+            const detected = await classifyCoverMode({
+              source,
+              images: result.images,
+              signal,
+            })
+            if (detected.warning) warnings.push(detected.warning)
+            coverDetection = {
+              mode: detected.mode,
+              source: 'auto',
+              reason: detected.reason,
+              ...(detected.confidence > 0 ? { confidence: detected.confidence } : {}),
+              contentVersion: current.contentVersion,
+            }
+            try {
+              cardDrafts = await withProgress(planProgress, () =>
+                buildFactCards({
+                  source,
+                  noteContent: content,
+                  authorTerms: result.authorTerms,
+                  excludeImageIndexes: detected.mode === 'first-image-cover' ? [0] : [],
+                  contentLayout: contentLayoutOf(current),
+                  signal,
+                  onProgress: planProgress.push,
+                }),
+              )
+            } catch (cardError) {
+              if (isAbort(cardError) || signal.aborted) throw cardError
+              planError = messageOf(cardError)
+            }
+          } catch (error) {
+            if (isAbort(error) || signal.aborted) throw error
+            planError = `画面计划整理失败：${messageOf(error)}`
           }
-        } catch (error) {
-          if (isAbort(error) || signal.aborted) throw error
-          planError = `画面计划整理失败：${messageOf(error)}`
         }
         if (!isCurrentRun(epoch, draftId)) return
         const mode = coverDetection.mode
@@ -2163,10 +2194,11 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             coverVersion: '',
             confirmedCoverVersion: '',
             coverSource: null,
-            coverDetection,
+            coverDetection: replaceMode ? (state.draft.coverDetection ?? coverDetection) : coverDetection,
             planVersion: 4,
             noteVisionVersion: state.draft.contentVersion,
             imagePlan: plans,
+            roleReplaceVersion: '',
             previewedAt: '',
             sampleVersion: '',
             confirmedSampleVersion: '',
@@ -2190,7 +2222,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         }))
         await deleteLinkImagesByKinds(draftId, ['sample', 'generated'])
         await persistDraft()
-        if (!planError) await get().runAnalyze()
+        if (!planError && !replaceMode) await get().runAnalyze()
       } catch (error) {
         if (isAbort(error)) {
           set((state) => ({
@@ -3347,6 +3379,347 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       schedulePersist()
     },
 
+    updateRoleReplaceConfig: async (patch) => {
+      const current = get().draft
+      const prev = current.roleReplace ?? DEFAULT_ROLE_REPLACE_CONFIG
+      const next: RoleReplaceConfig = { ...prev, ...patch }
+      const normalized: RoleReplaceConfig = {
+        enabled: next.enabled === true,
+        characterId: next.characterId || null,
+        referenceImageIds: [...new Set(next.referenceImageIds ?? [])].slice(0, 3),
+        prompt: (next.prompt ?? '').slice(0, 4_000),
+      }
+      if (
+        normalized.enabled === prev.enabled &&
+        normalized.characterId === prev.characterId &&
+        normalized.prompt === prev.prompt &&
+        normalized.referenceImageIds.length === prev.referenceImageIds.length &&
+        normalized.referenceImageIds.every((id, index) => id === prev.referenceImageIds[index])
+      ) {
+        return
+      }
+      const switchingOff = prev.enabled && !normalized.enabled
+      const switchingOn = !prev.enabled && normalized.enabled
+      const hasOutputs =
+        current.imagePlan.length > 0 ||
+        Boolean(current.roleReplaceVersion) ||
+        Boolean(current.previewedAt) ||
+        Object.keys(get().generated).length > 0
+      if (!switchingOff && !switchingOn && !hasOutputs) {
+        set((state) => ({
+          draft: { ...state.draft, roleReplace: normalized, updatedAt: nowIso() },
+          run: { ...state.run, replace: undefined },
+          statusMessage: normalized.enabled ? '角色替换配置已更新，请重新开始替换' : '已关闭角色替换，恢复原生成链路',
+          error: null,
+        }))
+        schedulePersist()
+        return
+      }
+      roleReplaceController?.abort()
+      roleReplaceController = null
+      revokeGeneratedUrls()
+      set((state) => ({
+        draft: {
+          ...state.draft,
+          roleReplace: normalized,
+          roleReplaceVersion: '',
+          imagePlan: [],
+          previewedAt: '',
+          sampleVersion: '',
+          confirmedSampleVersion: '',
+          sampleCheck: null,
+          ...(switchingOff
+            ? {
+                analysis: null,
+                analysisVersion: '',
+                confirmedVersion: '',
+                coverBrief: null,
+                coverVersion: '',
+                confirmedCoverVersion: '',
+                coverSource: null,
+                planVersion: 0,
+              }
+            : {}),
+          updatedAt: nowIso(),
+        },
+        generated: {},
+        generatedPartial: {},
+        run: { ...state.run, replace: undefined, sample: undefined, batch: undefined, preview: undefined },
+        statusMessage: normalized.enabled ? '角色替换配置已更新，请重新开始替换' : '已关闭角色替换，恢复原生成链路',
+        error: null,
+      }))
+      await deleteLinkImagesByKinds(current.id, ['sample', 'generated'])
+      schedulePersist()
+    },
+
+    runRoleReplace: async () => {
+      const empty = (): LinkBatchRunResult => ({ aborted: false, targets: 0, done: 0, failed: 0, stopped: 0 })
+      const current = get().draft
+      const draftId = current.id
+      const epoch = runEpoch
+      const source = current.source
+      if (!isRoleReplaceMode(current)) {
+        set({ error: '先在角色替换节点启用角色替换', selected: 'replace' })
+        return empty()
+      }
+      if (!source || source.imageUrls.length === 0) {
+        set({ error: '还没有原帖图片，先抓取链接', selected: 'replace' })
+        return empty()
+      }
+      if (!isRoleReplaceReady(current.roleReplace)) {
+        set({ error: '先选择角色卡和参考图，再开始替换', selected: 'replace' })
+        return empty()
+      }
+      if (!current.noteContent) {
+        set({ error: '先完成图片解析，再开始角色替换', selected: 'replace' })
+        return empty()
+      }
+      if (get().runningZh || get().pipelineRunning || get().restoring || roleReplaceController) {
+        set({ error: '当前任务还在运行，先点「停止」再开始' })
+        return empty()
+      }
+
+      const referenceImageIds = roleReplaceReferenceIds(current.roleReplace)
+      let characterName = ''
+      const referenceDataUrls: string[] = []
+      try {
+        const characters = await listCharacters()
+        const card = characters.find((item) => item.id === current.roleReplace.characterId)
+        if (!card) {
+          set({ error: '所选角色卡不存在，请重新选择角色', selected: 'replace' })
+          return empty()
+        }
+        characterName = card.name
+        for (const imageId of referenceImageIds) {
+          const image = await getCharacterImage(imageId)
+          if (!image) continue
+          referenceDataUrls.push(await blobToDataUrl(image.blob))
+        }
+      } catch (error) {
+        set({ error: `读取角色参考图失败：${messageOf(error)}`, selected: 'replace' })
+        return empty()
+      }
+      if (referenceDataUrls.length === 0) {
+        set({ error: '角色参考图读取失败，请重新选择参考图', selected: 'replace' })
+        return empty()
+      }
+
+      const sourceImages = get().images.slice()
+      for (let index = 0; index < source.imageUrls.length; index += 1) {
+        if (sourceImages[index]?.startsWith('data:image')) continue
+        const url = source.imageUrls[index]
+        if (!url) continue
+        try {
+          const blob = await fetchLinkImage(url)
+          sourceImages[index] = await blobToDataUrl(blob)
+        } catch {
+          /* 单张原图下载失败时由对应计划报错 */
+        }
+      }
+      if (!isCurrentRun(epoch, draftId)) return empty()
+      set({ images: sourceImages })
+
+      const plans = buildRoleReplacePlans(source)
+      const controller = new AbortController()
+      roleReplaceController = controller
+      const signal = controller.signal
+      revokeGeneratedUrls()
+      set((state) => ({
+        draft: {
+          ...state.draft,
+          imagePlan: plans,
+          roleReplaceVersion: '',
+          previewedAt: '',
+          sampleVersion: '',
+          confirmedSampleVersion: '',
+          sampleCheck: null,
+          updatedAt: nowIso(),
+        },
+        generated: {},
+        generatedPartial: {},
+        statusMessage: `角色替换 0/${plans.length}`,
+        error: null,
+        selected: 'replace',
+        run: {
+          ...state.run,
+          replace: runEntry('running', 'generate', {
+            done: 0,
+            total: plans.length,
+            startedAt: Date.now(),
+          }),
+          preview: undefined,
+        },
+      }))
+      await deleteLinkImagesByKinds(draftId, ['sample', 'generated'])
+
+      let done = 0
+      let failed = 0
+      let stopped = 0
+      const failures: string[] = []
+      const queue = plans.slice()
+      const prompt = effectiveRoleReplacePrompt(current.roleReplace)
+
+      const worker = async (): Promise<void> => {
+        for (;;) {
+          if (signal.aborted || !isCurrentRun(epoch, draftId)) return
+          const plan = queue.shift()
+          if (!plan) return
+          const sourceIndex = plan.sourceIndex
+          const sourceDataUrl = sourceIndex === null ? '' : sourceImages[sourceIndex]
+          if (!sourceDataUrl?.startsWith('data:image')) {
+            failed += 1
+            failures.push(`第 ${plan.index + 1} 张：原图未下载`)
+            set((state) => ({
+              draft: {
+                ...state.draft,
+                imagePlan: state.draft.imagePlan.map((item) =>
+                  item.index === plan.index
+                    ? { ...item, status: 'error' as const, error: '原图未下载', stopped: false }
+                    : item,
+                ),
+                updatedAt: nowIso(),
+              },
+            }))
+            continue
+          }
+          const partialThrottle = createProgressThrottle<string>((dataUrl) => {
+            set((state) => ({
+              generatedPartial: { ...state.generatedPartial, [plan.index]: dataUrl },
+            }))
+          }, 150)
+          try {
+            const result = await generateRoleReplaceImage({
+              sourceDataUrl,
+              referenceDataUrls,
+              prompt,
+              characterName,
+              planIndex: plan.index,
+              signal,
+              onPartial: (dataUrl) => partialThrottle.push(dataUrl),
+            })
+            if (!isCurrentRun(epoch, draftId) || signal.aborted) return
+            const saved = await putLinkImageDataUrl({
+              draftId,
+              index: plan.index,
+              kind: 'generated',
+              dataUrl: result.dataUrl,
+            })
+            if (!isCurrentRun(epoch, draftId) || signal.aborted) return
+            done += 1
+            set((state) => ({
+              draft: {
+                ...state.draft,
+                imagePlan: state.draft.imagePlan.map((item) =>
+                  item.index === plan.index
+                    ? { ...item, imageId: saved.id, status: 'done' as const, error: null, stopped: false }
+                    : item,
+                ),
+                updatedAt: nowIso(),
+              },
+              generated: { ...state.generated, [plan.index]: result.dataUrl },
+              generatedPartial: withoutKey(state.generatedPartial, plan.index),
+              statusMessage: `角色替换 ${done}/${plans.length}`,
+              run: {
+                ...state.run,
+                replace: runEntry('running', 'generate', {
+                  done,
+                  total: plans.length,
+                  startedAt: state.run.replace?.startedAt ?? Date.now(),
+                }),
+              },
+            }))
+            await persistDraft()
+          } catch (error) {
+            const aborted = isAbort(error) || signal.aborted
+            if (!isCurrentRun(epoch, draftId)) return
+            if (aborted) {
+              stopped += 1
+              set((state) => ({
+                draft: {
+                  ...state.draft,
+                  imagePlan: state.draft.imagePlan.map((item) =>
+                    item.index === plan.index ? { ...item, status: 'idle' as const, error: null, stopped: true } : item,
+                  ),
+                  updatedAt: nowIso(),
+                },
+                generatedPartial: withoutKey(state.generatedPartial, plan.index),
+              }))
+              return
+            }
+            const message = messageOf(error)
+            failed += 1
+            failures.push(`第 ${plan.index + 1} 张：${message}`)
+            set((state) => ({
+              draft: {
+                ...state.draft,
+                imagePlan: state.draft.imagePlan.map((item) =>
+                  item.index === plan.index
+                    ? { ...item, status: 'error' as const, error: message, stopped: false }
+                    : item,
+                ),
+                updatedAt: nowIso(),
+              },
+              generatedPartial: withoutKey(state.generatedPartial, plan.index),
+            }))
+            await persistDraft()
+          }
+        }
+      }
+
+      await Promise.all(Array.from({ length: Math.min(2, plans.length) }, () => worker()))
+      if (roleReplaceController === controller) roleReplaceController = null
+      if (!isCurrentRun(epoch, draftId)) return empty()
+      const after = get().draft
+      const aborted = signal.aborted
+      if (aborted) {
+        set((state) => ({
+          draft: {
+            ...state.draft,
+            imagePlan: state.draft.imagePlan.map((plan) =>
+              plan.status === 'generating' ? { ...plan, status: 'idle' as const, stopped: true } : plan,
+            ),
+            updatedAt: nowIso(),
+          },
+          run: { ...state.run, replace: runEntry('aborted', 'generate', { done, total: plans.length }) },
+          statusMessage: '已停止角色替换',
+          error: null,
+        }))
+        await persistDraft()
+        return { aborted: true, targets: plans.length, done, failed, stopped }
+      }
+      if (failed > 0) {
+        const message = failures[0] ?? `有 ${failed} 张图片替换失败`
+        set((state) => ({
+          run: {
+            ...state.run,
+            replace: runEntry('error', 'generate', {
+              done,
+              total: plans.length,
+              error: message,
+              startedAt: state.run.replace?.startedAt ?? Date.now(),
+            }),
+          },
+          statusMessage: `角色替换完成 ${done}/${plans.length}，${failed} 张失败`,
+          error: message,
+        }))
+        await persistDraft()
+        return { aborted: false, targets: plans.length, done, failed, stopped }
+      }
+      const version = roleReplaceVersionOf({
+        contentVersion: after.contentVersion,
+        config: after.roleReplace,
+        imageUrls: source.imageUrls,
+      })
+      set((state) => ({
+        draft: { ...state.draft, roleReplaceVersion: version, updatedAt: nowIso() },
+        run: { ...state.run, replace: doneRun('generate') },
+        statusMessage: `角色替换完成 ${done}/${plans.length}`,
+        error: null,
+      }))
+      await persistDraft()
+      return { aborted: false, targets: plans.length, done, failed, stopped }
+    },
+
     generateSample: async () => {
       const current = get().draft
       const draftId = current.id
@@ -3952,17 +4325,24 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
 
     openPreview: async () => {
       const current = get().draft
-      if (!current.analysis) {
-        set({ error: '还没有分析结果' })
-        return
-      }
-      if (!isConfirmed(current)) {
-        set({ error: '先确认分析结果，再打开预览' })
-        return
-      }
-      if (hasStaleAnalysis(current)) {
-        set({ error: '内容已更新，请重新分析并确认' })
-        return
+      if (isRoleReplaceMode(current)) {
+        if (!isRoleReplaceComplete(current)) {
+          set({ error: '角色替换还没有全部完成，先完成替换再打开预览' })
+          return
+        }
+      } else {
+        if (!current.analysis) {
+          set({ error: '还没有分析结果' })
+          return
+        }
+        if (!isConfirmed(current)) {
+          set({ error: '先确认分析结果，再打开预览' })
+          return
+        }
+        if (hasStaleAnalysis(current)) {
+          set({ error: '内容已更新，请重新分析并确认' })
+          return
+        }
       }
       set((state) => ({
         previewOpen: true,

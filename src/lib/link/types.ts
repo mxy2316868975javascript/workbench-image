@@ -59,6 +59,32 @@ export const DEFAULT_GENERATION_CONFIG: GenerationConfig = {
   signature: '@嗨 momo',
 }
 
+/** 角色替换配置：启用后用原帖图片逐张替换角色，跳过封面/金句卡/样图/批量生成。 */
+export interface RoleReplaceConfig {
+  enabled: boolean
+  /** 角色资产库里的角色卡 id */
+  characterId: string | null
+  /** 选中的参考图 id，来自角色卡的封面/参考图，最多 3 张 */
+  referenceImageIds: string[]
+  /** 用户自定义提示词；空字符串表示使用默认模板 */
+  prompt: string
+}
+
+export const DEFAULT_ROLE_REPLACE_CONFIG: RoleReplaceConfig = {
+  enabled: false,
+  characterId: null,
+  referenceImageIds: [],
+  prompt: '',
+}
+
+export function roleReplaceReferenceIds(config: RoleReplaceConfig): string[] {
+  return [...new Set(config.referenceImageIds.map((id) => id.trim()).filter(Boolean))].slice(0, 3)
+}
+
+export function isRoleReplaceReady(config: RoleReplaceConfig): boolean {
+  return config.enabled && Boolean(config.characterId) && roleReplaceReferenceIds(config).length > 0
+}
+
 /** 内容页版式骨架：生成时必须保持分格、文字位置和阅读顺序不变。 */
 export interface LinkPanelSource {
   imageIndexes: number[]
@@ -164,6 +190,10 @@ export interface LinkDraft {
   projectName: string
   /** 生图配置跟随项目保存，样图版本会把它算进 hash */
   generationConfig: GenerationConfig
+  /** 可选的角色替换配置；启用后替代封面/金句卡生成链路 */
+  roleReplace: RoleReplaceConfig
+  /** 替换完成时对应的内容/配置版本，变化后旧替换结果失效 */
+  roleReplaceVersion: string
   platform: LinkPlatform | null
   url: string
   source: LinkSource | null

@@ -672,3 +672,35 @@ test('读库时自动把超过 17 张的已选内容卡片裁回上限', () => {
   assert.equal(selected.length, 17)
   assert.ok(record.draft.warnings.some((warning) => warning.includes('17')))
 })
+
+test('旧草稿补默认角色替换配置并清洗非法字段', () => {
+  const legacy = sanitizeLinkProject({ id: 'p-r1', draft: { id: 'p-r1' } })
+  assert.ok(legacy)
+  assert.deepEqual(legacy.draft.roleReplace, {
+    enabled: false,
+    characterId: null,
+    referenceImageIds: [],
+    prompt: '',
+  })
+  assert.equal(legacy.draft.roleReplaceVersion, '')
+
+  const cleaned = sanitizeLinkProject({
+    id: 'p-r2',
+    draft: {
+      id: 'p-r2',
+      roleReplace: {
+        enabled: true,
+        characterId: '  char-1  ',
+        referenceImageIds: ['a', 'a', 'b', 'c', 'd'],
+        prompt: 'x'.repeat(5_000),
+      },
+      roleReplaceVersion: 'rr1-x',
+    },
+  })
+  assert.ok(cleaned)
+  assert.equal(cleaned.draft.roleReplace.enabled, true)
+  assert.equal(cleaned.draft.roleReplace.characterId, 'char-1')
+  assert.deepEqual(cleaned.draft.roleReplace.referenceImageIds, ['a', 'b', 'c'])
+  assert.equal(cleaned.draft.roleReplace.prompt.length, 4_000)
+  assert.equal(cleaned.draft.roleReplaceVersion, 'rr1-x')
+})

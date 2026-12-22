@@ -18,6 +18,7 @@ import {
 import type { TextVerifyResult } from '../link/text-compare.ts'
 import {
   DEFAULT_GENERATION_CONFIG,
+  DEFAULT_ROLE_REPLACE_CONFIG,
   type GenerationConfig,
   type LinkAnalysis,
   type LinkContentLayout,
@@ -33,6 +34,7 @@ import {
   type LinkPageStructure,
   type LinkPanelSource,
   type LinkSource,
+  type RoleReplaceConfig,
 } from '../link/types.ts'
 import { COVER_PROMPT_REVISION, coverVersionOf } from '../link/version.ts'
 import type { ParsedNoteContent } from '../noteContent.ts'
@@ -248,6 +250,23 @@ function sanitizeGenerationConfig(value: unknown): GenerationConfig {
   }
 }
 
+function sanitizeRoleReplace(value: unknown): RoleReplaceConfig {
+  if (!isRecord(value)) return { ...DEFAULT_ROLE_REPLACE_CONFIG }
+  const referenceImageIds = [
+    ...new Set(
+      readStringArray(value.referenceImageIds)
+        .map((id) => id.trim())
+        .filter(Boolean),
+    ),
+  ]
+  return {
+    enabled: value.enabled === true,
+    characterId: readString(value.characterId).trim().slice(0, 100) || null,
+    referenceImageIds: referenceImageIds.slice(0, 3),
+    prompt: readString(value.prompt).slice(0, 4_000),
+  }
+}
+
 function sanitizeCoverLines(value: unknown, tagsOut: string[] = []): LinkCoverLine[] {
   if (!Array.isArray(value)) return []
   const roles: LinkCoverLineRole[] = ['title', 'subtitle', 'series', 'badge', 'other']
@@ -454,6 +473,8 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
     id,
     projectName: readString(value.projectName).slice(0, 80),
     generationConfig: sanitizeGenerationConfig(value.generationConfig),
+    roleReplace: sanitizeRoleReplace(value.roleReplace),
+    roleReplaceVersion: readString(value.roleReplaceVersion),
     platform,
     url: readString(value.url),
     source,

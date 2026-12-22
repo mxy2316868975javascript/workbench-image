@@ -31,8 +31,9 @@ export function LinksPage() {
   const batchRunning = useLinkWorkflow((state) => state.batchRunning)
   const restoring = useLinkWorkflow((state) => state.restoring)
   const pipelineBusy = runningZh || autoRunning || pipelineRunning || restoring
+  const replaceRunning = run.replace?.status === 'running'
   const imageBusy = draft.imagePlan.some((plan) => plan.status === 'generating')
-  const running = pipelineBusy || batchRunning || imageBusy
+  const running = pipelineBusy || batchRunning || imageBusy || replaceRunning
   const statusMessage = useLinkWorkflow((state) => state.statusMessage)
   const error = useLinkWorkflow((state) => state.error)
   const history = useLinkWorkflow((state) => state.history)
@@ -66,6 +67,8 @@ export function LinksPage() {
   const confirmCover = useLinkWorkflow((state) => state.confirmCover)
   const confirmSample = useLinkWorkflow((state) => state.confirmSample)
   const updateGenerationConfig = useLinkWorkflow((state) => state.updateGenerationConfig)
+  const updateRoleReplaceConfig = useLinkWorkflow((state) => state.updateRoleReplaceConfig)
+  const runRoleReplace = useLinkWorkflow((state) => state.runRoleReplace)
   const previewOpen = useLinkWorkflow((state) => state.previewOpen)
   const openPreview = useLinkWorkflow((state) => state.openPreview)
   const closePreview = useLinkWorkflow((state) => state.closePreview)
@@ -375,6 +378,8 @@ export function LinksPage() {
             onContinueGeneration={() => void continueRun()}
             onRegenerateSelected={() => void regenerateSelected()}
             onUpdateConfig={updateGenerationConfig}
+            onUpdateRoleReplace={(patch) => void updateRoleReplaceConfig(patch)}
+            onRunRoleReplace={() => void runRoleReplace()}
             onPreview={() => void openPreview()}
             onNew={newDraft}
           />

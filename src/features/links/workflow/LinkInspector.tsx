@@ -18,6 +18,7 @@ import type {
   LinkCoverMode,
   LinkDraft,
   LinkHealth,
+  RoleReplaceConfig,
 } from '@/lib/link/types'
 import { platformLabel } from '@/lib/link/types'
 import { AnalysisPanels } from '../components/AnalysisPanels'
@@ -57,6 +58,7 @@ import {
   previewDisabledFor,
   selectedGenerationTargets,
 } from './model'
+import { RoleReplacePanel } from './RoleReplacePanel'
 
 export interface LinkInspectorProps {
   draft: LinkDraft
@@ -97,6 +99,8 @@ export interface LinkInspectorProps {
   onContinueGeneration: () => void
   onRegenerateSelected: () => void
   onUpdateConfig: (patch: Partial<GenerationConfig>) => void
+  onUpdateRoleReplace: (patch: Partial<RoleReplaceConfig>) => void
+  onRunRoleReplace: () => void
   onPreview: () => void
   onNew: () => void
 }
@@ -138,6 +142,8 @@ export const LinkInspector = memo(function LinkInspector({
   onContinueGeneration,
   onRegenerateSelected,
   onUpdateConfig,
+  onUpdateRoleReplace,
+  onRunRoleReplace,
   onPreview,
   onNew,
 }: LinkInspectorProps) {
@@ -395,6 +401,19 @@ export const LinkInspector = memo(function LinkInspector({
           <EmptyState title="还没有作品信息" description="抓取完成后会自动整理配图和元数据。" />
         )
       }
+
+      case 'replace':
+        return (
+          <RoleReplacePanel
+            draft={draft}
+            run={run}
+            busy={busy}
+            generated={generated}
+            generatedPartial={generatedPartial}
+            onUpdate={onUpdateRoleReplace}
+            onRun={onRunRoleReplace}
+          />
+        )
 
       case 'analyze': {
         const sections = buildAnalyzeDetails(draft)
