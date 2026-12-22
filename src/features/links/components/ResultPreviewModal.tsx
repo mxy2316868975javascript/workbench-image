@@ -11,6 +11,7 @@ import { buildDelivery, buildJsonFromDelivery, buildMarkdownFromDelivery } from 
 import type { LinkDraft } from '@/lib/link/types'
 import { useAppStore } from '@/store/appStore'
 import { downloadLinkPackage } from '../exportPackage'
+import { deliveryExportState } from '../workflow/model'
 import { AnalysisPanels } from './AnalysisPanels'
 import type { LinkImageItem } from './LinkImageGrid'
 
@@ -73,6 +74,8 @@ export function ResultPreviewModal({ open, draft, images, generated, onClose }: 
     [draft.imagePlan],
   )
   const generatedIndexes = useMemo(() => new Set(Object.keys(currentGenerated).map(Number)), [currentGenerated])
+  const exportState = deliveryExportState(draft)
+  const selectedGeneratedCount = currentPlans.filter((plan) => Boolean(currentGenerated[plan.index])).length
   const delivery = useMemo(() => buildDelivery(draft, { generatedIndexes }), [draft, generatedIndexes])
   const markdown = useMemo(() => buildMarkdownFromDelivery(delivery), [delivery])
   const json = useMemo(() => buildJsonFromDelivery(delivery), [delivery])
@@ -211,7 +214,8 @@ export function ResultPreviewModal({ open, draft, images, generated, onClose }: 
             size="sm"
             variant="secondary"
             loading={exporting}
-            disabled={!draft.imagePlan.some((plan) => plan.status === 'done' || plan.status === 'sample')}
+            disabled={!exportState.ready}
+            title={exportState.reason ?? '导出 ZIP'}
             onClick={() => void handleExport()}
           >
             导出 ZIP
@@ -371,7 +375,8 @@ export function ResultPreviewModal({ open, draft, images, generated, onClose }: 
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[10px] text-ink-3">
-                已生成 {Object.keys(currentGenerated).length} / {currentPlans.length} 张
+                已生成 {selectedGeneratedCount} / {currentPlans.length} 张（含封面）
+                {!exportState.ready && exportState.reason ? ` · ${exportState.reason}` : ''}
               </span>
             </div>
             {currentPlans.length === 0 ? (
@@ -435,7 +440,15 @@ export function ResultPreviewModal({ open, draft, images, generated, onClose }: 
                           </>
                         ) : (
                           <div className="flex h-full min-h-24 items-center justify-center rounded-md border border-dashed border-line text-[10px] text-ink-3">
-                            {plan.status === 'error' ? '生成失败' : plan.status === 'done' ? '图片已生成' : '待生成'}
+                            {plan.status === 'error'
+                              ? `生成失败${plan.error ? `：${plan.error}` : ''}`
+                              : plan.status === 'generating'
+                                ? '生成中'
+                                : plan.status === 'done' || plan.status === 'sample'
+                                  ? '图片已生成'
+                                  : plan.stopped
+                                    ? '已停止'
+                                    : '待生成'}
                           </div>
                         )}
                       </figure>

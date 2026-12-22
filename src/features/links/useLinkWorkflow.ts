@@ -105,13 +105,15 @@ import type { ParsedNoteContent } from '@/lib/noteContent'
 import type { ChatJsonProgress } from '@/lib/openai/json'
 import { createProgressThrottle, withProgress } from '@/lib/progress-throttle'
 import {
+  batchReadiness,
   canGenerateSingleImage,
+  defaultSelectedNodeId,
   deriveLinkNodes,
   hasSampleImage,
   hasStaleAnalysis,
+  hasValidSampleConfirmation,
   isConfirmed,
   isCoverConfirmed,
-  isSampleConfirmed,
   type LinkNodeId,
   type LinkNodeRun,
   type LinkNodeRunStatus,
@@ -575,6 +577,7 @@ interface ActiveImageTask {
   controller: AbortController
   previousStatus: LinkImagePlan['status']
   previousImageId: string | null
+  previousError: string | null
 }
 
 /** 每张图独立的任务控制器：同一张图同时只跑一个任务，不同图互不影响。 */
@@ -587,21 +590,14 @@ function withoutKey<T>(record: Record<number, T>, index: number): Record<number,
   return next
 }
 
+function resetPlanOutput(plan: LinkImagePlan): LinkImagePlan {
+  return { ...plan, imageId: null, status: 'idle', error: null, stopped: false }
+}
+
 function withoutKeys<T>(record: Record<number, T>, indexes: Set<number>): Record<number, T> {
   const next = { ...record }
   for (const index of indexes) delete next[index]
   return next
-}
-
-function syncRunForPlans(plans: LinkImagePlan[], previous: LinkNodeRun | undefined): LinkNodeRun {
-  if (plans.some((plan) => plan.status === 'generating')) {
-    return runEntry('running', 'generate', {
-      done: plans.filter(isPlanComplete).length,
-      total: plans.length,
-      startedAt: previous?.startedAt ?? Date.now(),
-    })
-  }
-  return doneRun('generate')
 }
 
 function hasActiveImageTasks(): boolean {
@@ -614,6 +610,14 @@ export interface LinkBatchRunOptions {
   planIndexes?: number[]
 }
 
+export interface LinkBatchRunResult {
+  aborted: boolean
+  targets: number
+  done: number
+  failed: number
+  stopped: number
+}
+
 export interface LinkWorkflowState {
   draft: LinkDraft
   run: LinkRunMap
@@ -622,6 +626,8 @@ export interface LinkWorkflowState {
   runningZh: boolean
   /** 一键自动生成循环运行中 */
   autoRunning: boolean
+  /** 批量生成任务运行中（不含单张生成） */
+  batchRunning: boolean
   /** finishJob 的抓取 → 下载 → OCR 全流程 */
   pipelineRunning: boolean
   /** 打开历史项目后恢复图片的短窗口 */
@@ -673,7 +679,7 @@ export interface LinkWorkflowState {
   updateGenerationConfig: (patch: Partial<GenerationConfig>) => void
   generateSample: () => Promise<void>
   confirmSample: () => void
-  runBatch: (options?: LinkBatchRunOptions) => Promise<void>
+  runBatch: (options?: LinkBatchRunOptions) => Promise<LinkBatchRunResult>
   regenerateSelected: () => Promise<void>
   regenerateImage: (index: number) => Promise<void>
   refreshGeneratedImages: () => Promise<void>
@@ -774,6 +780,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       generated: {},
       generatedPartial: {},
       autoRunning: false,
+      batchRunning: false,
       previewOpen: false,
       pipelineRunning: false,
       restoring: false,
@@ -1086,8 +1093,6 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
   /** 执行单张图任务：每张图独立 controller、独立状态和 partial，互不影响。 */
   const runImageTask = async (input: {
     index: number
-    /** 单张/手动重生成时维护 run.batch；批量由 runBatch 统一维护进度 */
-    manageRun: boolean
   }): Promise<{ ok: true; dataUrl: string } | { ok: false; aborted: boolean; error?: string }> => {
     if (activeImageTasks.has(input.index)) {
       return { ok: false, aborted: false, error: '这张图正在生成中，先停止这张再重试' }
@@ -1101,6 +1106,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       controller,
       previousStatus: plan.status === 'generating' ? 'idle' : plan.status,
       previousImageId: plan.imageId,
+      previousError: plan.error ?? null,
     }
     activeImageTasks.set(input.index, task)
     const draftId = draft.id
@@ -1109,12 +1115,11 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     const config = draft.generationConfig
     set((state) => {
       const updatedPlans = state.draft.imagePlan.map((item) =>
-        item.index === input.index ? { ...item, status: 'generating' as const } : item,
+        item.index === input.index ? { ...item, status: 'generating' as const, error: null, stopped: false } : item,
       )
       return {
         draft: { ...state.draft, imagePlan: updatedPlans, updatedAt: nowIso() },
         generatedPartial: withoutKey(state.generatedPartial, input.index),
-        ...(input.manageRun ? { run: { ...state.run, batch: syncRunForPlans(updatedPlans, state.run.batch) } } : {}),
       }
     })
     const partialThrottle = createProgressThrottle<string>((dataUrl) => {
@@ -1144,6 +1149,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       if (!isCurrentRun(epoch, draftId) || activeImageTasks.get(input.index) !== task) {
         return { ok: false, aborted: true }
       }
+      if (controller.signal.aborted) return { ok: false, aborted: true }
       const saved = await putLinkImageDataUrl({
         draftId,
         index: input.index,
@@ -1156,13 +1162,14 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       activeImageTasks.delete(input.index)
       set((state) => {
         const updatedPlans = state.draft.imagePlan.map((item) =>
-          item.index === input.index ? { ...item, imageId: saved.id, status: 'done' as const } : item,
+          item.index === input.index
+            ? { ...item, imageId: saved.id, status: 'done' as const, error: null, stopped: false }
+            : item,
         )
         return {
           draft: { ...state.draft, imagePlan: updatedPlans, updatedAt: nowIso() },
           generated: { ...state.generated, [input.index]: result.dataUrl },
           generatedPartial: withoutKey(state.generatedPartial, input.index),
-          ...(input.manageRun ? { run: { ...state.run, batch: syncRunForPlans(updatedPlans, state.run.batch) } } : {}),
         }
       })
       await persistDraft()
@@ -1173,23 +1180,29 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         return { ok: false, aborted: true }
       }
       activeImageTasks.delete(input.index)
+      const message = messageOf(error)
       set((state) => {
         const currentPlans = state.draft.imagePlan
         if (!currentPlans.some((item) => item.index === input.index)) return {}
         const updatedPlans = currentPlans.map((item) => {
           if (item.index !== input.index) return item
           return aborted
-            ? { ...item, status: task.previousStatus, imageId: task.previousImageId }
-            : { ...item, status: 'error' as const }
+            ? {
+                ...item,
+                status: task.previousStatus,
+                imageId: task.previousImageId,
+                error: task.previousError,
+                stopped: true,
+              }
+            : { ...item, status: 'error' as const, error: message, stopped: false }
         })
         return {
           draft: { ...state.draft, imagePlan: updatedPlans, updatedAt: nowIso() },
           generatedPartial: withoutKey(state.generatedPartial, input.index),
-          ...(input.manageRun ? { run: { ...state.run, batch: syncRunForPlans(updatedPlans, state.run.batch) } } : {}),
         }
       })
       await persistDraft()
-      return aborted ? { ok: false, aborted: true } : { ok: false, aborted: false, error: messageOf(error) }
+      return aborted ? { ok: false, aborted: true } : { ok: false, aborted: false, error: message }
     }
   }
 
@@ -1515,6 +1528,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     selected: 'link',
     runningZh: false,
     autoRunning: false,
+    batchRunning: false,
     pipelineRunning: false,
     restoring: false,
     statusMessage: '',
@@ -1615,6 +1629,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         jobId: null,
         runningZh: false,
         autoRunning: false,
+        batchRunning: false,
         pipelineRunning: false,
         restoring: false,
         previewOpen: false,
@@ -1633,7 +1648,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set({ error: '当前任务还在运行，先点「停止」再继续', statusMessage: '任务运行中' })
         return
       }
-      if (hasActiveImageTasks()) {
+      if (get().batchRunning || hasActiveImageTasks()) {
         set({ error: '图片还在生成中，先停止或等待完成', statusMessage: '图片生成中' })
         return
       }
@@ -1653,34 +1668,28 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         history: get().history,
       })
       set({ error: null })
+      const seq = stopSeq
       // URL 变了，或还没有作品信息：按抓取流程重新准备项目。
       if (!current.source || target.id !== current.id) {
         const draft = await prepareFetch(target, parsed)
         if (!draft) return
         await beginJob(draft)
-        if (await waitUntilPipelineIdle()) await autoAdvance()
+        if (stopSeq === seq && (await waitUntilPipelineIdle())) await autoAdvance()
         return
       }
-      const hasRunnableBatch = (candidate: typeof current): boolean => {
-        if (selectedGenerationTargets(candidate).continuePages.length === 0) return false
-        return Boolean(
-          isSampleConfirmed(candidate) &&
-            candidate.sampleVersion &&
-            candidate.sampleVersion === computeSampleVersion(candidate),
-        )
-      }
-      // 已到批量阶段（含筛选/新勾选的未完成卡片和选中失败卡片）时直接续跑一轮，避免自动流程在 wait 处空转。
-      if (hasRunnableBatch(current)) {
-        await get().runBatch()
+      if (batchReadiness(current).ready) {
+        const result = await get().runBatch()
+        if (stopSeq !== seq || result.aborted) return
         if (!get().error) await autoAdvance()
         return
       }
       await autoAdvance()
-      if (get().error) return
+      if (stopSeq !== seq || get().error) return
       const after = get().draft
-      // 上游补完后若自动流程因批量失败停在 wait，手动继续再补跑一轮；仍失败就保留现场。
-      if (hasRunnableBatch(after) && !get().autoRunning) {
-        await get().runBatch()
+      // 上游补完后再补跑一轮未完成卡片；仍失败或已停止就保留现场。
+      if (stopSeq === seq && batchReadiness(after).ready && !get().autoRunning) {
+        const result = await get().runBatch()
+        if (stopSeq !== seq || result.aborted) return
         if (!get().error) await autoAdvance()
       }
     },
@@ -1715,13 +1724,14 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         }
         const imagePlan = state.draft.imagePlan.map((plan) =>
           plan.status === 'generating' && !activeImageTasks.has(plan.index)
-            ? { ...plan, status: 'idle' as const }
+            ? { ...plan, status: 'idle' as const, error: null, stopped: true }
             : plan,
         )
         return {
-          draft: { ...state.draft, imagePlan },
+          draft: { ...state.draft, imagePlan, updatedAt: nowIso() },
           runningZh: false,
           autoRunning: false,
+          batchRunning: false,
           pipelineRunning: false,
           restoring: false,
           jobId: null,
@@ -1730,12 +1740,16 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           run,
         }
       })
+      void persistDraft()
     },
 
     stopImage: (index) => {
+      // 用户主动停单张视为一次停止点：打断自动续跑，下次由用户点「继续生成剩余」接着生。
+      stopSeq += 1
       const task = activeImageTasks.get(index)
       if (task) {
         task.controller.abort()
+        set({ statusMessage: `第 ${index + 1} 张已停止` })
         return
       }
       let changed = false
@@ -1743,21 +1757,23 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         const updatedPlans = state.draft.imagePlan.map((plan) => {
           if (plan.index !== index || plan.status !== 'generating') return plan
           changed = true
-          return { ...plan, status: 'idle' as const }
+          return { ...plan, status: 'idle' as const, error: null, stopped: true }
         })
         if (!changed) return {}
         return {
           draft: { ...state.draft, imagePlan: updatedPlans, updatedAt: nowIso() },
           generatedPartial: withoutKey(state.generatedPartial, index),
           statusMessage: `第 ${index + 1} 张已停止`,
-          run: { ...state.run, batch: syncRunForPlans(updatedPlans, state.run.batch) },
         }
       })
       if (changed) void persistDraft()
     },
 
     retry: (id) => {
-      if (get().pipelineRunning || get().restoring || get().autoRunning) return
+      if (get().pipelineRunning || get().restoring || get().autoRunning || get().batchRunning) {
+        set({ statusMessage: '当前任务还在运行，先点「停止」再重试' })
+        return
+      }
       const sharedNode =
         id === 'link' ||
         id === 'login' ||
@@ -1767,7 +1783,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         id === 'analyze' ||
         id === 'cover'
       const busy = sharedNode ? get().runningZh : get().runningZh || activeImageTasks.size > 0
-      if (busy) return
+      if (busy) {
+        set({ statusMessage: '当前任务还在运行，先点「停止」再重试' })
+        return
+      }
       if (id === 'clean') {
         void get().runClean()
         return
@@ -1790,7 +1809,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         return
       }
       if (id === 'batch') {
-        void get().runBatch()
+        void get().continueRun()
         return
       }
       if (id === 'preview') {
@@ -2507,19 +2526,34 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       }
       const next = { ...brief, selectedTitle, coverLines: lines.slice(0, 4), coverLine: title || brief.coverLine }
       const coverVersion = coverVersionOf(next, coverLayoutOf(current))
+      const coverIndex = current.imagePlan.find((plan) => plan.role === 'cover')?.index
+      const coverUrl = coverIndex !== undefined ? get().generated[coverIndex] : undefined
+      if (coverUrl?.startsWith('blob:')) URL.revokeObjectURL(coverUrl)
       set((state) => ({
         draft: {
           ...state.draft,
           coverBrief: next,
           coverVersion,
-          // 换标题等于换版本，确认需要重做。
+          // 换标题等于换版本，确认与样图都需要重做。
           confirmedCoverVersion: '',
+          sampleVersion: '',
+          confirmedSampleVersion: '',
+          sampleCheck: null,
+          previewedAt: '',
+          imagePlan: state.draft.imagePlan.map((plan) => (plan.role === 'cover' ? resetPlanOutput(plan) : plan)),
           updatedAt: nowIso(),
         },
+        ...(coverIndex !== undefined
+          ? {
+              generated: withoutKey(state.generated, coverIndex),
+              generatedPartial: withoutKey(state.generatedPartial, coverIndex),
+            }
+          : {}),
+        run: { ...state.run, sample: undefined, batch: undefined, preview: undefined },
         error: null,
       }))
       // 首次点选直接确认；已经确认过封面时，换标题只更新选择，
-      // 需要再点「确认封面」才重置第 1 张，避免误触清掉已生成的样图和批量状态。
+      // 需要再点「确认封面」才生效。
       if (coverVersion && !current.confirmedCoverVersion) {
         get().confirmCover()
       } else if (coverVersion) {
@@ -2532,14 +2566,29 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       const brief = current.coverBrief
       if (!brief) return
       const next = editCoverLine(brief, index, text)
+      const coverIndex = current.imagePlan.find((plan) => plan.role === 'cover')?.index
+      const coverUrl = coverIndex !== undefined ? get().generated[coverIndex] : undefined
+      if (coverUrl?.startsWith('blob:')) URL.revokeObjectURL(coverUrl)
       set((state) => ({
         draft: {
           ...state.draft,
           coverBrief: next,
           coverVersion: coverVersionOf(next, coverLayoutOf(current)),
           confirmedCoverVersion: '',
+          sampleVersion: '',
+          confirmedSampleVersion: '',
+          sampleCheck: null,
+          previewedAt: '',
+          imagePlan: state.draft.imagePlan.map((plan) => (plan.role === 'cover' ? resetPlanOutput(plan) : plan)),
           updatedAt: nowIso(),
         },
+        ...(coverIndex !== undefined
+          ? {
+              generated: withoutKey(state.generated, coverIndex),
+              generatedPartial: withoutKey(state.generatedPartial, coverIndex),
+            }
+          : {}),
+        run: { ...state.run, sample: undefined, batch: undefined, preview: undefined },
         error: null,
       }))
     },
@@ -2552,14 +2601,29 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         ...brief,
         coverLines: [...brief.coverLines, { role, text: '', fromSource: false }],
       }
+      const coverIndex = current.imagePlan.find((plan) => plan.role === 'cover')?.index
+      const coverUrl = coverIndex !== undefined ? get().generated[coverIndex] : undefined
+      if (coverUrl?.startsWith('blob:')) URL.revokeObjectURL(coverUrl)
       set((state) => ({
         draft: {
           ...state.draft,
           coverBrief: next,
           coverVersion: coverVersionOf(next, coverLayoutOf(current)),
           confirmedCoverVersion: '',
+          sampleVersion: '',
+          confirmedSampleVersion: '',
+          sampleCheck: null,
+          previewedAt: '',
+          imagePlan: state.draft.imagePlan.map((plan) => (plan.role === 'cover' ? resetPlanOutput(plan) : plan)),
           updatedAt: nowIso(),
         },
+        ...(coverIndex !== undefined
+          ? {
+              generated: withoutKey(state.generated, coverIndex),
+              generatedPartial: withoutKey(state.generatedPartial, coverIndex),
+            }
+          : {}),
+        run: { ...state.run, sample: undefined, batch: undefined, preview: undefined },
         error: null,
       }))
     },
@@ -2572,14 +2636,29 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       if (brief.coverLines[index]?.role === 'title') return
       const lines = brief.coverLines.filter((_, itemIndex) => itemIndex !== index)
       const next = { ...brief, coverLines: lines, coverLine: lines[0]?.text ?? brief.coverLine }
+      const coverIndex = current.imagePlan.find((plan) => plan.role === 'cover')?.index
+      const coverUrl = coverIndex !== undefined ? get().generated[coverIndex] : undefined
+      if (coverUrl?.startsWith('blob:')) URL.revokeObjectURL(coverUrl)
       set((state) => ({
         draft: {
           ...state.draft,
           coverBrief: next,
           coverVersion: coverVersionOf(next, coverLayoutOf(current)),
           confirmedCoverVersion: '',
+          sampleVersion: '',
+          confirmedSampleVersion: '',
+          sampleCheck: null,
+          previewedAt: '',
+          imagePlan: state.draft.imagePlan.map((plan) => (plan.role === 'cover' ? resetPlanOutput(plan) : plan)),
           updatedAt: nowIso(),
         },
+        ...(coverIndex !== undefined
+          ? {
+              generated: withoutKey(state.generated, coverIndex),
+              generatedPartial: withoutKey(state.generatedPartial, coverIndex),
+            }
+          : {}),
+        run: { ...state.run, sample: undefined, batch: undefined, preview: undefined },
         error: null,
       }))
     },
@@ -2595,14 +2674,29 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         preserveTitleCount: Boolean(preferredTitle),
       })
       const next = { ...brief, coverLines: lines, coverLine: lines[0]?.text ?? brief.coverLine }
+      const coverIndex = current.imagePlan.find((plan) => plan.role === 'cover')?.index
+      const coverUrl = coverIndex !== undefined ? get().generated[coverIndex] : undefined
+      if (coverUrl?.startsWith('blob:')) URL.revokeObjectURL(coverUrl)
       set((state) => ({
         draft: {
           ...state.draft,
           coverBrief: next,
           coverVersion: coverVersionOf(next, coverLayoutOf(current)),
           confirmedCoverVersion: '',
+          sampleVersion: '',
+          confirmedSampleVersion: '',
+          sampleCheck: null,
+          previewedAt: '',
+          imagePlan: state.draft.imagePlan.map((plan) => (plan.role === 'cover' ? resetPlanOutput(plan) : plan)),
           updatedAt: nowIso(),
         },
+        ...(coverIndex !== undefined
+          ? {
+              generated: withoutKey(state.generated, coverIndex),
+              generatedPartial: withoutKey(state.generatedPartial, coverIndex),
+            }
+          : {}),
+        run: { ...state.run, sample: undefined, batch: undefined, preview: undefined },
         error: null,
       }))
     },
@@ -2614,32 +2708,56 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set({ error: '还没有原封面快照' })
         return
       }
+      const brief = current.coverBrief
+      const preferredTitle = preferredOriginalCoverTitle(source.lines)
+      const title =
+        preferredTitle ||
+        (brief ? coverLineTitleOf(brief, current.source?.title ?? '') : originalCoverTitleOf(current.source))
+      const lines = mergeCoverLines([], source.lines, title, {
+        preserveTitleCount: Boolean(preferredTitle),
+      })
+      const nextBrief = brief
+        ? {
+            ...brief,
+            selectedTitle: null,
+            coverLines: lines,
+            coverLine: lines[0]?.text ?? brief.coverLine,
+          }
+        : brief
+      const textLines = lines.map((line) => line.text).filter(Boolean)
       const plans = current.imagePlan.map((plan) =>
         plan.role === 'cover'
           ? {
               ...plan,
-              textLines: source.lines.slice(),
+              textLines,
               illustration: source.illustration,
-              structure: coverStructureOf(source.lines, coverLayoutOf(current), !isQuoteCardDraft(current)),
+              structure: coverStructureOf(textLines, coverLayoutOf(current), !isQuoteCardDraft(current)),
               imageId: null,
               status: 'idle' as const,
+              error: null,
             }
-          : plan,
+          : resetPlanOutput(plan),
       )
-      set((state) => ({
+      revokeGeneratedUrls()
+      set({
         draft: {
-          ...state.draft,
-          imagePlan: plans,
+          ...current,
+          coverBrief: nextBrief,
+          coverVersion: nextBrief ? coverVersionOf(nextBrief, coverLayoutOf(current)) : current.coverVersion,
           confirmedCoverVersion: '',
+          imagePlan: plans,
           sampleVersion: '',
           confirmedSampleVersion: '',
           sampleCheck: null,
+          previewedAt: '',
           updatedAt: nowIso(),
         },
-        run: { ...state.run, cover: undefined, sample: undefined, batch: undefined },
+        generated: {},
+        generatedPartial: {},
+        run: { ...get().run, cover: undefined, sample: undefined, batch: undefined, preview: undefined },
         error: null,
-        statusMessage: '已恢复原封面文案',
-      }))
+        statusMessage: '已恢复原封面文案，请重新确认封面并生成样图',
+      })
       void persistDraft()
     },
 
@@ -2882,7 +3000,15 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         })
         if (!isCurrentRun(epoch, draftId)) return
         const existingCover = coverPlanOf(current.imagePlan)
-        const plans = layoutCardPlans({
+        const selectedFactIds = new Set(
+          current.imagePlan
+            .filter((plan) => plan.role === 'page' && isDeliverySelected(plan))
+            .flatMap(
+              (plan) =>
+                plan.structure?.panels.flatMap((panel) => (panel.source?.factId ? [panel.source.factId] : [])) ?? [],
+            ),
+        )
+        let plans = layoutCardPlans({
           mode,
           cards: cardSeedsOfDraft(current, cards),
           cover: existingCover
@@ -2899,6 +3025,26 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
                 textLines: [],
               },
         })
+        if (selectedFactIds.size > 0) {
+          const matched = plans.some(
+            (plan) =>
+              plan.role === 'page' &&
+              plan.structure?.panels.some((panel) => panel.source?.factId && selectedFactIds.has(panel.source.factId)),
+          )
+          if (matched) {
+            plans = plans.map((plan) =>
+              plan.role === 'page'
+                ? {
+                    ...plan,
+                    deliverySelected:
+                      plan.structure?.panels.some(
+                        (panel) => panel.source?.factId && selectedFactIds.has(panel.source.factId),
+                      ) ?? false,
+                  }
+                : plan,
+            )
+          }
+        }
         await deleteLinkImagesByKinds(draftId, ['sample', 'generated'])
         set((state) => ({
           draft: {
@@ -2940,13 +3086,14 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       if (coverLayoutOf(current) === nextLayout) return
       const brief = current.coverBrief
       const coverVersion = brief ? coverVersionOf(brief, nextLayout) : current.coverVersion
+      const coverIndex = current.imagePlan.find((plan) => plan.role === 'cover')?.index
+      const coverUrl = coverIndex !== undefined ? get().generated[coverIndex] : undefined
+      if (coverUrl?.startsWith('blob:')) URL.revokeObjectURL(coverUrl)
       const updatePlan = (plan: LinkImagePlan): LinkImagePlan =>
         plan.role === 'cover'
           ? {
-              ...plan,
+              ...resetPlanOutput(plan),
               structure: coverStructureOf(plan.textLines, nextLayout, !isQuoteCardDraft(current)),
-              imageId: null,
-              status: 'idle' as const,
             }
           : plan
       set((state) => ({
@@ -2962,8 +3109,9 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           previewedAt: '',
           updatedAt: nowIso(),
         },
-        generated: {},
-        generatedPartial: {},
+        generated: coverIndex !== undefined ? withoutKey(state.generated, coverIndex) : state.generated,
+        generatedPartial:
+          coverIndex !== undefined ? withoutKey(state.generatedPartial, coverIndex) : state.generatedPartial,
         run: {
           ...state.run,
           cover: undefined,
@@ -3020,6 +3168,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
 
     setCardDeliverySelected: (index, selected) => {
       const current = get().draft
+      if (get().batchRunning || hasActiveImageTasks() || get().runningZh) {
+        set({ error: '图片生成中，请等当前任务结束后再调整交付勾选' })
+        return
+      }
       const target = current.imagePlan.find((plan) => plan.index === index)
       if (target?.role !== 'page') return
       if (isDeliverySelected(target) === selected) return
@@ -3091,7 +3243,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       const plans = basePlans.map((plan) =>
         plan.role === 'cover'
           ? {
-              ...plan,
+              ...resetPlanOutput(plan),
               illustration: brief.coverVisual || plan.illustration,
               textLines: textLines.filter(Boolean),
               structure: coverStructureOf(
@@ -3099,11 +3251,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
                 coverLayoutOf(current),
                 !isQuoteCardDraft(current),
               ),
-              imageId: null,
-              status: 'idle' as const,
             }
-          : plan,
+          : resetPlanOutput(plan),
       )
+      revokeGeneratedUrls()
       set((state) => ({
         draft: {
           ...state.draft,
@@ -3118,11 +3269,14 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           previewedAt: '',
           updatedAt: nowIso(),
         },
+        generated: {},
+        generatedPartial: {},
         run: {
           ...state.run,
           cover: isConfirmed(state.draft) ? doneRun('confirm') : runEntry('waiting', 'confirm'),
           sample: undefined,
           batch: undefined,
+          preview: undefined,
         },
         error: null,
         statusMessage: '封面已确认，可以生成样图',
@@ -3131,6 +3285,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     },
 
     confirmAnalysis: async () => {
+      const seq = stopSeq
       const current = get().draft
       if (!current.analysis) {
         set({ error: '还没有分析结果' })
@@ -3152,6 +3307,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         statusMessage: '已确认文案',
       }))
       await persistDraft()
+      if (stopSeq !== seq) return
       set({
         selected: isCoverConfirmed(get().draft) ? 'sample' : 'cover',
         statusMessage: isCoverConfirmed(get().draft) ? '文案已确认，可以生成样图' : '已确认文案，确认封面后继续',
@@ -3170,29 +3326,23 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       ) {
         return
       }
-      const withConfig = { ...current, generationConfig: next }
-      const stale = isSampleVersionStale(withConfig)
-      if (stale) {
-        for (const url of Object.values(get().generated)) {
-          if (url.startsWith('blob:')) URL.revokeObjectURL(url)
-        }
-      }
+      revokeGeneratedUrls()
       set((state) => ({
         draft: {
           ...state.draft,
           generationConfig: next,
-          ...(stale
-            ? {
-                imagePlan: resetPlanOutputs(state.draft.imagePlan),
-                sampleVersion: '',
-                confirmedSampleVersion: '',
-                sampleCheck: null,
-                previewedAt: '',
-              }
-            : {}),
+          imagePlan: resetPlanOutputs(state.draft.imagePlan),
+          sampleVersion: '',
+          confirmedSampleVersion: '',
+          sampleCheck: null,
+          previewedAt: '',
           updatedAt: nowIso(),
         },
-        ...(stale ? { generated: {}, statusMessage: '生成配置已修改，请重新生成并确认样图' } : {}),
+        generated: {},
+        generatedPartial: {},
+        run: { ...state.run, sample: undefined, batch: undefined, preview: undefined },
+        statusMessage: '生成配置已修改，请重新生成并确认样图',
+        error: null,
       }))
       schedulePersist()
     },
@@ -3205,7 +3355,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set({ error: '先完成图片解析' })
         return
       }
-      if (hasActiveImageTasks()) {
+      if (get().batchRunning || hasActiveImageTasks()) {
         set({ error: '还有图片正在生成中，先停止或等待完成' })
         return
       }
@@ -3238,13 +3388,24 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       generateZhAbort = controller
       const signal = controller.signal
       set((state) => ({
-        draft: { ...state.draft, previewedAt: '' },
+        draft: {
+          ...state.draft,
+          previewedAt: '',
+          confirmedSampleVersion: '',
+          sampleCheck: null,
+        },
         run: { ...state.run, preview: undefined, sample: runEntry('running', 'plan') },
         runningZh: true,
         statusMessage: '整理画面并生成样图',
         error: null,
         selected: 'sample',
       }))
+      let samplePlanIndex: number | null = null
+      let previousSampleState: {
+        status: LinkImagePlan['status']
+        imageId: string | null
+        error: string | null
+      } | null = null
       try {
         const planProgress = createProgressThrottle<ChatJsonProgress>((progress) => {
           set((state) => ({
@@ -3270,11 +3431,18 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         if (!samplePlan) {
           throw new AppError({ kind: 'validation', message: '生成计划缺少封面槽位' })
         }
+        const existingCover = get().draft.imagePlan.find((item) => item.index === samplePlan.index)
+        samplePlanIndex = samplePlan.index
+        previousSampleState = {
+          status: existingCover && existingCover.status !== 'generating' ? existingCover.status : 'idle',
+          imageId: existingCover?.imageId ?? null,
+          error: existingCover?.error ?? null,
+        }
         set((state) => ({
           draft: {
             ...state.draft,
             imagePlan: state.draft.imagePlan.map((item) =>
-              item.index === samplePlan.index ? { ...item, status: 'generating' as const } : item,
+              item.index === samplePlan.index ? { ...item, status: 'generating' as const, error: null } : item,
             ),
           },
           run: { ...state.run, sample: runEntry('running', 'generate', { done: 0, total: 1 }) },
@@ -3342,7 +3510,9 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         }
         const basePlans = resetStaleOutputs ? resetPlanOutputs(plans) : plans
         const nextPlans = basePlans.map((plan) =>
-          plan.index === samplePlan.index ? { ...plan, imageId: saved.id, status: 'sample' as const } : plan,
+          plan.index === samplePlan.index
+            ? { ...plan, imageId: saved.id, status: 'sample' as const, error: null, stopped: false }
+            : plan,
         )
         const sampleVersion = sampleVersionOf({
           analysisVersion: current.analysisVersion,
@@ -3380,12 +3550,25 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             generatedPartial: {},
             draft: {
               ...state.draft,
-              imagePlan: state.draft.imagePlan.map((item) =>
-                item.status === 'generating' ? { ...item, status: 'idle' as const } : item,
-              ),
+              imagePlan: state.draft.imagePlan.map((item) => {
+                if (item.index === samplePlanIndex && previousSampleState) {
+                  return {
+                    ...item,
+                    status: previousSampleState.status,
+                    imageId: previousSampleState.imageId,
+                    error: previousSampleState.error,
+                    stopped: previousSampleState.status === 'idle',
+                  }
+                }
+                return item.status === 'generating'
+                  ? { ...item, status: 'idle' as const, error: null, stopped: true }
+                  : item
+              }),
+              updatedAt: nowIso(),
             },
             run: { ...state.run, sample: runEntry('aborted', 'generate') },
           }))
+          void persistDraft()
           return
         }
         const message = messageOf(error)
@@ -3397,7 +3580,9 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           draft: {
             ...state.draft,
             imagePlan: state.draft.imagePlan.map((item) =>
-              item.status === 'generating' ? { ...item, status: 'error' as const } : item,
+              item.status === 'generating'
+                ? { ...item, status: 'error' as const, error: message, stopped: false }
+                : item,
             ),
             sampleVersion: '',
             confirmedSampleVersion: '',
@@ -3406,6 +3591,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           },
           run: { ...state.run, sample: runEntry('error', 'generate', { error: message }) },
         }))
+        void persistDraft()
       }
     },
 
@@ -3413,6 +3599,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       const current = get().draft
       if (!hasSampleImage(current)) {
         set({ error: '还没有生成样图' })
+        return
+      }
+      if (!isCoverConfirmed(current)) {
+        set({ error: '先确认封面，再确认样图' })
         return
       }
       const version = current.sampleVersion
@@ -3431,59 +3621,66 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
     },
 
     runBatch: async (options) => {
+      const empty = (): LinkBatchRunResult => ({ aborted: false, targets: 0, done: 0, failed: 0, stopped: 0 })
       const mode = options?.mode ?? 'continue'
       const verb = mode === 'regenerate' ? '重新生成' : '批量生成'
       const current = get().draft
       const draftId = current.id
       const epoch = runEpoch
       const source = current.source
-      if (!source) return
+      if (!source) return empty()
       if (isLegacyCardDraft(current)) {
         set({ error: '当前是旧版卡片计划，请先点击「重新整理为金句卡」生成新版金句卡' })
-        return
+        return empty()
       }
       if (!isCardDraft(current) && current.noteContent && plansFor(current).length > 0) {
         set({ error: '当前是旧版单页计划，请先点击「重新整理为金句卡」生成金句卡' })
-        return
+        return empty()
       }
       if (pagePlansOf(plansFor(current)).some((plan) => !plan.structure)) {
         if (isQuoteCardDraft(current) && current.source && current.noteContent) {
           // 旧草稿的内容页没有版式结构：直接重建金句卡计划，避免卡在批量生成入口。
           await get().rebuildCardPlans()
-          return
+          return empty()
         }
         set({ error: '画面计划缺少版式结构，请重新生成并确认样图后再试', selected: 'sample' })
-        return
+        return empty()
       }
-      const sampleVersion = current.sampleVersion
-      const confirmedSample = current.confirmedSampleVersion
-      if (!confirmedSample || confirmedSample !== sampleVersion) {
-        set({ error: '先确认样图再批量生成' })
-        return
+      if (!isCoverConfirmed(current)) {
+        set({ error: '先确认封面和样图再批量生成', selected: 'cover' })
+        return empty()
       }
-      const expectedVersion = computeSampleVersion(current)
-      if (!expectedVersion || expectedVersion !== sampleVersion) {
-        set({ error: '样图与当前配置不一致，请重新生成并确认样图' })
-        return
+      if (!hasValidSampleConfirmation(current)) {
+        set({ error: '先确认样图再批量生成', selected: 'sample' })
+        return empty()
       }
       if (get().runningZh) {
         set({ error: '当前任务还在运行，先点「停止」再开始' })
-        return
+        return empty()
       }
       if (get().pipelineRunning || get().restoring) {
         set({ error: '抓取或恢复还在进行，稍后再批量生成' })
-        return
+        return empty()
       }
-      if (batchRunController) {
-        set({ error: '批量生成还在运行' })
-        return
+      if (batchRunController || get().batchRunning || hasActiveImageTasks()) {
+        set({ error: '还有图片正在生成中，先停止或等待完成' })
+        return empty()
       }
       const allPlans = plansFor(current)
       const selectedPages = pagePlansOf(allPlans).filter(isDeliverySelected)
+      if (selectedPages.length > XHS_CONTENT_CARD_MAX) {
+        set({ error: `小红书单篇最多交付 ${XHS_CONTENT_CARD_MAX} 张内容卡片，请先取消部分勾选` })
+        return empty()
+      }
       const requestedIndexes = options?.planIndexes ? new Set(options.planIndexes) : null
       const targets = requestedIndexes
-        ? selectedPages.filter((plan) => requestedIndexes.has(plan.index) && !activeImageTasks.has(plan.index))
-        : selectedPages.filter((plan) => !isPlanComplete(plan) && !activeImageTasks.has(plan.index))
+        ? selectedPages.filter(
+            (plan) =>
+              requestedIndexes.has(plan.index) && plan.status !== 'generating' && !activeImageTasks.has(plan.index),
+          )
+        : selectedPages.filter(
+            (plan) => !isPlanComplete(plan) && plan.status !== 'generating' && !activeImageTasks.has(plan.index),
+          )
       if (targets.length === 0) {
         set({
           statusMessage: requestedIndexes
@@ -3492,8 +3689,9 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
               ? '选中的内容图还在生成中'
               : '所有选中的内容图都已生成',
         })
-        return
+        return empty()
       }
+      const sampleVersion = current.sampleVersion
       const controller = new AbortController()
       batchRunController = controller
       const signal = controller.signal
@@ -3503,13 +3701,14 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         statusMessage: `${verb} 0/${targets.length}`,
         error: null,
         selected: 'batch',
+        batchRunning: true,
         run: {
           ...state.run,
           preview: undefined,
           batch: runEntry('running', 'generate', {
             done: 0,
             total: targets.length,
-            startedAt: state.run.batch?.startedAt ?? Date.now(),
+            startedAt: Date.now(),
           }),
         },
       }))
@@ -3522,7 +3721,18 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
           if (signal.aborted || !isCurrentRun(epoch, draftId)) return
           const plan = queue.shift()
           if (!plan) return
-          const result = await runImageTask({ index: plan.index, manageRun: false })
+          const live = get().draft
+          const livePlan = live.imagePlan.find((item) => item.index === plan.index)
+          if (!livePlan || !isDeliverySelected(livePlan)) continue
+          if (livePlan.status === 'generating' || activeImageTasks.has(plan.index)) continue
+          if (mode === 'continue' && isPlanComplete(livePlan)) continue
+          if (mode === 'regenerate' && livePlan.status !== 'done' && livePlan.status !== 'error') continue
+          if (computeSampleVersion(live) !== sampleVersion) {
+            failures.push('样图配置或卡片计划已变化，请重新确认样图')
+            queue.length = 0
+            return
+          }
+          const result = await runImageTask({ index: plan.index })
           if (!isCurrentRun(epoch, draftId)) return
           if (result.ok) done += 1
           else if (result.aborted) stopped += 1
@@ -3543,37 +3753,61 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       }
       await Promise.all(Array.from({ length: Math.min(2, targets.length) }, () => worker()))
       if (batchRunController === controller) batchRunController = null
-      if (!isCurrentRun(epoch, draftId)) return
+      if (!isCurrentRun(epoch, draftId)) {
+        return { aborted: signal.aborted, targets: targets.length, done, failed: failures.length, stopped }
+      }
       const aborted = signal.aborted
+      const failed = failures.length
       set((state) => {
         const cleaned = state.draft.imagePlan.map((plan) =>
-          targetIndexes.has(plan.index) && plan.status === 'generating' ? { ...plan, status: 'idle' as const } : plan,
+          targetIndexes.has(plan.index) && plan.status === 'generating'
+            ? { ...plan, status: 'idle' as const, error: null }
+            : plan,
         )
         const stillGenerating = cleaned.some((plan) => plan.status === 'generating')
-        const summary = failures.length > 0 ? `，${failures.length} 张失败` : stopped > 0 ? `，${stopped} 张已停止` : ''
-        const finalRun = stillGenerating
-          ? syncRunForPlans(cleaned, state.run.batch)
-          : aborted
-            ? runEntry('aborted', 'generate', {
-                done,
-                total: targets.length,
-                startedAt: state.run.batch?.startedAt ?? null,
-              })
-            : doneRun('generate')
+        let finalRun: LinkNodeRun
+        let statusMessage: string
+        let error: string | null = null
+        if (aborted) {
+          finalRun = runEntry('aborted', 'generate', { done, total: targets.length })
+          statusMessage = stopped > 0 ? `已停止（${stopped} 张已停止）` : '已停止'
+        } else if (failed > 0) {
+          finalRun = runEntry('error', 'generate', { done, total: targets.length, error: failures[0] ?? '生成失败' })
+          statusMessage = `${verb}结束：成功 ${done} 张，失败 ${failed} 张${stopped > 0 ? `，已停止 ${stopped} 张` : ''}`
+          error = failures[0] ?? '生成失败'
+        } else if (stopped > 0) {
+          finalRun = runEntry('aborted', 'generate', { done, total: targets.length })
+          statusMessage = `${verb}已停止：成功 ${done} 张，已停止 ${stopped} 张`
+        } else {
+          finalRun = runEntry('done', 'generate', { done, total: targets.length })
+          statusMessage = `${verb}完成`
+        }
+        if (stillGenerating && finalRun.status === 'done') {
+          finalRun = runEntry('running', 'generate', { done, total: targets.length })
+        }
         return {
           draft: { ...state.draft, imagePlan: cleaned, updatedAt: nowIso() },
           generatedPartial: withoutKeys(state.generatedPartial, targetIndexes),
-          statusMessage: aborted ? '已停止' : `${verb}完成${summary}`,
-          error: failures[0] ?? null,
+          batchRunning: stillGenerating,
+          statusMessage,
+          error,
           run: { ...state.run, batch: finalRun },
         }
       })
       await persistDraft()
+      return { aborted, targets: targets.length, done, failed, stopped }
     },
 
     regenerateSelected: async () => {
       const initial = get().draft
-      if (get().runningZh || get().autoRunning || get().pipelineRunning || get().restoring || hasActiveImageTasks()) {
+      if (
+        get().runningZh ||
+        get().batchRunning ||
+        get().autoRunning ||
+        get().pipelineRunning ||
+        get().restoring ||
+        hasActiveImageTasks()
+      ) {
         set({ error: '当前任务还在运行，先点「停止」再继续' })
         return
       }
@@ -3593,40 +3827,20 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         set({ error: '先确认文案和封面（标题可不选），再重新生成', selected: 'cover' })
         return
       }
-      const targets = selectedGenerationTargets(initial)
-      const pageIndexes = targets.regeneratePages.map((plan) => plan.index)
-      if (!targets.regenerateCover && pageIndexes.length === 0) {
-        set({ statusMessage: '没有可重新生成的封面样图或已选内容卡片', error: null })
-        return
-      }
-      set({ error: null })
-      if (targets.regenerateCover) {
-        await get().generateSample()
-        if (get().error) return
-        const sampled = get().draft
-        if (!sampled.sampleCheck?.matched) {
-          set({
-            selected: 'sample',
-            statusMessage: '封面样图已重新生成，请检查并确认样图后再继续内容卡片',
-            error: null,
-          })
-          return
-        }
-        if (!isSampleConfirmed(sampled)) {
-          get().confirmSample()
-          if (get().error) return
-        }
-      }
-      if (pageIndexes.length === 0) {
-        set({ selected: 'sample', statusMessage: '封面样图已重新生成并确认', error: null })
-        return
-      }
-      const ready = get().draft
-      if (!isSampleConfirmed(ready) || !ready.sampleVersion || ready.sampleVersion !== computeSampleVersion(ready)) {
+      if (!hasValidSampleConfirmation(initial)) {
         set({ error: '先确认样图后再重新生成内容卡片', selected: 'sample' })
         return
       }
-      await get().runBatch({ mode: 'regenerate', planIndexes: pageIndexes })
+      const targets = selectedGenerationTargets(initial)
+      const pageIndexes = targets.regeneratePages.map((plan) => plan.index)
+      if (pageIndexes.length === 0) {
+        set({ statusMessage: '没有可重新生成的已选内容卡片', error: null })
+        return
+      }
+      const seq = stopSeq
+      set({ error: null })
+      const result = await get().runBatch({ mode: 'regenerate', planIndexes: pageIndexes })
+      if (stopSeq !== seq || result.aborted) return
     },
 
     regenerateImage: async (index) => {
@@ -3651,6 +3865,10 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
       }
       if (get().pipelineRunning || get().restoring) {
         set({ error: '抓取或恢复还在进行，稍后再重试' })
+        return
+      }
+      if (get().batchRunning || hasActiveImageTasks()) {
+        set({ error: '还有图片正在生成中，先停止或等待完成' })
         return
       }
       const plan = plansFor(current).find((item) => item.index === index)
@@ -3689,21 +3907,23 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         return
       }
       const label = planRoleLabel(plan)
+      const isRedo = plan.status === 'done' || plan.status === 'error' || plan.imageId !== null
+      const verb = isRedo ? '重新生成' : '开始生成'
       set((state) => ({
         draft: { ...state.draft, previewedAt: '', updatedAt: nowIso() },
         run: { ...state.run, preview: undefined },
-        statusMessage: `重新生成${label}`,
+        statusMessage: `${verb}${label}`,
         error: null,
         selected: 'batch',
       }))
-      const result = await runImageTask({ index, manageRun: true })
+      const result = await runImageTask({ index })
       if (!isCurrentRun(epoch, draftId)) return
       if (result.ok) {
-        set({ statusMessage: `${label} 已重新生成`, error: null })
+        set({ statusMessage: `${label}${isRedo ? '已重新生成' : '已生成'}`, error: null })
         return
       }
       if (result.aborted) {
-        set({ statusMessage: `${label} 已停止`, error: null })
+        set({ statusMessage: `${label}已停止`, error: null })
         return
       }
       const message = result.error ?? '生成失败'
@@ -3782,23 +4002,20 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         const draft = normalizeCoverPlanStructures(migrated.draft)
         if (migrated.notice) set({ statusMessage: migrated.notice })
         const nodes = deriveLinkNodes({ draft, run: {} })
-        const target =
-          nodes.find((node) => node.status === 'error') ??
-          nodes.find((node) => node.status === 'waiting_human') ??
-          nodes.find((node) => node.status === 'ready') ??
-          nodes[nodes.length - 1]
+        const selectedNode = defaultSelectedNodeId(nodes)
         revokeGeneratedUrls()
         rememberCurrent(record.draft.id)
         set({
           draft,
           run: {},
-          selected: target?.id ?? 'link',
+          selected: selectedNode,
           images: [],
           generated: {},
           generatedPartial: {},
           jobId: null,
           runningZh: false,
           autoRunning: false,
+          batchRunning: false,
           pipelineRunning: false,
           restoring: true,
           previewOpen: false,
@@ -3898,6 +4115,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         jobId: null,
         runningZh: false,
         autoRunning: false,
+        batchRunning: false,
         pipelineRunning: false,
         restoring: false,
         previewOpen: false,

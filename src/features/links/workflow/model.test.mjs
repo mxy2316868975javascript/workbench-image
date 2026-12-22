@@ -2,12 +2,17 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { computeSampleVersion } from '../../../lib/link/version.ts'
 import {
+  batchReadiness,
   canContinueGeneration,
   canGenerateSingleImage,
   canRegenerateSelection,
+  defaultSelectedNodeId,
+  deliveryExportState,
+  deliveryProgress,
   deriveLinkNodes,
   generationProgress,
   hasSampleImage,
+  hasValidSampleConfirmation,
   isConfirmed,
   isPreviewed,
   LINK_EDGES,
@@ -16,6 +21,7 @@ import {
   nextAutoLinkStep,
   nextLinkStep,
   selectedGenerationTargets,
+  unfinishedDeliveryTargets,
 } from './model.ts'
 
 function draft(overrides = {}) {
@@ -188,7 +194,7 @@ test('analysis waits for review; confirm enables preview', () => {
   const previewedDraft = { ...base, previewedAt: 'v1' }
   const previewed = deriveLinkNodes({ draft: draft(previewedDraft), run: {} })
   assert.equal(isPreviewed(draft(previewedDraft)), true)
-  assert.equal(view(previewed, 'preview').status, 'success')
+  assert.equal(view(previewed, 'preview').status, 'ready')
 
   const stale = deriveLinkNodes({ draft: draft({ ...previewedDraft, contentVersion: 'v2' }), run: {} })
   assert.equal(view(stale, 'analyze').status, 'warning')
@@ -240,10 +246,12 @@ test('next step runs cover and stops at human gates', () => {
       sourceUrl: 'https://example.com/2.webp',
     },
   ]
-  const sampled = { ...coverConfirmed, imagePlan: sampledPlans, sampleVersion: 's1' }
+  const sampledBase = { ...coverConfirmed, imagePlan: sampledPlans }
+  const sampledVersion = computeSampleVersion(sampledBase)
+  const sampled = { ...sampledBase, sampleVersion: sampledVersion }
   assert.equal(nextLinkStep(sampled).node, 'sample')
 
-  const sampleConfirmed = { ...sampled, confirmedSampleVersion: 's1' }
+  const sampleConfirmed = { ...sampled, confirmedSampleVersion: sampledVersion }
   assert.deepEqual(nextLinkStep(sampleConfirmed), { kind: 'action', action: 'batch', node: 'batch' })
 
   const batchDone = {
@@ -270,14 +278,18 @@ test('next step stops instead of retrying failed sample or batch images', () => 
   assert.equal(nextLinkStep(sampleFailed).kind, 'wait')
   assert.equal(nextLinkStep(sampleFailed).node, 'sample')
 
-  const batchFailed = {
+  const batchFailedBase = {
     ...base,
     imagePlan: [
       { ...imagePlan('sample')[0], status: 'done' },
       { ...imagePlan('idle')[0], index: 1, role: 'page', sourceIndex: 1, status: 'error' },
     ],
-    sampleVersion: 's1',
-    confirmedSampleVersion: 's1',
+  }
+  const batchFailedVersion = computeSampleVersion(batchFailedBase)
+  const batchFailed = {
+    ...batchFailedBase,
+    sampleVersion: batchFailedVersion,
+    confirmedSampleVersion: batchFailedVersion,
   }
   assert.equal(nextLinkStep(batchFailed).kind, 'wait')
   assert.equal(nextLinkStep(batchFailed).node, 'batch')
@@ -337,8 +349,12 @@ test('sample waits for confirmed analysis, then human confirmation', () => {
   assert.equal(view(ready, 'sample').status, 'ready')
   assert.equal(view(ready, 'batch').status, 'idle')
 
+  const sampledPlans = imagePlan('sample')
+  const sampledDraft = draft({ ...base, imagePlan: sampledPlans })
+  const sampledVersion = computeSampleVersion(sampledDraft)
+  assert.ok(sampledVersion)
   const sampled = deriveLinkNodes({
-    draft: draft({ ...base, sampleVersion: 's1', imagePlan: imagePlan('sample') }),
+    draft: { ...sampledDraft, sampleVersion: sampledVersion },
     run: {},
   })
   assert.equal(view(sampled, 'sample').status, 'waiting_human')
@@ -355,13 +371,14 @@ test('sample waits for confirmed analysis, then human confirmation', () => {
       imageId: null,
     },
   ]
+  const confirmedBase = draft({ ...base, imagePlan: confirmedPlans })
+  const confirmedVersion = computeSampleVersion(confirmedBase)
   const confirmed = deriveLinkNodes({
-    draft: draft({
-      ...base,
-      sampleVersion: 's1',
-      confirmedSampleVersion: 's1',
-      imagePlan: confirmedPlans,
-    }),
+    draft: {
+      ...confirmedBase,
+      sampleVersion: confirmedVersion,
+      confirmedSampleVersion: confirmedVersion,
+    },
     run: {},
   })
   assert.equal(view(confirmed, 'sample').status, 'success')
@@ -369,14 +386,21 @@ test('sample waits for confirmed analysis, then human confirmation', () => {
 })
 
 test('batch completes when every plan is generated', () => {
+  const base = draft({
+    source: source(),
+    noteContent: noteContent(),
+    analysis: analysis(),
+    contentVersion: 'v1',
+    analysisVersion: 'v1',
+    confirmedVersion: 'v1',
+    coverBrief: coverBrief(),
+    coverVersion: 'c1',
+    confirmedCoverVersion: 'c1',
+    imagePlan: imagePlan('done'),
+  })
+  const sampleVersion = computeSampleVersion(base)
   const done = deriveLinkNodes({
-    draft: draft({
-      source: source(),
-      noteContent: noteContent(),
-      sampleVersion: 's1',
-      confirmedSampleVersion: 's1',
-      imagePlan: imagePlan('done'),
-    }),
+    draft: { ...base, sampleVersion, confirmedSampleVersion: sampleVersion },
     run: {},
   })
   assert.equal(view(done, 'batch').status, 'success')
@@ -457,20 +481,26 @@ test('stale unconfirmed analysis points cover back to re-analysis', () => {
 })
 
 test('batch only completes after the sample is confirmed', () => {
-  const base = {
+  const base = draft({
     source: source(),
     noteContent: noteContent(),
     analysis: analysis(),
     contentVersion: 'v1',
     analysisVersion: 'v1',
     confirmedVersion: 'v1',
+    coverBrief: coverBrief(),
+    coverVersion: 'c1',
+    confirmedCoverVersion: 'c1',
     imagePlan: imagePlan('sample'),
-    sampleVersion: 's1',
-  }
-  const unconfirmed = deriveLinkNodes({ draft: draft(base), run: {} })
+  })
+  const sampleVersion = computeSampleVersion(base)
+  const unconfirmed = deriveLinkNodes({ draft: { ...base, sampleVersion }, run: {} })
   assert.equal(view(unconfirmed, 'batch').status, 'idle')
 
-  const confirmed = deriveLinkNodes({ draft: draft({ ...base, confirmedSampleVersion: 's1' }), run: {} })
+  const confirmed = deriveLinkNodes({
+    draft: { ...base, sampleVersion, confirmedSampleVersion: sampleVersion },
+    run: {},
+  })
   assert.equal(view(confirmed, 'batch').status, 'success')
 })
 
@@ -580,12 +610,21 @@ test('auto step auto-confirms cover, sample and opens preview in order', () => {
     },
   ]
   const sampledBase = { ...coverConfirmed, imagePlan: sampledPlans }
-  const sampled = { ...sampledBase, sampleVersion: computeSampleVersion(sampledBase) }
+  const sampled = {
+    ...sampledBase,
+    sampleVersion: computeSampleVersion(sampledBase),
+    sampleCheck: { matched: true, missing: [], extra: [], mismatched: [] },
+  }
   assert.ok(sampled.sampleVersion)
   assert.deepEqual(nextAutoLinkStep(sampled), {
     kind: 'action',
     action: 'confirm-sample',
     node: 'sample',
+  })
+  assert.deepEqual(nextAutoLinkStep({ ...sampled, sampleCheck: null }), {
+    kind: 'wait',
+    node: 'sample',
+    message: '样图已生成，请检查并确认样图',
   })
   const sampleConfirmed = { ...sampled, confirmedSampleVersion: sampled.sampleVersion }
   assert.deepEqual(nextAutoLinkStep(sampleConfirmed), {
@@ -622,7 +661,11 @@ test('auto step stops on failures and stale samples or failed OCR check', () => 
   assert.equal(nextAutoLinkStep(failedSample).node, 'sample')
 
   const sampledBase = { ...base, imagePlan: imagePlan('sample') }
-  const sampled = { ...sampledBase, sampleVersion: computeSampleVersion(sampledBase) }
+  const sampled = {
+    ...sampledBase,
+    sampleVersion: computeSampleVersion(sampledBase),
+    sampleCheck: { matched: true, missing: [], extra: [], mismatched: [] },
+  }
   const mismatch = { ...sampled, sampleCheck: { matched: false, missing: [], extra: [], mismatched: [] } }
   assert.equal(nextAutoLinkStep(mismatch).kind, 'wait')
   assert.match(nextAutoLinkStep(mismatch).message, /校对未通过/)
@@ -772,4 +815,166 @@ test('exposes separate continue and regenerate targets for top and batch entries
 
   const noDraft = { ...ready, noteContent: null }
   assert.equal(canRegenerateSelection(noDraft), false)
+})
+
+function resumableDraft(planOverrides = []) {
+  const page = (index, overrides = {}) => ({
+    index,
+    role: 'page',
+    sourceIndex: index,
+    sourceUrl: `https://example.com/${index}.webp`,
+    illustration: '',
+    textLines: [],
+    imageId: overrides.status === 'done' || overrides.status === 'sample' ? `img-${index}` : null,
+    status: 'idle',
+    deliverySelected: true,
+    ...overrides,
+  })
+  const basePlans = [
+    { ...imagePlan('sample')[0], deliverySelected: true },
+    page(1, { status: 'done' }),
+    page(2, { status: 'idle' }),
+    page(3, { status: 'error', error: '接口超时' }),
+    page(4, { status: 'idle', stopped: true }),
+    page(5, { status: 'error', deliverySelected: false }),
+    ...planOverrides,
+  ]
+  const base = draft({
+    source: source(),
+    noteContent: noteContent(),
+    analysis: analysis(),
+    contentVersion: 'v1',
+    analysisVersion: 'v1',
+    confirmedVersion: 'v1',
+    coverBrief: coverBrief(),
+    coverVersion: 'c1',
+    confirmedCoverVersion: 'c1',
+    imagePlan: basePlans,
+  })
+  const sampleVersion = computeSampleVersion(base)
+  return { ...base, sampleVersion, confirmedSampleVersion: sampleVersion }
+}
+
+test('unfinishedDeliveryTargets and batchReadiness resume only incomplete selected cards', () => {
+  const ready = resumableDraft()
+  assert.equal(hasValidSampleConfirmation(ready), true)
+  const targets = unfinishedDeliveryTargets(ready)
+  assert.equal(targets.cover, false)
+  assert.deepEqual(
+    targets.pages.map((plan) => plan.index),
+    [2, 3, 4],
+  )
+  assert.equal(targets.total, 3)
+  const readiness = batchReadiness(ready)
+  assert.equal(readiness.ready, true)
+  assert.deepEqual(
+    readiness.targets.map((plan) => plan.index),
+    [2, 3, 4],
+  )
+  assert.equal(canContinueGeneration(ready), true)
+
+  const noTargets = resumableDraft().imagePlan.map((plan) =>
+    plan.role === 'page' && plan.deliverySelected !== false && plan.status !== 'done'
+      ? { ...plan, status: 'done', imageId: `img-${plan.index}` }
+      : plan,
+  )
+  const allDone = { ...ready, imagePlan: noTargets }
+  assert.equal(batchReadiness(allDone).ready, false)
+  assert.match(batchReadiness(allDone).reason, /没有待继续生成/)
+})
+
+test('batch gate requires cover confirmation and a valid sample version', () => {
+  const ready = resumableDraft()
+  const coverChanged = { ...ready, confirmedCoverVersion: 'c0' }
+  assert.equal(hasValidSampleConfirmation(coverChanged), false)
+  assert.equal(batchReadiness(coverChanged).ready, false)
+  assert.match(batchReadiness(coverChanged).reason, /封面/)
+
+  const sampleOutdated = { ...ready, confirmedSampleVersion: 'old' }
+  assert.equal(hasValidSampleConfirmation(sampleOutdated), false)
+  assert.match(batchReadiness(sampleOutdated).reason, /样图/)
+
+  const checkFailed = { ...sampleOutdated, sampleCheck: { matched: false, missing: [], extra: [], mismatched: [] } }
+  assert.match(batchReadiness(checkFailed).reason, /校对未通过/)
+})
+
+test('delivery progress and export gate count cover plus selected pages only', () => {
+  const ready = resumableDraft()
+  const progress = deliveryProgress(ready)
+  assert.deepEqual(progress, { done: 2, total: 5, missing: 3, failed: 1, generating: 0, complete: false })
+  const state = deliveryExportState(ready)
+  assert.equal(state.ready, false)
+  assert.match(state.reason, /生成失败/)
+
+  const allSelectedDone = {
+    ...ready,
+    imagePlan: ready.imagePlan.map((plan) =>
+      plan.role === 'page' && plan.deliverySelected !== false && plan.status !== 'done'
+        ? { ...plan, status: 'done', imageId: `img-${plan.index}` }
+        : plan,
+    ),
+  }
+  assert.equal(deliveryExportState(allSelectedDone).ready, true)
+  assert.equal(deliveryProgress(allSelectedDone).total, 5)
+})
+
+test('node status surfaces sample and batch failures and honors stopped plans', () => {
+  const ready = resumableDraft()
+  const failedSample = {
+    ...ready,
+    imagePlan: ready.imagePlan.map((plan) =>
+      plan.role === 'cover' ? { ...plan, status: 'error', error: '封面生成失败' } : plan,
+    ),
+  }
+  const sampleNodes = deriveLinkNodes({ draft: failedSample, run: {} })
+  assert.equal(view(sampleNodes, 'sample').status, 'error')
+  assert.equal(view(sampleNodes, 'sample').error, '封面生成失败')
+  assert.equal(defaultSelectedNodeId(sampleNodes), 'sample')
+
+  const batchNodes = deriveLinkNodes({ draft: ready, run: {} })
+  assert.equal(view(batchNodes, 'batch').status, 'error')
+  assert.match(view(batchNodes, 'batch').error ?? '', /接口超时/)
+  assert.equal(defaultSelectedNodeId(batchNodes), 'batch')
+  assert.equal(view(batchNodes, 'preview').status, 'ready')
+  assert.match(view(batchNodes, 'preview').summary, /生成失败|未完成/)
+
+  const stoppedRun = deriveLinkNodes({
+    draft: ready,
+    run: {
+      batch: { status: 'aborted', substep: 'generate', done: 1, total: 3, detail: null, error: null, startedAt: 1 },
+    },
+  })
+  assert.equal(view(stoppedRun, 'batch').status, 'ready')
+})
+
+test('canRegenerateSelection requires valid sample confirmation and completed/failed pages', () => {
+  const ready = resumableDraft()
+  assert.equal(canRegenerateSelection(ready), true)
+  assert.equal(canRegenerateSelection({ ...ready, confirmedSampleVersion: '' }), false)
+  assert.equal(
+    canRegenerateSelection({
+      ...ready,
+      imagePlan: ready.imagePlan.map((plan) =>
+        plan.role === 'page' && plan.deliverySelected !== false ? { ...plan, status: 'idle', imageId: null } : plan,
+      ),
+    }),
+    false,
+  )
+})
+
+test('defaultSelectedNodeId prefers error over warning, waiting and ready', () => {
+  const nodes = [
+    { id: 'a', status: 'ready' },
+    { id: 'b', status: 'waiting_human' },
+    { id: 'c', status: 'warning' },
+    { id: 'd', status: 'ready' },
+  ]
+  assert.equal(defaultSelectedNodeId(nodes), 'c')
+  assert.equal(
+    defaultSelectedNodeId([
+      { id: 'a', status: 'ready' },
+      { id: 'b', status: 'idle' },
+    ]),
+    'a',
+  )
 })

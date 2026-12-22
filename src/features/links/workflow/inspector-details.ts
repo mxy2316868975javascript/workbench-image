@@ -687,7 +687,8 @@ export function buildBatchDetails(draft: LinkDraft): DetailSection[] {
       '逐张状态',
       plans.map((plan) =>
         entry(planRoleLabel(plan), [
-          field('状态', planStatusLabel(plan)),
+          field('状态', `${planStatusLabel(plan)}${plan.status === 'idle' && plan.stopped ? '（已停止）' : ''}`),
+          ...(plan.error ? [field('失败原因', truncate(plan.error, 160))] : []),
           field('图片 ID', plan.imageId || '未生成'),
           field('文字行', `${plan.textLines.length} 行`),
           field(

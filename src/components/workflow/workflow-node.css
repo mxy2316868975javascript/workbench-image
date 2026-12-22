@@ -82,11 +82,11 @@
     0 16px 34px -18px rgb(0 0 0 / 0.95);
 }
 
-/* 选中是卡片外的中性环，状态色留给左侧轨、图标底和 chip。 */
+/* 选中是主题色细环 + 轻柔微光，状态色仍由左侧轨、图标底和 chip 承担。 */
 .wf-node[data-selected="true"] {
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--text-1) 36%, transparent),
-    0 0 0 5px color-mix(in srgb, var(--text-1) 6%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--accent) 48%, transparent),
+    0 0 18px -8px color-mix(in srgb, var(--accent) 38%, transparent),
     0 14px 30px -18px rgb(0 0 0 / 0.9);
 }
 
@@ -171,8 +171,8 @@
 }
 
 .wf-node[data-selected="true"] .wf-port {
-  border-color: color-mix(in srgb, var(--text-1) 62%, var(--border));
-  box-shadow: 0 0 8px rgb(255 255 255 / 0.14);
+  border-color: color-mix(in srgb, var(--accent) 64%, var(--border));
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

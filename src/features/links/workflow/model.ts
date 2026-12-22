@@ -18,6 +18,7 @@ import type { WorkflowStatusKey } from '../../../components/workflow/WorkflowSta
 import { coverTitleOf } from '../../../lib/link/cover-brief.ts'
 import { coverPlanOf, isDeliverySelected } from '../../../lib/link/plan-layout.ts'
 import { isPlanComplete } from '../../../lib/link/plan-state.ts'
+import { XHS_CONTENT_CARD_MAX } from '../../../lib/link/publish-spec.ts'
 import type { LinkDraft, LinkImagePlan } from '../../../lib/link/types.ts'
 import { platformLabel } from '../../../lib/link/types.ts'
 import { computeSampleVersion } from '../../../lib/link/version.ts'
@@ -82,7 +83,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     hint: '扫码后自动继续',
     stage: 'capture',
     icon: LogIn,
-    position: { x: 384, y: 0 },
+    position: { x: 360, y: 0 },
     handles: { target: 'left', source: 'right' },
     substeps: [sub('check', '检查登录态'), sub('scan', '等待扫码')],
   },
@@ -93,7 +94,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     hint: '标题、作者、互动和配图',
     stage: 'capture',
     icon: FileText,
-    position: { x: 768, y: 0 },
+    position: { x: 720, y: 0 },
     handles: { target: 'left', source: 'bottom' },
     substeps: [sub('metadata', '读取元数据'), sub('media', '准备配图')],
   },
@@ -104,7 +105,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     hint: '去重配图、整理元数据',
     stage: 'analyze',
     icon: Filter,
-    position: { x: 768, y: 180 },
+    position: { x: 720, y: 180 },
     handles: { target: 'top', source: 'left' },
     substeps: [sub('dedupe', '去重'), sub('stats', '归档')],
   },
@@ -115,7 +116,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     hint: '逐图 OCR + 文案与画面计划',
     stage: 'analyze',
     icon: ScanText,
-    position: { x: 384, y: 180 },
+    position: { x: 360, y: 180 },
     handles: { target: 'right', source: 'left' },
     substeps: [sub('ocr', '逐图识别'), sub('structure', '整理文案'), sub('plan', '整理画面')],
   },
@@ -148,7 +149,7 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     hint: '自动生成并检查，可停止后确认',
     stage: 'generate',
     icon: ImagePlus,
-    position: { x: 384, y: 360 },
+    position: { x: 360, y: 360 },
     handles: { target: 'left', source: 'right' },
     substeps: [sub('plan', '整理画面'), sub('generate', '生成样图'), sub('confirm', '确认样图')],
   },
@@ -159,8 +160,8 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     hint: '按金句卡逐张生成',
     stage: 'generate',
     icon: Images,
-    position: { x: 768, y: 360 },
-    handles: { target: 'left', source: 'right' },
+    position: { x: 720, y: 360 },
+    handles: { target: 'left', source: 'bottom' },
     substeps: [sub('generate', '逐张生成')],
   },
   preview: {
@@ -170,8 +171,8 @@ export const LINK_NODE_DEFINITIONS: Record<LinkNodeId, LinkNodeDefinition> = {
     hint: '自动打开预览，可复制或导出',
     stage: 'deliver',
     icon: Eye,
-    position: { x: 1152, y: 360 },
-    handles: { target: 'left', source: null },
+    position: { x: 360, y: 540 },
+    handles: { target: 'top', source: null },
     substeps: [sub('open', '打开预览'), sub('copy', '复制结果')],
   },
 }
@@ -295,6 +296,100 @@ export function hasSampleImage(draft: LinkDraft): boolean {
   return Boolean(cover && (cover.status === 'sample' || cover.status === 'done'))
 }
 
+/** 封面、文案确认、样图存在、版本一致全部满足才算有效样图确认。 */
+export function hasValidSampleConfirmation(draft: LinkDraft): boolean {
+  if (!isConfirmed(draft) || !isCoverConfirmed(draft) || !hasSampleImage(draft)) return false
+  const version = draft.sampleVersion
+  if (!version || draft.confirmedSampleVersion !== version) return false
+  const expected = computeSampleVersion(draft)
+  return Boolean(expected && expected === version)
+}
+
+export interface UnfinishedDeliveryTargets {
+  /** 封面仍需补生成 */
+  cover: boolean
+  /** 已勾选但未完成且当前没有在生成中的内容卡片 */
+  pages: LinkImagePlan[]
+  total: number
+}
+
+/** 可继续生成的目标：未开始、失败、被停止、刷新中断后的空闲页都会在这里。 */
+export function unfinishedDeliveryTargets(draft: LinkDraft): UnfinishedDeliveryTargets {
+  const pages = deliveryPagePlans(draft).filter((plan) => !isPlanComplete(plan) && plan.status !== 'generating')
+  const cover = coverPlanOf(draft.imagePlan)
+  const coverUnfinished = Boolean(cover && !isPlanComplete(cover))
+  return {
+    cover: coverUnfinished,
+    pages,
+    total: pages.length + (coverUnfinished ? 1 : 0),
+  }
+}
+
+export interface DeliveryProgress {
+  done: number
+  total: number
+  missing: number
+  failed: number
+  generating: number
+  complete: boolean
+}
+
+/** 交付进度：封面固定计入，内容页只统计已勾选交付的卡片。 */
+export function deliveryProgress(draft: LinkDraft): DeliveryProgress {
+  const cover = coverPlanOf(draft.imagePlan)
+  const plans = [...(cover ? [cover] : []), ...deliveryPagePlans(draft)]
+  const done = plans.filter((plan) => isPlanComplete(plan)).length
+  const failed = plans.filter((plan) => plan.status === 'error').length
+  const generating = plans.filter((plan) => plan.status === 'generating').length
+  return {
+    done,
+    total: plans.length,
+    missing: plans.length - done,
+    failed,
+    generating,
+    complete: plans.length > 0 && done === plans.length,
+  }
+}
+
+export interface DeliveryExportState extends DeliveryProgress {
+  ready: boolean
+  reason: string | null
+}
+
+/** 预览/导出门禁：已选交付全部生成完成且没有进行中的任务才可导出。 */
+export function deliveryExportState(draft: LinkDraft): DeliveryExportState {
+  const progress = deliveryProgress(draft)
+  let reason: string | null = null
+  if (progress.total === 0) reason = '还没有生成计划'
+  else if (progress.generating > 0) reason = `还有 ${progress.generating} 张正在生成`
+  else if (progress.failed > 0) reason = `有 ${progress.failed} 张生成失败`
+  else if (!progress.complete) reason = `还有 ${progress.missing} 张未生成`
+  return { ...progress, ready: reason === null, reason }
+}
+
+/** 批量生成按钮与 runBatch 共用同一套门禁与原因说明。 */
+export function batchReadiness(draft: LinkDraft): { ready: boolean; reason: string | null; targets: LinkImagePlan[] } {
+  const targets = selectedGenerationTargets(draft).continuePages
+  if (!isConfirmed(draft)) return { ready: false, reason: '先确认文案，再批量生成', targets: [] }
+  if (!isCoverConfirmed(draft)) return { ready: false, reason: '先确认封面，再批量生成', targets: [] }
+  if (hasStaleAnalysis(draft)) return { ready: false, reason: '分析已过期，请重新分析', targets: [] }
+  if (!hasValidSampleConfirmation(draft)) {
+    return {
+      ready: false,
+      reason:
+        draft.sampleCheck && !draft.sampleCheck.matched
+          ? '样图文字校对未通过，请处理后再批量生成'
+          : '先确认样图，再批量生成',
+      targets: [],
+    }
+  }
+  if (deliveryPagePlans(draft).length > XHS_CONTENT_CARD_MAX) {
+    return { ready: false, reason: `已选内容卡片超过 ${XHS_CONTENT_CARD_MAX} 张上限`, targets: [] }
+  }
+  if (targets.length === 0) return { ready: false, reason: '没有待继续生成的内容卡片', targets: [] }
+  return { ready: true, reason: null, targets }
+}
+
 export function deliveryPagePlans(draft: LinkDraft): LinkImagePlan[] {
   return draft.imagePlan.filter((plan) => plan.role === 'page' && isDeliverySelected(plan))
 }
@@ -325,7 +420,7 @@ export function canRunNode(id: LinkNodeId, draft: LinkDraft): boolean {
     case 'sample':
       return Boolean(draft.noteContent && isConfirmed(draft) && isCoverConfirmed(draft))
     case 'batch':
-      return isSampleConfirmed(draft)
+      return hasValidSampleConfirmation(draft)
     case 'preview':
       return Boolean(draft.analysis) && isConfirmed(draft) && !hasStaleAnalysis(draft)
   }
@@ -373,7 +468,7 @@ export function nextLinkStep(draft: LinkDraft): LinkNextStep {
     }
     return { kind: 'action', action: 'sample', node: 'sample' }
   }
-  if (!isSampleConfirmed(draft)) {
+  if (!hasValidSampleConfirmation(draft)) {
     return { kind: 'wait', node: 'sample', message: '样图已生成，确认后再批量生成' }
   }
   const selectedPages = deliveryPagePlans(draft)
@@ -408,7 +503,7 @@ function hasDoneData(id: LinkNodeId, draft: LinkDraft): boolean {
     case 'sample':
       return hasSampleImage(draft)
     case 'batch':
-      return isSampleConfirmed(draft) && deliveryPagePlans(draft).every((plan) => isPlanComplete(plan))
+      return hasValidSampleConfirmation(draft) && deliveryPagePlans(draft).every((plan) => isPlanComplete(plan))
     case 'preview':
       return Boolean(draft.previewedAt)
   }
@@ -444,32 +539,45 @@ function summaryOf(id: LinkNodeId, draft: LinkDraft): string {
       const title = coverTitleOf(brief)
       return title ? `已确认：${title.slice(0, 16)}` : '已确认：沿用原标题'
     }
-    case 'sample':
-      if (!hasSampleImage(draft)) return '等待生成'
-      return isSampleConfirmed(draft) ? '已确认样图' : '等待确认'
+    case 'sample': {
+      if (!hasSampleImage(draft)) {
+        return coverPlanOf(draft.imagePlan)?.status === 'error' ? '样图生成失败，请重试' : '等待生成'
+      }
+      return hasValidSampleConfirmation(draft) ? '已确认样图' : '等待确认'
+    }
     case 'batch': {
       const generation = generationProgress(draft)
-      const failed = deliveryPagePlans(draft).filter((plan) => plan.status === 'error').length
-      return `${generation.done}/${generation.total} 张 · ${failed} 失败`
+      const selected = deliveryPagePlans(draft)
+      const failed = selected.filter((plan) => plan.status === 'error').length
+      const generating = selected.filter((plan) => plan.status === 'generating').length
+      const suffix = generating > 0 ? `${generating} 张生成中` : failed > 0 ? `${failed} 失败` : '0 失败'
+      return `${generation.done}/${generation.total} 张 · ${suffix}`
     }
-    case 'preview':
+    case 'preview': {
+      const progress = deliveryProgress(draft)
+      if (!progress.complete) {
+        if (progress.failed > 0) return `有 ${progress.failed} 张生成失败`
+        if (progress.generating > 0) return `${progress.done}/${progress.total} 张 · 生成中`
+        return `${progress.done}/${progress.total} 张 · 还有 ${progress.missing} 张未完成`
+      }
       if (draft.previewedAt) return '已打开预览'
-      return isConfirmed(draft) ? '打开弹窗预览' : '等待确认'
+      return isConfirmed(draft) ? '结果已就绪，打开预览' : '等待确认'
+    }
   }
 }
 
 function nodeStatus(id: LinkNodeId, draft: LinkDraft, run: LinkNodeRun | undefined): WorkflowStatusKey {
   if (run?.status === 'running') return 'running'
-  if (id === 'batch' && deliveryPagePlans(draft).some((plan) => plan.status === 'generating')) return 'running'
   if (run?.status === 'waiting') return 'waiting_human'
   if (run?.status === 'error') return 'error'
-  if (run?.status === 'aborted') return 'warning'
+  if (run?.status === 'aborted') return canRunNode(id, draft) ? 'ready' : 'idle'
 
   const done = hasDoneData(id, draft)
   const stale = hasStaleAnalysis(draft)
 
   if (id === 'preview') {
-    if (draft.previewedAt) return stale ? 'warning' : 'success'
+    const progress = deliveryProgress(draft)
+    if (draft.previewedAt) return stale ? 'warning' : progress.complete ? 'success' : 'ready'
     return canRunNode(id, draft) ? 'ready' : 'idle'
   }
   if (id === 'analyze') {
@@ -483,12 +591,15 @@ function nodeStatus(id: LinkNodeId, draft: LinkDraft, run: LinkNodeRun | undefin
     return 'waiting_human'
   }
   if (id === 'sample') {
-    if (!hasSampleImage(draft)) return canRunNode(id, draft) ? 'ready' : 'idle'
-    return isSampleConfirmed(draft) ? 'success' : 'waiting_human'
+    if (!hasSampleImage(draft)) {
+      if (coverPlanOf(draft.imagePlan)?.status === 'error') return 'error'
+      return canRunNode(id, draft) ? 'ready' : 'idle'
+    }
+    return hasValidSampleConfirmation(draft) ? 'success' : 'waiting_human'
   }
   if (id === 'batch') {
+    if (deliveryPagePlans(draft).some((plan) => plan.status === 'error')) return 'error'
     if (done) return 'success'
-    if (deliveryPagePlans(draft).some((plan) => plan.status === 'error')) return 'warning'
     return canRunNode(id, draft) ? 'ready' : 'idle'
   }
   if (id === 'content' && draft.source && /安全限制|访问频繁|异常访问/.test(draft.source.title)) {
@@ -524,6 +635,19 @@ function substepStatus(
   return 'pending'
 }
 
+function nodeError(id: LinkNodeId, draft: LinkDraft, run: LinkNodeRun | undefined): string | null {
+  if (run?.status === 'error') return run.error ?? '运行失败'
+  if (id === 'sample') {
+    const cover = coverPlanOf(draft.imagePlan)
+    if (cover?.status === 'error' && !hasSampleImage(draft)) return cover.error ?? '样图生成失败，请重新生成'
+  }
+  if (id === 'batch') {
+    const failed = deliveryPagePlans(draft).filter((plan) => plan.status === 'error')
+    if (failed.length > 0) return failed.find((plan) => plan.error)?.error ?? `有 ${failed.length} 张内容卡片生成失败`
+  }
+  return null
+}
+
 export function deriveLinkNodes(input: { draft: LinkDraft; run: LinkRunMap }): LinkNodeView[] {
   return LINK_NODE_IDS.map((id) => {
     const definition = LINK_NODE_DEFINITIONS[id]
@@ -543,11 +667,22 @@ export function deriveLinkNodes(input: { draft: LinkDraft; run: LinkRunMap }): L
         total: run?.total ?? null,
         detail: run?.substep === item.id ? (run.detail ?? null) : null,
       })),
-      error: run?.status === 'error' ? (run.error ?? '运行失败') : null,
+      error: nodeError(id, input.draft, run),
       progress,
       startedAt: run?.startedAt ?? null,
     }
   })
+}
+
+/** 打开历史项目时默认选中的节点：优先暴露错误，再是警告、等待人工、可运行。 */
+export function defaultSelectedNodeId(nodes: LinkNodeView[]): LinkNodeId {
+  const target =
+    nodes.find((node) => node.status === 'error') ??
+    nodes.find((node) => node.status === 'warning') ??
+    nodes.find((node) => node.status === 'waiting_human') ??
+    nodes.find((node) => node.status === 'ready') ??
+    nodes[nodes.length - 1]
+  return target?.id ?? 'link'
 }
 
 /** 预览按钮是否应禁用，供 LinksPage 和 inspector preview 节点共享。 */
@@ -581,18 +716,19 @@ export function selectedGenerationTargets(draft: LinkDraft): SelectedGenerationT
   }
 }
 
-/** 顶部/批量节点「继续生成」可用：自动流程还有步骤，或选中批量失败等待继续重试。 */
+/** 顶部/批量节点「继续生成」可用：自动流程还有步骤，或存在可恢复生成的目标。 */
 export function canContinueGeneration(draft: LinkDraft): boolean {
   const step = nextAutoLinkStep(draft)
   if (step.kind === 'action') return true
-  return step.kind === 'wait' && step.node === 'batch' && selectedGenerationTargets(draft).continuePages.length > 0
+  const readiness = batchReadiness(draft)
+  return step.kind === 'wait' && step.node === 'batch' && readiness.ready
 }
 
-/** 顶部/批量节点「重新生成」可用：封面/文案已确认且存在封面样图或已完成/失败的已选内容卡片。 */
+/** 顶部/批量节点「重新生成」只重做已选且已完成/失败的内容卡片，必须有有效样图确认。 */
 export function canRegenerateSelection(draft: LinkDraft): boolean {
   if (!canGenerateSingleImage(draft) || hasStaleAnalysis(draft)) return false
-  const targets = selectedGenerationTargets(draft)
-  return targets.regenerateCover || targets.regeneratePages.length > 0
+  if (!hasValidSampleConfirmation(draft)) return false
+  return selectedGenerationTargets(draft).regeneratePages.length > 0
 }
 
 /**
@@ -609,7 +745,10 @@ export function nextAutoLinkStep(draft: LinkDraft): LinkAutoStep {
   }
   if (step.node === 'sample') {
     if (!hasSampleImage(draft)) return step
-    if (draft.sampleCheck && !draft.sampleCheck.matched) {
+    if (!draft.sampleCheck) {
+      return { kind: 'wait', node: 'sample', message: '样图已生成，请检查并确认样图' }
+    }
+    if (!draft.sampleCheck.matched) {
       return { kind: 'wait', node: 'sample', message: '样图文字校对未通过，请检查后继续生成' }
     }
     const expectedSampleVersion = computeSampleVersion(draft)

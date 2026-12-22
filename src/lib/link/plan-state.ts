@@ -8,7 +8,7 @@ export interface PlanImageRecordLike {
 
 /** 清掉生成结果，保留已经整理好的画面描述和文字行。 */
 export function resetPlanOutputs(plans: LinkImagePlan[]): LinkImagePlan[] {
-  return plans.map((plan) => ({ ...plan, status: 'idle', imageId: null }))
+  return plans.map((plan) => ({ ...plan, status: 'idle', imageId: null, error: null, stopped: false }))
 }
 
 /** sample 和 done 都表示这一页已经有可用图；批量生成不应再重做样图。 */

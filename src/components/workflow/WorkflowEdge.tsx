@@ -1,4 +1,4 @@
-import { BaseEdge, type EdgeProps, getSmoothStepPath, Position } from '@xyflow/react'
+import { BaseEdge, type EdgeProps, getBezierPath, Position } from '@xyflow/react'
 import { motion, useReducedMotion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { type WorkflowEdgeTone, workflowEdgeVisual } from './edgeVisual'
@@ -19,7 +19,7 @@ export interface WorkflowEdgeData extends Record<string, unknown> {
 
 /**
  * 三套工作流共用的连线：
- * - 圆角转折 + 细线，箭头用开放 V 形；
+ * - 贝塞尔曲线 + 细线，箭头用开放 V 形；
  * - 运行中的边在实线上叠一段低速流动的虚线，而不是整条线闪烁；
  * - 节点开始运行时，光点沿路径走一次，交代“接力”这件事。
  */
@@ -48,15 +48,14 @@ export function WorkflowEdge({
     targetX + (targetPosition === Position.Left ? -ARROW_GAP : targetPosition === Position.Right ? ARROW_GAP : 0)
   const pathTargetY =
     targetY + (targetPosition === Position.Top ? -ARROW_GAP : targetPosition === Position.Bottom ? ARROW_GAP : 0)
-  const [edgePath] = getSmoothStepPath({
+  const [edgePath] = getBezierPath({
     sourceX,
     sourceY,
     sourcePosition,
     targetX: pathTargetX,
     targetY: pathTargetY,
     targetPosition,
-    borderRadius: 12,
-    offset: 16,
+    curvature: 0.25,
   })
 
   useEffect(() => {

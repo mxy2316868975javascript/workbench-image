@@ -120,6 +120,10 @@ export interface LinkImagePlan {
   /** 生成结果，linkImages.id */
   imageId: string | null
   status: LinkImagePlanStatus
+  /** 最近一次生成失败原因；成功或停止生成后清空 */
+  error?: string | null
+  /** 用户主动停止后保留在待生成状态，便于继续生成 */
+  stopped?: boolean
 }
 
 export type LinkCoverLineRole = 'title' | 'subtitle' | 'series' | 'badge' | 'other'

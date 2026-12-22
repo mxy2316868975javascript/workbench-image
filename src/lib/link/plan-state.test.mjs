@@ -76,3 +76,12 @@ test('selection does not depend on record order', () => {
   assert.equal(forward.get(0)?.kind, 'generated')
   assert.equal(reverse.get(0)?.kind, 'generated')
 })
+
+test('resetPlanOutputs clears failure reason and stopped flag for fresh retries', () => {
+  const [reset] = resetPlanOutputs([
+    plan({ status: 'error', error: '接口超时', stopped: false }),
+    plan({ status: 'idle', error: null, stopped: true }),
+  ])
+  assert.equal(reset.error, null)
+  assert.equal(reset.stopped, false)
+})

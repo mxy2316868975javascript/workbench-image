@@ -13,6 +13,7 @@ import {
   mergeXhsTags,
   splitTitleAndTags,
   stripHashtags,
+  XHS_CONTENT_CARD_MAX,
 } from '../link/publish-spec.ts'
 import type { TextVerifyResult } from '../link/text-compare.ts'
 import {
@@ -168,6 +169,7 @@ function sanitizeImagePlan(value: unknown): LinkImagePlan[] {
     seenIndexes.add(outputIndex)
     // generating 是内存态，页面刷新/崩溃后不应继续显示“生成中”；恢复成待生成。
     const status = item.status === 'sample' || item.status === 'done' || item.status === 'error' ? item.status : 'idle'
+    const error = status === 'error' ? readString(item.error).trim().slice(0, 300) || '生成失败' : null
     const role: LinkImageRole =
       item.role === 'cover' || item.role === 'page' ? item.role : outputIndex === 0 ? 'cover' : 'page'
     const textLines = readStringArray(item.textLines)
@@ -193,6 +195,8 @@ function sanitizeImagePlan(value: unknown): LinkImagePlan[] {
       deliverySelected: item.deliverySelected !== false,
       imageId: readString(item.imageId) || null,
       status,
+      ...(error ? { error } : {}),
+      ...(status === 'idle' && item.stopped === true ? { stopped: true } : {}),
     })
   }
   return plans.sort((a, b) => a.index - b.index)
@@ -435,6 +439,16 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
           }
         })
       : preparedPlans
+  let selectedPageCount = 0
+  const cappedPlan = imagePlan.map((plan) => {
+    if (plan.role !== 'page' || plan.deliverySelected === false) return plan
+    selectedPageCount += 1
+    if (selectedPageCount <= XHS_CONTENT_CARD_MAX) return plan
+    return { ...plan, deliverySelected: false }
+  })
+  if (selectedPageCount > XHS_CONTENT_CARD_MAX) {
+    warnings.unshift(`已选内容卡片超过 ${XHS_CONTENT_CARD_MAX} 张上限，已自动取消多出的勾选`)
+  }
   const invalidateSample = legacyImageSpec || resetCoverOutput
   return {
     id,
@@ -457,7 +471,7 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
     coverPromptRevision: COVER_PROMPT_REVISION,
     planVersion,
     noteVisionVersion: readString(value.noteVisionVersion),
-    imagePlan,
+    imagePlan: cappedPlan,
     sampleVersion: invalidateSample ? '' : readString(value.sampleVersion),
     confirmedSampleVersion: invalidateSample ? '' : readString(value.confirmedSampleVersion),
     sampleCheck: invalidateSample ? null : sanitizeSampleCheck(value.sampleCheck),

@@ -601,3 +601,74 @@ test('清洗保留内容卡版式并在非法值时回退跟随解析', () => {
   const defaultRecord = sanitizeLinkProject(base)
   assert.equal(defaultRecord?.draft.contentLayout, 'follow')
 })
+
+test('读库保留失败原因与已停止标记，并把生成中恢复为可继续的待生成', () => {
+  const record = sanitizeLinkProject({
+    id: 'p14',
+    schemaVersion: 3,
+    draft: {
+      id: 'p14',
+      planVersion: 4,
+      imagePlan: [
+        {
+          index: 1,
+          role: 'page',
+          sourceIndex: 0,
+          illustration: '画面',
+          textLines: ['标题'],
+          imageId: null,
+          status: 'error',
+          error: '接口超时',
+        },
+        {
+          index: 2,
+          role: 'page',
+          sourceIndex: 1,
+          illustration: '画面',
+          textLines: ['标题'],
+          imageId: null,
+          status: 'idle',
+          stopped: true,
+        },
+        {
+          index: 3,
+          role: 'page',
+          sourceIndex: 2,
+          illustration: '画面',
+          textLines: ['标题'],
+          imageId: 'half',
+          status: 'generating',
+          error: '旧的失败',
+        },
+      ],
+    },
+  })
+  assert.ok(record)
+  assert.equal(record.draft.imagePlan[0]?.status, 'error')
+  assert.equal(record.draft.imagePlan[0]?.error, '接口超时')
+  assert.equal(record.draft.imagePlan[1]?.stopped, true)
+  assert.equal(record.draft.imagePlan[2]?.status, 'idle')
+  assert.equal(record.draft.imagePlan[2]?.error, undefined)
+})
+
+test('读库时自动把超过 17 张的已选内容卡片裁回上限', () => {
+  const imagePlan = Array.from({ length: 19 }, (_, index) => ({
+    index: index + 1,
+    role: 'page',
+    sourceIndex: index,
+    illustration: '画面',
+    textLines: ['标题'],
+    imageId: null,
+    status: 'idle',
+    deliverySelected: true,
+  }))
+  const record = sanitizeLinkProject({
+    id: 'p15',
+    schemaVersion: 3,
+    draft: { id: 'p15', planVersion: 4, imagePlan },
+  })
+  assert.ok(record)
+  const selected = record.draft.imagePlan.filter((plan) => plan.deliverySelected !== false)
+  assert.equal(selected.length, 17)
+  assert.ok(record.draft.warnings.some((warning) => warning.includes('17')))
+})

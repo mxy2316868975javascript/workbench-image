@@ -28,10 +28,11 @@ export function LinksPage() {
   const runningZh = useLinkWorkflow((state) => state.runningZh)
   const autoRunning = useLinkWorkflow((state) => state.autoRunning)
   const pipelineRunning = useLinkWorkflow((state) => state.pipelineRunning)
+  const batchRunning = useLinkWorkflow((state) => state.batchRunning)
   const restoring = useLinkWorkflow((state) => state.restoring)
   const pipelineBusy = runningZh || autoRunning || pipelineRunning || restoring
   const imageBusy = draft.imagePlan.some((plan) => plan.status === 'generating')
-  const running = pipelineBusy || imageBusy
+  const running = pipelineBusy || batchRunning || imageBusy
   const statusMessage = useLinkWorkflow((state) => state.statusMessage)
   const error = useLinkWorkflow((state) => state.error)
   const history = useLinkWorkflow((state) => state.history)
@@ -94,10 +95,17 @@ export function LinksPage() {
   const resumable = Boolean(draft.source && target?.id === draft.id)
   const canContinue = resumable && canContinueGeneration(draft)
   const canRegenerate = resumable && canRegenerateSelection(draft)
-  const continueTitle = !canContinue ? (nextStep.kind === 'wait' ? nextStep.message : '没有待继续的步骤') : undefined
+  const nextIsPreview = nextStep.kind === 'action' && nextStep.action === 'preview'
+  const continueTitle = !canContinue
+    ? nextStep.kind === 'wait'
+      ? nextStep.message
+      : '没有待继续的步骤'
+    : nextIsPreview
+      ? '全部已选图片已生成，打开结果预览'
+      : '只补未完成、失败或已停止的已选图片，已完成的不重做'
   const regenerateTitle = canRegenerate
-    ? '重新生成封面样图和当前勾选且已生成/失败的内容卡片，未勾选和待生成卡片不动'
-    : '需要先确认文案和封面，并已有封面样图或已选的内容卡片'
+    ? '重做当前勾选且已完成/失败的内容卡片，不改封面和待生成卡片'
+    : '需要先确认文案、封面和样图，并已有已完成或失败的已选内容卡片'
 
   useEffect(() => {
     if (bootstrapped.current) return
@@ -231,7 +239,7 @@ export function LinksPage() {
                 onClick={() => void continueRun()}
                 className="h-7 px-2.5"
               >
-                继续生成
+                {nextIsPreview ? '打开预览' : '继续生成'}
               </Button>
               <Button
                 size="sm"
@@ -278,8 +286,8 @@ export function LinksPage() {
               size="sm"
               variant="ghost"
               className="h-7 w-7 px-0 text-danger hover:bg-danger-soft"
-              aria-label="停止"
-              title="停止"
+              aria-label="停止全部"
+              title="停止全部进行中的任务"
               onClick={() => stop()}
             >
               <Square className="h-3.5 w-3.5" />
@@ -292,7 +300,7 @@ export function LinksPage() {
         <div className="shrink-0 space-y-1 border-b border-line bg-panel/60 px-4 py-1.5">
           {statusMessage ? (
             <p className="flex items-center gap-1.5 text-[10px] text-ink-3">
-              {autoRunning || runningZh ? <Spinner className="h-3 w-3" /> : null}
+              {running ? <Spinner className="h-3 w-3" /> : null}
               {statusMessage}
             </p>
           ) : null}

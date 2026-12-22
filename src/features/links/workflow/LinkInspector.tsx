@@ -8,6 +8,7 @@ import { WorkflowInspectorHeader } from '@/components/workflow/WorkflowInspector
 import { WorkflowInspectorSection } from '@/components/workflow/WorkflowInspectorSection'
 import { formatDateTime } from '@/lib/date-time'
 import { coverPlanOf, isDeliverySelected, planRoleLabel } from '@/lib/link/plan-layout'
+import { isPlanComplete } from '@/lib/link/plan-state'
 import { XHS_CONTENT_CARD_MAX } from '@/lib/link/publish-spec'
 import { LINK_STYLE_PRESETS, stylePresetOf } from '@/lib/link/style-presets'
 import type {
@@ -40,14 +41,15 @@ import {
   buildVisionDetails,
 } from './inspector-details'
 import {
+  batchReadiness,
   canGenerateSingleImage,
   canRegenerateSelection,
-  generationProgress,
+  deliveryExportState,
   hasSampleImage,
   hasStaleAnalysis,
+  hasValidSampleConfirmation,
   isConfirmed,
   isCoverConfirmed,
-  isSampleConfirmed,
   LINK_STATUS_LABEL,
   type LinkNodeId,
   type LinkNodeView,
@@ -146,13 +148,23 @@ export const LinkInspector = memo(function LinkInspector({
   const hasImageCache = images.some(Boolean)
   const node = nodes.find((item) => item.id === nodeId) ?? nodes[0]
   const activeStyleId = stylePresetOf(generationConfig.styleNote)?.id ?? null
-  const running = runningZh
+  const running = runningZh || busy
   const currentGenerated = generated
   const currentPartial = generatedPartial
-  const currentProgress = generationProgress(draft)
-  const sampleConfirmed = isSampleConfirmed(draft)
+  const sampleConfirmed = hasValidSampleConfirmation(draft)
   const hasSample = hasSampleImage(draft)
-  const generateDisabled = busy || !draft.noteContent || !isConfirmed(draft)
+  const generateBlockedReason = busy
+    ? '当前任务运行中，先停止或等待完成'
+    : !draft.noteContent
+      ? '先完成图片解析'
+      : !isConfirmed(draft)
+        ? '先确认文案'
+        : !isCoverConfirmed(draft)
+          ? '先确认封面'
+          : null
+  const generateDisabled = Boolean(generateBlockedReason)
+  const deliveryState = deliveryExportState(draft)
+  const batchReady = batchReadiness(draft)
   const viewer = useImageViewer()
   const sourceItems = useMemo<LinkImageItem[]>(
     () =>
@@ -204,7 +216,7 @@ export const LinkInspector = memo(function LinkInspector({
     const items: LinkImageItem[] = []
     if (sampleSourceItem) items.push(sampleSourceItem)
     if (sampleImage) {
-      const sampleLabel = '封面样图'
+      const sampleLabel = '样图'
       items.push({
         id: `sample-${sampleIndex}`,
         src: sampleImage,
@@ -618,21 +630,24 @@ export const LinkInspector = memo(function LinkInspector({
                   <div className="flex gap-1.5">
                     <button
                       type="button"
-                      className="text-[9px] text-ink-3 hover:text-ink"
+                      disabled={busy}
+                      className="text-[9px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={() => onAddCoverLine('subtitle')}
                     >
                       +副标题
                     </button>
                     <button
                       type="button"
-                      className="text-[9px] text-ink-3 hover:text-ink"
+                      disabled={busy}
+                      className="text-[9px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={() => onAddCoverLine('series')}
                     >
                       +系列
                     </button>
                     <button
                       type="button"
-                      className="text-[9px] text-ink-3 hover:text-ink"
+                      disabled={busy}
+                      className="text-[9px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={() => onAddCoverLine('badge')}
                     >
                       +期数
@@ -645,6 +660,7 @@ export const LinkInspector = memo(function LinkInspector({
                     <input
                       value={line.text}
                       maxLength={line.role === 'title' ? 20 : 40}
+                      disabled={busy}
                       onChange={(event) => onUpdateCoverLine(index, event.target.value)}
                       placeholder="这一行要画的文字"
                       className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
@@ -658,7 +674,8 @@ export const LinkInspector = memo(function LinkInspector({
                       <button
                         type="button"
                         aria-label="删除这一行"
-                        className="shrink-0 px-1 text-[11px] text-ink-3 hover:text-warn"
+                        disabled={busy}
+                        className="shrink-0 px-1 text-[11px] text-ink-3 hover:text-warn disabled:cursor-not-allowed disabled:opacity-50"
                         onClick={() => onRemoveCoverLine(index)}
                       >
                         ×
@@ -668,12 +685,18 @@ export const LinkInspector = memo(function LinkInspector({
                 ))}
                 {draft.coverSource ? (
                   <div className="flex flex-wrap gap-2 pt-1">
-                    <button type="button" className="text-[9px] text-ink-3 hover:text-ink" onClick={onResetCoverLines}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="text-[9px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={onResetCoverLines}
+                    >
                       恢复原封面结构
                     </button>
                     <button
                       type="button"
-                      className="text-[9px] text-ink-3 hover:text-ink"
+                      disabled={busy}
+                      className="text-[9px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={onRestoreOriginalCover}
                     >
                       恢复原封面
@@ -684,7 +707,7 @@ export const LinkInspector = memo(function LinkInspector({
             ) : null}
             <DetailSections sections={sections} />
             {confirmed && coverDirty ? (
-              <p className="text-[10px] text-warn">封面文字有改动，重新确认后会重置封面样图。</p>
+              <p className="text-[10px] text-warn">封面文字有改动，请重新确认封面并生成样图。</p>
             ) : null}
             <div className="flex flex-wrap gap-2">
               <Button
@@ -769,6 +792,7 @@ export const LinkInspector = memo(function LinkInspector({
                 <input
                   type="checkbox"
                   checked={generationConfig.useReference}
+                  disabled={busy}
                   onChange={(event) => onUpdateConfig({ useReference: event.target.checked })}
                 />
                 参考原图（图生图）
@@ -777,6 +801,7 @@ export const LinkInspector = memo(function LinkInspector({
                 <input
                   type="checkbox"
                   checked={generationConfig.coverUseReference}
+                  disabled={busy}
                   onChange={(event) => onUpdateConfig({ coverUseReference: event.target.checked })}
                 />
                 封面参考原图（只参考主体，重新构图）
@@ -806,6 +831,7 @@ export const LinkInspector = memo(function LinkInspector({
               </div>
               <input
                 value={generationConfig.styleNote}
+                disabled={busy}
                 onChange={(event) => onUpdateConfig({ styleNote: event.target.value })}
                 placeholder="画风补充，可直接选择上方预设或自定义"
                 className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
@@ -815,6 +841,7 @@ export const LinkInspector = memo(function LinkInspector({
               </p>
               <input
                 value={generationConfig.signature}
+                disabled={busy}
                 onChange={(event) => onUpdateConfig({ signature: event.target.value })}
                 placeholder="全局落款，例如 @嗨 momo；留空不显示"
                 className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
@@ -880,15 +907,16 @@ export const LinkInspector = memo(function LinkInspector({
                   variant="primary"
                   leftIcon={<Play className="h-3.5 w-3.5" />}
                   disabled={generateDisabled}
+                  title={generateBlockedReason ?? undefined}
                   onClick={() => onGenerateSample()}
                 >
-                  生成封面样图
+                  生成样图
                 </Button>
               </div>
             ) : (
               <div className="space-y-2">
                 <EmptyState
-                  title="还没有封面样图"
+                  title="还没有样图"
                   description="原笔记没有独立封面图，将按封面文案额外生成一张封面，不占用原图内容页。"
                 />
                 <Button
@@ -896,9 +924,10 @@ export const LinkInspector = memo(function LinkInspector({
                   variant="primary"
                   leftIcon={<Play className="h-3.5 w-3.5" />}
                   disabled={generateDisabled}
+                  title={generateBlockedReason ?? undefined}
                   onClick={() => onGenerateSample()}
                 >
-                  生成封面样图
+                  生成样图
                 </Button>
               </div>
             )}
@@ -910,24 +939,51 @@ export const LinkInspector = memo(function LinkInspector({
                   variant="primary"
                   leftIcon={<Play className="h-3.5 w-3.5" />}
                   disabled={generateDisabled}
+                  title={generateBlockedReason ?? undefined}
                   onClick={() => onGenerateSample()}
                 >
-                  重新生成封面样图
+                  重新生成样图
                 </Button>
               ) : null}
               <Button
                 size="sm"
                 variant="secondary"
                 leftIcon={<Check className="h-3.5 w-3.5" />}
-                disabled={!hasSample || sampleConfirmed || busy}
-                title={sampleConfirmed ? '已确认，重新生成样图后自动解除' : !hasSample ? '先生成样图' : undefined}
+                disabled={!hasSample || sampleConfirmed || busy || !isCoverConfirmed(draft)}
+                title={
+                  sampleConfirmed
+                    ? '已确认，重新生成样图后自动解除'
+                    : !hasSample
+                      ? '先生成样图'
+                      : !isCoverConfirmed(draft)
+                        ? '先确认封面，再确认样图'
+                        : undefined
+                }
                 onClick={() => onConfirmSample()}
               >
                 确认样图
               </Button>
+              {sampleConfirmed && batchReady.ready ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  leftIcon={<Play className="h-3.5 w-3.5" />}
+                  disabled={busy}
+                  title={batchReady.reason ?? undefined}
+                  onClick={() => onContinueGeneration()}
+                >
+                  开始批量生成（{batchReady.targets.length} 张）
+                </Button>
+              ) : null}
             </div>
             {sampleConfirmed ? (
-              <p className="text-[10px] text-success">样图已确认，可以批量生成。</p>
+              <p className="text-[10px] text-success">
+                {batchReady.ready
+                  ? '样图已确认，可以开始批量生成。'
+                  : batchReady.reason === '没有待继续生成的内容卡片'
+                    ? '样图已确认，已选内容卡片都已生成，可去「结果预览」查看。'
+                    : '样图已确认，可以批量生成。'}
+              </p>
             ) : hasSample ? (
               <p className="text-[9px] leading-4 text-ink-3">
                 自动流程会检查文字并继续批量生成；停止后可在这里调整配置或重新生成样图。
@@ -938,24 +994,46 @@ export const LinkInspector = memo(function LinkInspector({
       }
 
       case 'batch': {
-        const progress = currentProgress
         const sections = buildBatchDetails(draft)
         const selectedPages = currentPlans.filter((plan) => plan.role === 'page' && isDeliverySelected(plan))
         const selectedDeliveryCount = selectedPages.length
-        // 单张生成只要求封面和文案已确认。
+        const selectedDoneCount = selectedPages.filter(isPlanComplete).length
         const singleReady = canGenerateSingleImage(draft)
         const imageGenerating = currentPlans.some((plan) => plan.status === 'generating')
         const batchBusy = pipelineBusy || running || imageGenerating
         const generationTargets = selectedGenerationTargets(draft)
-        const canContinueBatch = sampleConfirmed && generationTargets.continuePages.length > 0
+        const pendingCount = generationTargets.continuePages.length
+        const failedCount = selectedPages.filter((plan) => plan.status === 'error').length
         const canRegenerateBatch = canRegenerateSelection(draft)
+        const regenerateCount = generationTargets.regeneratePages.length
+        const canContinueBatch = batchReady.ready && !batchBusy
+        const continueLabel =
+          pendingCount === 0
+            ? '继续生成剩余'
+            : failedCount > 0 && pendingCount === failedCount
+              ? `重试失败卡片（${pendingCount} 张）`
+              : selectedDoneCount > 0 || failedCount > 0
+                ? `继续生成剩余（${pendingCount} 张）`
+                : `开始批量生成（${pendingCount} 张）`
+        const continueTitle = batchBusy
+          ? '批量生成中，先停止或等待完成'
+          : (batchReady.reason ?? '只补当前勾选且未完成的卡片，已完成的不重做')
+        const regenerateTitle = batchBusy
+          ? '批量生成中，先停止或等待完成'
+          : !sampleConfirmed
+            ? '先确认样图后再重新生成内容卡片'
+            : !singleReady
+              ? '先确认文案和封面后再重新生成'
+              : regenerateCount === 0
+                ? '没有已完成或失败的已选内容卡片可重新生成'
+                : `重做已选且已完成/失败的 ${regenerateCount} 张内容卡片，已完成和待生成卡片不动`
         return (
           <div className="space-y-4">
             <div className="grid grid-cols-3 gap-1.5">
               {[
-                { label: '已生成', value: progress.done },
-                { label: '总数', value: progress.total },
-                { label: '失败', value: selectedPages.filter((plan) => plan.status === 'error').length },
+                { label: '已选交付', value: `${deliveryState.done}/${deliveryState.total}` },
+                { label: '失败', value: deliveryState.failed },
+                { label: '本轮进度', value: node.progress ? `${node.progress.done}/${node.progress.total}` : '—' },
               ].map((item) => (
                 <div key={item.label} className="rounded-lg border border-line bg-subtle/35 px-2 py-1.5">
                   <p className="font-mono text-[13px] font-semibold tabular-nums text-ink">{item.value}</p>
@@ -1006,7 +1084,7 @@ export const LinkInspector = memo(function LinkInspector({
                   .map((plan) => {
                     const label =
                       plan.status === 'error'
-                        ? '生成失败'
+                        ? `失败${plan.error ? `：${plan.error.slice(0, 18)}` : ''}`
                         : plan.status === 'done'
                           ? '已生成'
                           : plan.status === 'generating'
@@ -1015,15 +1093,33 @@ export const LinkInspector = memo(function LinkInspector({
                               ? plan.role === 'cover'
                                 ? '样图'
                                 : '已生成'
-                              : '待生成'
+                              : plan.stopped
+                                ? '已停止'
+                                : '待生成'
                     const actionLabel =
                       plan.role === 'cover'
                         ? plan.status === 'error' || plan.status === 'done' || plan.status === 'sample'
                           ? '重新生成样图'
-                          : '生成封面'
+                          : '生成样图'
                         : plan.status === 'error' || plan.status === 'done'
                           ? '重新生成'
-                          : '生成这张'
+                          : plan.stopped
+                            ? '继续生成'
+                            : '生成这张'
+                    const checked = isDeliverySelected(plan)
+                    const atDeliveryLimit = !checked && selectedDeliveryCount >= XHS_CONTENT_CARD_MAX
+                    const disabledReason =
+                      busy || imageGenerating
+                        ? '当前任务运行中，先停止或等待完成'
+                        : !singleReady
+                          ? !isCoverConfirmed(draft)
+                            ? '先确认封面，再单张生成'
+                            : !isConfirmed(draft)
+                              ? '先确认文案，再单张生成'
+                              : '分析已过期，请重新分析'
+                          : plan.role === 'page' && !checked
+                            ? '先勾选该卡片参与交付，再生成或重新生成'
+                            : null
                     return (
                       <div
                         key={plan.index}
@@ -1034,15 +1130,26 @@ export const LinkInspector = memo(function LinkInspector({
                             <input
                               type="checkbox"
                               aria-label={`卡片 ${plan.index} 参与交付`}
-                              checked={isDeliverySelected(plan)}
+                              checked={checked}
+                              disabled={busy || atDeliveryLimit}
+                              title={
+                                busy
+                                  ? '生成中，暂时不能调整勾选'
+                                  : atDeliveryLimit
+                                    ? `最多勾选 ${XHS_CONTENT_CARD_MAX} 张内容卡片`
+                                    : undefined
+                              }
                               onChange={(event) => onSetDeliverySelected(plan.index, event.target.checked)}
-                              className="mt-0.5 h-3 w-3 shrink-0"
+                              className="mt-0.5 h-3 w-3 shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
                             />
                           ) : null}
                           <div className="min-w-0 flex-1">
                             <span className="text-[10px] text-ink-2">
                               {planRoleLabel(plan)} · {label}
                             </span>
+                            {plan.error ? (
+                              <p className="mt-0.5 text-[9px] leading-4 text-danger">{plan.error}</p>
+                            ) : null}
                             {plan.structure?.panels.length ? (
                               <ul className="mt-0.5 space-y-0.5 text-[9px] leading-4 text-ink-3">
                                 {plan.structure.panels.map((panel) => {
@@ -1081,14 +1188,8 @@ export const LinkInspector = memo(function LinkInspector({
                           <Button
                             size="sm"
                             variant="ghost"
-                            disabled={
-                              pipelineBusy || !singleReady || (plan.role === 'page' && !isDeliverySelected(plan))
-                            }
-                            title={
-                              plan.role === 'page' && !isDeliverySelected(plan)
-                                ? '先勾选该卡片参与交付，再生成或重新生成'
-                                : undefined
-                            }
+                            disabled={Boolean(disabledReason)}
+                            title={disabledReason ?? undefined}
                             onClick={() => onRetryImage(plan.index)}
                           >
                             {actionLabel}
@@ -1100,16 +1201,24 @@ export const LinkInspector = memo(function LinkInspector({
               </div>
             ) : null}
             <DetailSections sections={sections} />
-            <p className="text-[9px] leading-4 text-ink-3">默认只生成勾选的前 3 张；可在列表勾选其他卡片后继续生成。</p>
+            <p className="text-[9px] leading-4 text-ink-3">
+              默认只生成勾选的前 3 张；已完成且有效的图会被跳过，未完成、失败或已停止的卡片会继续生成。
+            </p>
             {!sampleConfirmed ? (
               <p className="text-[9px] leading-4 text-warn">
-                {hasSample ? '样图配置已变化，请回到「生成样图」重新确认后再批量生成。' : '先确认样图，再批量生成。'}
+                {!isCoverConfirmed(draft)
+                  ? '封面文案已修改，请先重新确认封面并生成样图。'
+                  : !hasSample
+                    ? '先确认样图，再批量生成。'
+                    : draft.sampleCheck && !draft.sampleCheck.matched
+                      ? '样图文字校对未通过，请回到「样图」检查并确认后再批量生成。'
+                      : '样图配置已变化，请回到「样图」重新确认后再批量生成。'}
               </p>
             ) : null}
             {node.progress ? (
               <div className="flex items-center gap-2 text-[10px] text-ink-3">
-                {running ? <Spinner className="h-3 w-3" /> : null}
-                进度 {node.progress.done}/{node.progress.total}
+                {running || imageGenerating ? <Spinner className="h-3 w-3" /> : null}
+                本轮进度 {node.progress.done}/{node.progress.total}
               </div>
             ) : null}
             <div className="flex flex-wrap gap-2">
@@ -1117,31 +1226,21 @@ export const LinkInspector = memo(function LinkInspector({
                 size="sm"
                 variant="primary"
                 leftIcon={<Play className="h-3.5 w-3.5" />}
-                disabled={batchBusy || !canContinueBatch}
-                title={
-                  !sampleConfirmed
-                    ? '先确认样图，再继续生成'
-                    : generationTargets.continuePages.length === 0
-                      ? '没有待继续生成或待重试的已选卡片'
-                      : '继续生成当前勾选且未完成的卡片，不重做已完成图'
-                }
+                disabled={!canContinueBatch}
+                title={continueTitle}
                 onClick={() => onContinueGeneration()}
               >
-                继续生成剩余
+                {continueLabel}
               </Button>
               <Button
                 size="sm"
                 variant="secondary"
                 leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
                 disabled={batchBusy || !canRegenerateBatch}
-                title={
-                  canRegenerateBatch
-                    ? '重新生成封面样图和当前勾选且已生成/失败的内容卡片，未勾选和待生成卡片不动'
-                    : '需要先确认文案和封面，并已有封面样图或已选的内容卡片'
-                }
+                title={regenerateTitle}
                 onClick={() => onRegenerateSelected()}
               >
-                重新生成已选
+                重新生成已选（{regenerateCount} 张）
               </Button>
               {running || imageGenerating ? (
                 <Button
@@ -1150,12 +1249,12 @@ export const LinkInspector = memo(function LinkInspector({
                   leftIcon={<Square className="h-3.5 w-3.5" />}
                   onClick={() => onStop()}
                 >
-                  停止
+                  停止全部
                 </Button>
               ) : null}
             </div>
             <p className="text-[9px] leading-4 text-ink-3">
-              「继续生成剩余」只补当前勾选且未完成的卡片；「重新生成已选」重做封面样图和当前勾选且已生成/失败的内容卡片，未勾选与待生成卡片不动。
+              「继续生成剩余」只补当前勾选且未完成的内容卡片，失败、停止或刷新中断的卡片都会继续，已完成的不重做；「重新生成已选」只重做已完成/失败的已选内容卡片，不改封面和待生成卡片。
             </p>
             <p className="text-[9px] leading-4 text-ink-3">
               金句卡按原文事实规划，内容卡版式可在样图节点选择：跟随解析 / 只用单格 /
@@ -1167,16 +1266,30 @@ export const LinkInspector = memo(function LinkInspector({
 
       case 'preview': {
         const sections = buildDeliveryDetails(draft)
+        const ready = deliveryState.ready
+        const title = ready
+          ? '结果已经备好'
+          : deliveryState.failed > 0
+            ? `有 ${deliveryState.failed} 张生成失败`
+            : deliveryState.generating > 0
+              ? `还有 ${deliveryState.generating} 张正在生成`
+              : `还有 ${deliveryState.missing} 张未完成`
         return (
           <div className="space-y-4">
-            <div className="rounded-xl border border-success/30 bg-success-soft/40 px-3 py-3">
+            <div
+              className={
+                ready
+                  ? 'rounded-xl border border-success/30 bg-success-soft/40 px-3 py-3'
+                  : 'rounded-xl border border-warn/30 bg-warn-soft/40 px-3 py-3'
+              }
+            >
               <div className="flex items-center gap-2">
-                <Eye className="h-4 w-4 text-success" />
-                <p className="text-[12px] font-medium text-ink">结果已经备好</p>
+                <Eye className={`h-4 w-4 ${ready ? 'text-success' : 'text-warn'}`} />
+                <p className="text-[12px] font-medium text-ink">{title}</p>
               </div>
               <p className="mt-1 text-[10px] leading-4 text-ink-3">
-                {currentPlans.length} 张输出（含封面），{Object.keys(currentGenerated).length} 张
-                生成图。弹窗里可以按交付、图片查看，并复制 Markdown / JSON。
+                已选交付 {deliveryState.done}/{deliveryState.total} 张（含封面）。弹窗里可以查看图片、复制 Markdown /
+                JSON，并在全部已选图片完成后导出 ZIP。
               </p>
             </div>
             {draft.previewedAt ? (
@@ -1189,6 +1302,13 @@ export const LinkInspector = memo(function LinkInspector({
                 variant="primary"
                 leftIcon={<Eye className="h-3.5 w-3.5" />}
                 disabled={previewDisabledFor(draft)}
+                title={
+                  previewDisabledFor(draft)
+                    ? '先确认文案和封面，并完成分析'
+                    : ready
+                      ? '打开结果预览'
+                      : '可先查看文案和已有图片，未完成图片仍会提示缺图'
+                }
                 onClick={() => onPreview()}
               >
                 预览结果
@@ -1198,7 +1318,7 @@ export const LinkInspector = memo(function LinkInspector({
               </Button>
             </div>
             <p className="text-[9px] leading-4 text-ink-3">
-              只做弹窗预览和复制，不下载文件。内容变化后需要重新分析并确认。
+              弹窗支持预览、复制 Markdown / JSON 和导出 ZIP；导出前需完成全部已选图片。内容变化后需要重新分析并确认。
             </p>
           </div>
         )
@@ -1236,7 +1356,9 @@ export const LinkInspector = memo(function LinkInspector({
           <span className="flex-1">{error}</span>
           <button
             type="button"
-            className="shrink-0 rounded px-1.5 py-0.5 text-[9px] hover:bg-danger/10"
+            disabled={busy || running}
+            title={busy || running ? '当前任务运行中，先停止再重试' : '重试当前节点'}
+            className="shrink-0 rounded px-1.5 py-0.5 text-[9px] hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-50"
             onClick={() => onRetry(node.id)}
           >
             重试

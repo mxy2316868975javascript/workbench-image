@@ -24,6 +24,13 @@ export interface ExportLinkResult {
 async function createPackage(draft: LinkDraft): Promise<{ result: ExportLinkResult; title: string }> {
   const records: LinkImageRecord[] = await listLinkImages(draft.id)
   const plans = sortPlansByOutputOrder(draft.imagePlan).filter(isDeliverySelected)
+  const incomplete = plans.filter((plan) => plan.status !== 'done' && plan.status !== 'sample')
+  if (incomplete.length > 0) {
+    throw new AppError({
+      kind: 'validation',
+      message: `还有 ${incomplete.length} 张已选图片未完成，先继续生成再导出`,
+    })
+  }
   const indexes = plans.map((plan) => plan.index)
   const deliveryOrder = new Map(plans.map((plan, position) => [plan.index, position]))
   const completedIndexes = new Set(
