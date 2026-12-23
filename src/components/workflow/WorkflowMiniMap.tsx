@@ -8,6 +8,7 @@ import './workflow-minimap.css'
 export interface WorkflowMiniMapProps {
   statusOf: (node: Node) => WorkflowStatusKey
   stageOf?: (node: Node) => WorkflowStage | undefined
+  onNodeClick?: (id: string) => void
   className?: string
   style?: CSSProperties
 }
@@ -16,7 +17,7 @@ export interface WorkflowMiniMapProps {
  * 缩略图里的节点不是状态色块，而是主节点卡的微缩版。
  * MiniMap 给的是流程坐标，所有细节按节点宽高比例计算，避免被缩放成 0.1px。
  */
-function WorkflowMiniMapNode({ x, y, width, height, className, selected }: MiniMapNodeProps) {
+function WorkflowMiniMapNode({ id, x, y, width, height, className, selected, onClick }: MiniMapNodeProps) {
   const radius = Math.min(width, height) * 0.18
   const strokeWidth = Math.max(4, width * 0.022)
   const ringOffset = Math.max(4, width * 0.04)
@@ -28,7 +29,11 @@ function WorkflowMiniMapNode({ x, y, width, height, className, selected }: MiniM
   const shortLineWidth = width * 0.46
 
   return (
-    <g className={cn('wf-mini', className, selected && 'is-selected')}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: 缩略图节点响应点击选中对应工作流步骤
+    <g
+      className={cn('wf-mini', className, selected && 'is-selected')}
+      onClick={onClick ? (event) => onClick(event, id) : undefined}
+    >
       {selected ? (
         <rect
           className="wf-mini__ring"
@@ -83,7 +88,7 @@ function WorkflowMiniMapNode({ x, y, width, height, className, selected }: MiniM
 }
 
 /** 三套画布共用的缩略图：圆角微缩卡 + 阶段填充 + 状态轨 + 选中环。 */
-export function WorkflowMiniMap({ statusOf, stageOf, className, style }: WorkflowMiniMapProps) {
+export function WorkflowMiniMap({ statusOf, stageOf, onNodeClick, className, style }: WorkflowMiniMapProps) {
   return (
     <MiniMap
       position="bottom-left"
@@ -93,6 +98,14 @@ export function WorkflowMiniMap({ statusOf, stageOf, className, style }: Workflo
       className={cn('workflow-minimap', className)}
       style={{ width: 160, height: 110, ...style }}
       nodeComponent={WorkflowMiniMapNode}
+      onNodeClick={
+        onNodeClick
+          ? (event, node) => {
+              event.stopPropagation()
+              onNodeClick(node.id)
+            }
+          : undefined
+      }
       nodeClassName={(node) => {
         const stage = stageOf?.(node)
         return cn(`wf-mini--${statusOf(node)}`, stage && `wf-mini--stage-${stage}`)

@@ -90,6 +90,11 @@
     0 14px 30px -18px rgb(0 0 0 / 0.9);
 }
 
+.wf-node:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 72%, #ffffff);
+  outline-offset: 2px;
+}
+
 .wf-node__icon {
   display: grid;
   width: 30px;

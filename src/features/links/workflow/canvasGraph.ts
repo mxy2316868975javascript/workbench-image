@@ -92,6 +92,7 @@ export function syncFlowNodes(
       data: { node: entry.view, signature: entry.signature },
       selected,
       draggable: false,
+      deletable: false,
       width: 238,
       style: { width: 238 },
     } satisfies LinkFlowNode

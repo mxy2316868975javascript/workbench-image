@@ -18,7 +18,7 @@ import { WorkflowMiniMap } from '@/components/workflow/WorkflowMiniMap'
 import type { WorkflowStatusKey } from '@/components/workflow/WorkflowStatus'
 import { type LinkFlowNode, type LinkNodeData, syncFlowNodes, toCanvasNodeEntry } from './canvasGraph'
 import './workflow.css'
-import { LinkWorkflowNode } from './LinkWorkflowNode'
+import { LinkNodeSelectContext, LinkWorkflowNode } from './LinkWorkflowNode'
 import { LINK_EDGES, type LinkNodeId, type LinkNodeView } from './model'
 
 const NODE_TYPES = { link: LinkWorkflowNode }
@@ -26,6 +26,9 @@ const EDGE_TYPES = { workflow: WorkflowEdge }
 const FIT_VIEW_OPTIONS = { padding: 28, maxZoom: 1 }
 const CONTROLS_FIT_OPTIONS = { padding: 28, maxZoom: 1, minZoom: 0.3 }
 const PRO_OPTIONS = { hideAttribution: true }
+const NODE_FALLBACK_WIDTH = 238
+const NODE_FALLBACK_HEIGHT = 98
+const VISIBILITY_MARGIN = 24
 
 interface LinkWorkflowCanvasProps {
   nodes: LinkNodeView[]
@@ -53,12 +56,11 @@ function miniStageOf(node: Node) {
 }
 
 function CanvasInner({ nodes, selectedId, onSelect }: LinkWorkflowCanvasProps) {
-  const { fitView } = useReactFlow()
+  const { getNodes, getViewport, setCenter } = useReactFlow()
   const nodesInitialized = useNodesInitialized()
   const wrapperRef = useRef<HTMLDivElement>(null)
   const prevStatuses = useRef<Record<LinkNodeId, WorkflowStatusKey> | null>(null)
-  const fittedRef = useRef(false)
-  const lastSizeRef = useRef('')
+  const previousSelectedRef = useRef(selectedId)
   const edgeCacheRef = useRef(new Map<string, { signature: string; edge: Edge }>())
   const previousEdgesRef = useRef<Edge[]>([])
   const [handoffAt, setHandoffAt] = useState<Record<string, number>>({})
@@ -132,54 +134,72 @@ function CanvasInner({ nodes, selectedId, onSelect }: LinkWorkflowCanvasProps) {
     [onSelect],
   )
 
+  // 选中态只由 store 驱动；程序化选中时仅在节点不在视野内的情况下平移，不改变缩放。
   useEffect(() => {
-    const element = wrapperRef.current
-    if (!element) return
-    const observer = new ResizeObserver(() => {
-      const { width, height } = element.getBoundingClientRect()
-      if (width <= 0 || height <= 0) return
-      const sizeKey = `${Math.round(width)}x${Math.round(height)}`
-      if (lastSizeRef.current === sizeKey) return
-      lastSizeRef.current = sizeKey
-      void fitView({ padding: 28, duration: 0, maxZoom: 1 })
-    })
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [fitView])
+    if (!nodesInitialized) return
+    const previous = previousSelectedRef.current
+    previousSelectedRef.current = selectedId
+    if (previous === selectedId) return
 
-  useEffect(() => {
-    if (!nodesInitialized || fittedRef.current) return
-    fittedRef.current = true
-    const timer = window.setTimeout(() => {
-      void fitView({ padding: 28, duration: 0, maxZoom: 1 })
-    }, 80)
-    return () => window.clearTimeout(timer)
-  }, [nodesInitialized, fitView])
+    const element = wrapperRef.current
+    const node = getNodes().find((item) => item.id === selectedId)
+    if (!element || !node) return
+    const { width: viewportWidth, height: viewportHeight } = element.getBoundingClientRect()
+    if (viewportWidth <= 0 || viewportHeight <= 0) return
+    const viewport = getViewport()
+    const nodeWidth = node.measured?.width ?? NODE_FALLBACK_WIDTH
+    const nodeHeight = node.measured?.height ?? NODE_FALLBACK_HEIGHT
+    const left = viewport.x + node.position.x * viewport.zoom
+    const top = viewport.y + node.position.y * viewport.zoom
+    const right = left + nodeWidth * viewport.zoom
+    const bottom = top + nodeHeight * viewport.zoom
+    const visible =
+      left >= VISIBILITY_MARGIN &&
+      top >= VISIBILITY_MARGIN &&
+      right <= viewportWidth - VISIBILITY_MARGIN &&
+      bottom <= viewportHeight - VISIBILITY_MARGIN
+    if (visible) return
+    void setCenter(node.position.x + nodeWidth / 2, node.position.y + nodeHeight / 2, {
+      zoom: viewport.zoom,
+      duration: 200,
+    })
+  }, [nodesInitialized, selectedId, getNodes, getViewport, setCenter])
 
   return (
-    <div ref={wrapperRef} className="h-full w-full min-h-0">
-      <ReactFlow
-        nodes={rfNodes}
-        edges={flowEdges}
-        onNodesChange={onNodesChange}
-        nodeTypes={NODE_TYPES}
-        edgeTypes={EDGE_TYPES}
-        onNodeClick={handleNodeClick}
-        fitView
-        fitViewOptions={FIT_VIEW_OPTIONS}
-        minZoom={0.3}
-        maxZoom={1.35}
-        nodesConnectable={false}
-        nodesDraggable={false}
-        elementsSelectable
-        proOptions={PRO_OPTIONS}
-        className="link-flow h-full w-full"
-      >
-        <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#242b38" />
-        <Controls position="top-right" showInteractive={false} fitViewOptions={CONTROLS_FIT_OPTIONS} />
-        <WorkflowMiniMap statusOf={miniStatusOf} stageOf={miniStageOf} />
-      </ReactFlow>
-    </div>
+    <LinkNodeSelectContext.Provider value={onSelect}>
+      <div ref={wrapperRef} className="h-full w-full min-h-0">
+        <ReactFlow
+          nodes={rfNodes}
+          edges={flowEdges}
+          onNodesChange={onNodesChange}
+          nodeTypes={NODE_TYPES}
+          edgeTypes={EDGE_TYPES}
+          onNodeClick={handleNodeClick}
+          fitView
+          fitViewOptions={FIT_VIEW_OPTIONS}
+          minZoom={0.3}
+          maxZoom={1.35}
+          nodesConnectable={false}
+          nodesDraggable={false}
+          nodesFocusable={false}
+          edgesFocusable={false}
+          elementsSelectable={false}
+          deleteKeyCode={null}
+          selectionKeyCode={null}
+          multiSelectionKeyCode={null}
+          proOptions={PRO_OPTIONS}
+          className="link-flow h-full w-full"
+        >
+          <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#242b38" />
+          <Controls position="top-right" showInteractive={false} fitViewOptions={CONTROLS_FIT_OPTIONS} />
+          <WorkflowMiniMap
+            statusOf={miniStatusOf}
+            stageOf={miniStageOf}
+            onNodeClick={(id) => onSelect(id as LinkNodeId)}
+          />
+        </ReactFlow>
+      </div>
+    </LinkNodeSelectContext.Provider>
   )
 }
 

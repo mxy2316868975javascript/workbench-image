@@ -1,5 +1,5 @@
 import { Check, History, Pencil, Trash2, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Badge, Button, EmptyState, IconButton, Input, Modal } from '@/components/ui'
 import { formatShortDateTime } from '@/lib/date-time'
 import type { LinkProjectRecord } from '@/lib/db/types'
@@ -15,11 +15,13 @@ export function HistoryMenu({
   onDelete,
   onDeleteMany,
   onRename,
+  busy = false,
 }: {
   open: boolean
   onClose: () => void
   history: LinkProjectRecord[]
   currentId: string
+  busy?: boolean
   onSelect: (id: string) => void
   onDelete: (id: string) => void
   onDeleteMany: (ids: string[]) => void
@@ -40,11 +42,30 @@ export function HistoryMenu({
   const validSelected = selected.filter((id) => history.some((record) => record.id === id))
   const allSelected = history.length > 0 && validSelected.length === history.length
 
+  const clearTimers = useCallback(() => {
+    if (singleTimer.current !== null) {
+      window.clearTimeout(singleTimer.current)
+      singleTimer.current = null
+    }
+    if (batchTimer.current !== null) {
+      window.clearTimeout(batchTimer.current)
+      batchTimer.current = null
+    }
+  }, [])
+
+  const cancelPendingDeletes = () => {
+    clearTimers()
+    setPendingDeleteId(null)
+    setBatchDeletePending(false)
+  }
+
   const toggle = (id: string) => {
+    cancelPendingDeletes()
     setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
   }
 
   const toggleAll = () => {
+    cancelPendingDeletes()
     setSelected(allSelected ? [] : history.map((record) => record.id))
   }
 
@@ -68,7 +89,28 @@ export function HistoryMenu({
     }
   }, [])
 
+  useEffect(() => {
+    if (open) return
+    clearTimers()
+    setSelected([])
+    setBatchDeletePending(false)
+    setPendingDeleteId(null)
+    setEditingId(null)
+    setEditingName('')
+  }, [open, clearTimers])
+
+  useEffect(() => {
+    void currentId
+    clearTimers()
+    setBatchDeletePending(false)
+    setPendingDeleteId(null)
+    setEditingId(null)
+    setEditingName('')
+    setSelected((current) => current.filter((id) => history.some((record) => record.id === id)))
+  }, [currentId, history, clearTimers])
+
   const handleSingleDelete = (id: string) => {
+    if (busy) return
     if (pendingDeleteId === id) {
       // 二次确认：执行删除
       if (singleTimer.current !== null) window.clearTimeout(singleTimer.current)
@@ -78,11 +120,14 @@ export function HistoryMenu({
       pushToast('success', '已删除记录')
     } else {
       setPendingDeleteId(id)
+      setBatchDeletePending(false)
+      if (batchTimer.current !== null) window.clearTimeout(batchTimer.current)
       startSingleTimer(id)
     }
   }
 
   const handleBatchDelete = () => {
+    if (busy) return
     if (batchDeletePending) {
       if (batchTimer.current !== null) window.clearTimeout(batchTimer.current)
       setBatchDeletePending(false)
@@ -92,16 +137,23 @@ export function HistoryMenu({
       pushToast('success', `已删除 ${count} 条记录`)
     } else {
       setBatchDeletePending(true)
+      setPendingDeleteId(null)
+      if (singleTimer.current !== null) window.clearTimeout(singleTimer.current)
       startBatchTimer()
     }
   }
 
   const startEdit = (record: LinkProjectRecord) => {
+    if (busy) return
+    if (editingId && editingId !== record.id && editingName.trim()) {
+      onRename(editingId, editingName.trim())
+    }
     setEditingId(record.id)
     setEditingName(record.title || '')
   }
 
   const commitEdit = () => {
+    if (busy) return
     if (editingId && editingName.trim()) {
       onRename(editingId, editingName.trim())
     }
@@ -132,7 +184,7 @@ export function HistoryMenu({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-1.5">
             <label className="flex cursor-pointer items-center gap-1.5 text-[10px] text-ink-2">
-              <input type="checkbox" checked={allSelected} onChange={toggleAll} />
+              <input type="checkbox" checked={allSelected} disabled={busy} onChange={toggleAll} />
               全选
             </label>
             <div className="flex items-center gap-2">
@@ -146,7 +198,7 @@ export function HistoryMenu({
                     : 'text-danger hover:bg-danger-soft'
                 }
                 leftIcon={<Trash2 className="h-3.5 w-3.5" />}
-                disabled={validSelected.length === 0}
+                disabled={busy || validSelected.length === 0}
                 onClick={handleBatchDelete}
               >
                 {batchDeletePending ? `确认删除 ${validSelected.length} 条` : '删除选中'}
@@ -168,6 +220,7 @@ export function HistoryMenu({
                   type="checkbox"
                   className="shrink-0"
                   checked={selected.includes(record.id)}
+                  disabled={busy}
                   onChange={() => toggle(record.id)}
                   aria-label={`选择 ${record.title || '未命名项目'}`}
                 />
@@ -180,10 +233,20 @@ export function HistoryMenu({
                     {isEditing ? (
                       <Input
                         value={editingName}
+                        disabled={busy}
                         onChange={(e) => setEditingName(e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') commitEdit()
-                          if (e.key === 'Escape') cancelEdit()
+                          if (e.key === 'Escape') {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            cancelEdit()
+                          }
+                        }}
+                        onBlur={(e) => {
+                          const next = e.relatedTarget
+                          if (next instanceof HTMLElement && next.getAttribute('aria-label') === '取消') return
+                          commitEdit()
                         }}
                         autoFocus
                         className="h-6 min-w-0 flex-1 px-1.5 text-[11px]"
@@ -213,15 +276,22 @@ export function HistoryMenu({
                     </>
                   ) : (
                     <>
-                      <Button size="sm" variant="secondary" onClick={() => onSelect(record.id)}>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy || record.id === currentId}
+                        title={record.id === currentId ? '当前项目已打开' : undefined}
+                        onClick={() => onSelect(record.id)}
+                      >
                         打开
                       </Button>
-                      <IconButton size="sm" label="改名" onClick={() => startEdit(record)}>
+                      <IconButton size="sm" label="改名" disabled={busy} onClick={() => startEdit(record)}>
                         <Pencil className="h-3.5 w-3.5" />
                       </IconButton>
                       <IconButton
                         size="sm"
                         label={isPendingDelete ? '点一次确认删除' : '删除'}
+                        disabled={busy}
                         className={
                           isPendingDelete
                             ? 'border border-danger/40 bg-danger-soft text-danger hover:bg-danger/20'

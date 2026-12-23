@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useImageViewer } from '@/components/image-viewer'
 import { Badge, Button } from '@/components/ui'
+import { seedBuiltinCharacters } from '@/features/characters/seed'
 import { type CharacterCard, getCharacterImage, listCharacters } from '@/lib/characters'
 import { DEFAULT_ROLE_REPLACE_PROMPT } from '@/lib/link/role-replace-prompt'
 import type { LinkDraft, RoleReplaceConfig } from '@/lib/link/types'
@@ -43,6 +44,7 @@ export function RoleReplacePanel({
     let alive = true
     void (async () => {
       try {
+        await seedBuiltinCharacters()
         const list = await listCharacters()
         if (!alive) return
         setCharacters(list)

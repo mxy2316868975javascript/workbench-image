@@ -16,6 +16,7 @@ import {
   canContinueGeneration,
   canRegenerateSelection,
   deriveLinkNodes,
+  isRoleReplaceMode,
   nextAutoLinkStep,
   previewDisabledFor,
 } from './workflow/model'
@@ -84,7 +85,9 @@ export function LinksPage() {
 
   const [historyOpen, setHistoryOpen] = useState(false)
   const [restartArmed, setRestartArmed] = useState(false)
+  const [newArmed, setNewArmed] = useState(false)
   const restartTimer = useRef<number | null>(null)
+  const newTimer = useRef<number | null>(null)
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedProject = searchParams.get('project')
   const bootstrapped = useRef(false)
@@ -106,7 +109,7 @@ export function LinksPage() {
       : '没有待继续的步骤'
     : nextIsPreview
       ? '全部已选图片已生成，打开结果预览'
-      : '只补未完成、失败或已停止的已选图片，已完成的不重做'
+      : '从当前进度继续执行剩余步骤（分析、封面、样图、批量生成等），已完成的部分不重做'
   const regenerateTitle = canRegenerate
     ? '重做当前勾选且已完成/失败的内容卡片，不改封面和待生成卡片'
     : '需要先确认文案、封面和样图，并已有已完成或失败的已选内容卡片'
@@ -141,9 +144,25 @@ export function LinksPage() {
   useEffect(
     () => () => {
       if (restartTimer.current !== null) window.clearTimeout(restartTimer.current)
+      if (newTimer.current !== null) window.clearTimeout(newTimer.current)
     },
     [],
   )
+
+  useEffect(() => {
+    void draft.id
+    void draft.url
+    if (restartTimer.current !== null) {
+      window.clearTimeout(restartTimer.current)
+      restartTimer.current = null
+    }
+    setRestartArmed(false)
+    if (newTimer.current !== null) {
+      window.clearTimeout(newTimer.current)
+      newTimer.current = null
+    }
+    setNewArmed(false)
+  }, [draft.id, draft.url])
 
   const armRestart = () => {
     if (restartTimer.current !== null) window.clearTimeout(restartTimer.current)
@@ -159,6 +178,30 @@ export function LinksPage() {
       setRestartArmed(false)
     }, 3000)
   }
+
+  const armNew = () => {
+    if (running) return
+    if (newTimer.current !== null) window.clearTimeout(newTimer.current)
+    if (newArmed) {
+      newTimer.current = null
+      setNewArmed(false)
+      newDraft()
+      return
+    }
+    setNewArmed(true)
+    newTimer.current = window.setTimeout(() => {
+      newTimer.current = null
+      setNewArmed(false)
+    }, 3000)
+  }
+
+  const submitUrl = () => {
+    if (running || !draft.url) return
+    if (!resumable) void start(parsedInput.url || draft.url)
+    else if (canContinue) void continueRun()
+  }
+
+  const errorTarget = parsedInput.error ? 'link' : nextStep.kind !== 'done' ? nextStep.node : null
 
   const healthLabel = health === null ? '检查环境…' : health.ego ? 'ego-browser 可用' : 'ego-browser 未安装'
 
@@ -182,12 +225,13 @@ export function LinksPage() {
         }
         actions={
           <>
-            {draft.analysis ? (
+            {draft.analysis || isRoleReplaceMode(draft) ? (
               <Button
                 size="sm"
                 variant="ghost"
                 leftIcon={<Eye className="h-3.5 w-3.5" />}
-                disabled={previewDisabled}
+                disabled={previewDisabled || running}
+                title={running ? '当前任务运行中，先停止或等待完成' : undefined}
                 onClick={() => void openPreview()}
               >
                 预览
@@ -205,10 +249,11 @@ export function LinksPage() {
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 w-7 px-0"
-              aria-label="新建"
-              title="新建"
-              onClick={newDraft}
+              className={cn('h-7 w-7 px-0', newArmed && 'text-danger hover:bg-danger-soft')}
+              aria-label={newArmed ? '确认新建' : '新建'}
+              title={newArmed ? '再点一次确认新建，当前未保存的界面状态会被清空' : '新建（需要二次确认）'}
+              disabled={running}
+              onClick={armNew}
             >
               <Plus className="h-3.5 w-3.5" />
             </Button>
@@ -220,11 +265,11 @@ export function LinksPage() {
             value={draft.url}
             onChange={(event) => setUrl(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== 'Enter' || running || !draft.url) return
-              if (!resumable) void start(parsedInput.url || draft.url)
-              else if (canContinue) void continueRun()
+              if (event.key !== 'Enter') return
+              submitUrl()
             }}
             placeholder="粘贴小红书 / 抖音链接或分享文案"
+            disabled={running}
             className="h-7 min-w-[140px] flex-1 border-0 bg-transparent px-0 text-[12px] shadow-none focus:border-transparent focus:ring-0"
             aria-label="链接"
           />
@@ -314,17 +359,17 @@ export function LinksPage() {
               className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger-soft/60 px-2.5 py-1.5 text-[10px] text-danger"
             >
               <span className="flex-1">{error}</span>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-5 shrink-0 px-1.5 text-[9px] text-danger hover:bg-danger/10"
-                disabled={running}
-                onClick={() => {
-                  if (nextStep.kind !== 'done') select(nextStep.node)
-                }}
-              >
-                去处理
-              </Button>
+              {errorTarget ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-5 shrink-0 px-1.5 text-[9px] text-danger hover:bg-danger/10"
+                  disabled={running}
+                  onClick={() => select(errorTarget)}
+                >
+                  去处理
+                </Button>
+              ) : null}
             </p>
           ) : null}
           {health && !health.ego ? (
@@ -356,6 +401,8 @@ export function LinksPage() {
             generationConfig={draft.generationConfig}
             onSetUrl={setUrl}
             onStart={() => void start()}
+            onRestart={() => void restart()}
+            onUrlEnter={submitUrl}
             onStop={() => stop()}
             onStopImage={(index) => stopImage(index)}
             onRetry={retry}
@@ -406,8 +453,10 @@ export function LinksPage() {
         onClose={() => setHistoryOpen(false)}
         history={history}
         currentId={draft.id}
+        busy={running}
         onSelect={(id) => {
           setHistoryOpen(false)
+          if (id === draft.id) return
           void loadProject(id)
         }}
         onDelete={(id) => void deleteProject(id)}

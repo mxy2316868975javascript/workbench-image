@@ -238,17 +238,22 @@ function sanitizeSampleCheck(value: unknown): TextVerifyResult | null {
   }
 }
 
+const LEGACY_DEFAULT_SIGNATURE = '@嗨 momo'
+
 function sanitizeGenerationConfig(value: unknown): GenerationConfig {
   if (!isRecord(value)) return { ...DEFAULT_GENERATION_CONFIG }
   const rawSize = readString(value.size)
   // 旧默认 2:3（1024x1536）迁移到小红书 3:4 发布规格；其他自定义尺寸保留并走交付警告。
   const size = rawSize === '1024x1536' ? DEFAULT_GENERATION_CONFIG.size : rawSize || DEFAULT_GENERATION_CONFIG.size
+  const rawSignature =
+    typeof value.signature === 'string' ? value.signature.slice(0, 40) : DEFAULT_GENERATION_CONFIG.signature
+  const signature = rawSignature === LEGACY_DEFAULT_SIGNATURE ? DEFAULT_GENERATION_CONFIG.signature : rawSignature
   return {
     styleNote: readString(value.styleNote).slice(0, 200),
     useReference: value.useReference === true,
     coverUseReference: value.coverUseReference !== false,
     size,
-    signature: typeof value.signature === 'string' ? value.signature.slice(0, 40) : DEFAULT_GENERATION_CONFIG.signature,
+    signature,
   }
 }
 

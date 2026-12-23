@@ -166,6 +166,28 @@ export function ResultPreviewModal({
     [],
   )
 
+  useEffect(() => {
+    if (open) return
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+    setTab('delivery')
+    setCopied(null)
+    setExporting(false)
+  }, [open])
+
+  useEffect(() => {
+    void draft.id
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+    setTab('delivery')
+    setCopied(null)
+    setExporting(false)
+  }, [draft.id])
+
   const copy = async (key: string, text: string, label: string) => {
     const ok = await copyText(text)
     if (!ok) {
@@ -191,6 +213,11 @@ export function ResultPreviewModal({
   const copyIcon = (key: string) =>
     copied === key ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />
 
+  const requestClose = () => {
+    if (exporting) return
+    onClose()
+  }
+
   const handleExport = async () => {
     if (exporting) return
     setExporting(true)
@@ -211,10 +238,16 @@ export function ResultPreviewModal({
       open={open}
       title="结果预览"
       description="最终交付物；按交付、图片查看，或复制 Markdown / JSON。"
-      onClose={onClose}
+      onClose={requestClose}
       widthClassName="max-w-5xl"
       footer={
-        <Button size="sm" variant="secondary" onClick={onClose}>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={exporting}
+          title={exporting ? '正在导出 ZIP，请稍候' : undefined}
+          onClick={requestClose}
+        >
           关闭
         </Button>
       }

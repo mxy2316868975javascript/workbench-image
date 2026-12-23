@@ -495,9 +495,8 @@ export function nextLinkStep(draft: LinkDraft): LinkNextStep {
     return { kind: 'wait', node: 'link', message: '先粘贴链接并开始抓取' }
   }
   if (!draft.noteContent) {
-    return draft.source.imageUrls.length > 0
-      ? { kind: 'action', action: 'vision', node: 'vision' }
-      : { kind: 'action', action: 'analyze', node: 'analyze' }
+    if (draft.source.imageUrls.length > 0) return { kind: 'action', action: 'vision', node: 'vision' }
+    return { kind: 'wait', node: 'content', message: '没有可解析的配图，请重新抓取或检查链接' }
   }
   if (isRoleReplaceMode(draft)) {
     if (!isRoleReplaceReady(draft.roleReplace)) {
@@ -784,7 +783,7 @@ export function defaultSelectedNodeId(nodes: LinkNodeView[]): LinkNodeId {
     nodes.find((node) => node.status === 'warning') ??
     nodes.find((node) => node.status === 'waiting_human') ??
     nodes.find((node) => node.status === 'ready') ??
-    nodes[nodes.length - 1]
+    nodes[0]
   return target?.id ?? 'link'
 }
 

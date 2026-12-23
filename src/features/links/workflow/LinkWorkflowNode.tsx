@@ -1,5 +1,5 @@
 import type { NodeProps } from '@xyflow/react'
-import { memo } from 'react'
+import { createContext, memo, useContext } from 'react'
 import {
   type NodePortSpec,
   WorkflowNodeCard,
@@ -7,7 +7,9 @@ import {
 } from '@/components/workflow/WorkflowNodeCard'
 import type { WorkflowStatusKey } from '@/components/workflow/WorkflowStatus'
 import type { LinkFlowNode } from './canvasGraph'
-import { LINK_STATUS_LABEL } from './model'
+import { LINK_STATUS_LABEL, type LinkNodeId } from './model'
+
+export const LinkNodeSelectContext = createContext<(id: LinkNodeId) => void>(() => {})
 
 function visualStatus(status: WorkflowStatusKey): WorkflowNodeVisualStatus {
   if (status === 'pending') return 'idle'
@@ -18,6 +20,7 @@ function visualStatus(status: WorkflowStatusKey): WorkflowNodeVisualStatus {
 
 export const LinkWorkflowNode = memo(function LinkWorkflowNode({ data, selected }: NodeProps<LinkFlowNode>) {
   const { node } = data
+  const onSelect = useContext(LinkNodeSelectContext)
   const runningSubstep = node.runningSubstep
   const { target, source } = node.definition.handles
   const targetHandles: NodePortSpec[] = target ? [{ id: target, side: target }] : []
@@ -41,6 +44,7 @@ export const LinkWorkflowNode = memo(function LinkWorkflowNode({ data, selected 
       progress={node.progress}
       targetHandles={targetHandles}
       sourceHandles={sourceHandles}
+      onActivate={() => onSelect(node.id)}
       className="w-[238px]"
     />
   )

@@ -41,6 +41,7 @@ export interface WorkflowNodeCardProps {
   progress?: { done: number; total: number } | null
   targetHandles?: NodePortSpec[]
   sourceHandles?: NodePortSpec[]
+  onActivate?: () => void
   className?: string
   style?: CSSProperties
 }
@@ -91,6 +92,7 @@ export function WorkflowNodeCard({
   progress,
   targetHandles,
   sourceHandles,
+  onActivate,
   className,
   style,
 }: WorkflowNodeCardProps) {
@@ -98,14 +100,28 @@ export function WorkflowNodeCard({
     progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : null
 
   return (
+    // biome-ignore lint/a11y/useSemanticElements: 节点卡需要承载块级内容，作为 React Flow 节点容器保留 button 语义
     <div
       data-node-id={nodeId}
       data-stage={stage}
       data-status={status}
       data-selected={selected ? 'true' : undefined}
+      role="button"
+      tabIndex={0}
+      aria-pressed={selected}
+      aria-label={`Step ${index} ${title} ${statusLabel}`}
       className={cn('wf-node', className)}
       style={style}
-      title={hint}
+      title={error ?? hint}
+      onClick={(event) => {
+        event.stopPropagation()
+        onActivate?.()
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        onActivate?.()
+      }}
     >
       <Ports specs={targetHandles} kind="target" />
       <Ports specs={sourceHandles} kind="source" />

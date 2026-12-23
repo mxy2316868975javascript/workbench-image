@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, Eye, Play, RefreshCw, Sparkles, Square, Type } from 'lucide-react'
-import { memo, useMemo } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useImageViewer } from '@/components/image-viewer'
 import { Badge, Button, EmptyState, Field, Input, Spinner } from '@/components/ui'
 import { Elapsed } from '@/components/workflow/Elapsed'
@@ -52,6 +52,7 @@ import {
   hasValidSampleConfirmation,
   isConfirmed,
   isCoverConfirmed,
+  isRoleReplaceMode,
   LINK_STATUS_LABEL,
   type LinkNodeId,
   type LinkNodeView,
@@ -77,6 +78,8 @@ export interface LinkInspectorProps {
   generationConfig: GenerationConfig
   onSetUrl: (value: string) => void
   onStart: () => void
+  onRestart: () => void
+  onUrlEnter: () => void
   onStop: () => void
   onStopImage: (index: number) => void
   onRetry: (id: LinkNodeId) => void
@@ -121,6 +124,8 @@ export const LinkInspector = memo(function LinkInspector({
   generationConfig,
   onSetUrl,
   onStart,
+  onRestart,
+  onUrlEnter,
   onStop,
   onStopImage,
   onRetry,
@@ -174,6 +179,75 @@ export const LinkInspector = memo(function LinkInspector({
   const generateDisabled = Boolean(generateBlockedReason)
   const deliveryState = deliveryExportState(draft)
   const batchReady = batchReadiness(draft)
+  const hasExistingWork = Boolean(draft.source || draft.analysis || draft.noteContent || draft.imagePlan.length > 0)
+  const [startArmed, setStartArmed] = useState(false)
+  const [newArmed, setNewArmed] = useState(false)
+  const startTimerRef = useRef<number | null>(null)
+  const newTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    void nodeId
+    void draft.id
+    void draft.url
+    if (startTimerRef.current !== null) {
+      window.clearTimeout(startTimerRef.current)
+      startTimerRef.current = null
+    }
+    if (newTimerRef.current !== null) {
+      window.clearTimeout(newTimerRef.current)
+      newTimerRef.current = null
+    }
+    setStartArmed(false)
+    setNewArmed(false)
+  }, [nodeId, draft.id, draft.url])
+
+  useEffect(
+    () => () => {
+      if (startTimerRef.current !== null) window.clearTimeout(startTimerRef.current)
+      if (newTimerRef.current !== null) window.clearTimeout(newTimerRef.current)
+    },
+    [],
+  )
+
+  const armStart = () => {
+    if (busy || !draft.url) return
+    if (!hasExistingWork) {
+      onStart()
+      return
+    }
+    if (startArmed) {
+      if (startTimerRef.current !== null) {
+        window.clearTimeout(startTimerRef.current)
+        startTimerRef.current = null
+      }
+      setStartArmed(false)
+      onRestart()
+      return
+    }
+    setStartArmed(true)
+    startTimerRef.current = window.setTimeout(() => {
+      startTimerRef.current = null
+      setStartArmed(false)
+    }, 3000)
+  }
+
+  const armNew = () => {
+    if (busy) return
+    if (newArmed) {
+      if (newTimerRef.current !== null) {
+        window.clearTimeout(newTimerRef.current)
+        newTimerRef.current = null
+      }
+      setNewArmed(false)
+      onNew()
+      return
+    }
+    setNewArmed(true)
+    newTimerRef.current = window.setTimeout(() => {
+      newTimerRef.current = null
+      setNewArmed(false)
+    }, 3000)
+  }
   const viewer = useImageViewer()
   const sourceItems = useMemo<LinkImageItem[]>(
     () =>
@@ -259,6 +333,16 @@ export const LinkInspector = memo(function LinkInspector({
   const stale = hasStaleAnalysis(draft)
 
   const renderBody = () => {
+    if (isRoleReplaceMode(draft) && ['analyze', 'cover', 'sample', 'batch'].includes(node.id)) {
+      return (
+        <div className="space-y-4">
+          <EmptyState
+            title="当前为角色替换模式，此步骤已跳过"
+            description="完成图片解析后，在「角色替换」节点生成替换图，再打开预览。"
+          />
+        </div>
+      )
+    }
     switch (node.id) {
       case 'link': {
         const sections = buildLinkDetails(draft, historyCount)
@@ -273,7 +357,12 @@ export const LinkInspector = memo(function LinkInspector({
               <Input
                 id="link-url"
                 value={draft.url}
+                disabled={busy}
                 onChange={(event) => onSetUrl(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' || busy) return
+                  onUrlEnter()
+                }}
                 placeholder="https://xhslink.com/... 或 https://v.douyin.com/..."
               />
             </Field>
@@ -286,15 +375,22 @@ export const LinkInspector = memo(function LinkInspector({
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
-                variant="primary"
+                variant={startArmed ? 'danger' : 'primary'}
                 leftIcon={<Play className="h-3.5 w-3.5" />}
                 loading={runningZh}
-                disabled={runningZh || !draft.url}
-                onClick={onStart}
+                disabled={busy || !draft.url}
+                title={
+                  hasExistingWork
+                    ? startArmed
+                      ? '再点一次确认清空当前结果并从头抓取'
+                      : '清空当前解析、封面、样图和生成结果，从当前链接重新抓取并自动推进'
+                    : undefined
+                }
+                onClick={armStart}
               >
-                开始抓取
+                {hasExistingWork ? (startArmed ? '确认重新开始' : '重新开始') : '开始抓取'}
               </Button>
-              {runningZh ? (
+              {busy ? (
                 <Button
                   size="sm"
                   variant="secondary"
@@ -838,11 +934,13 @@ export const LinkInspector = memo(function LinkInspector({
                         key={preset.id}
                         type="button"
                         aria-pressed={active}
+                        disabled={busy}
                         onClick={() => onUpdateConfig({ styleNote: preset.styleNote })}
                         className={
-                          active
+                          (active
                             ? 'rounded-md border border-accent/60 bg-accent-soft/40 px-2 py-0.5 text-[10px] text-ink'
-                            : 'rounded-md border border-line bg-panel-soft px-2 py-0.5 text-[10px] text-ink-2 hover:border-accent/40'
+                            : 'rounded-md border border-line bg-panel-soft px-2 py-0.5 text-[10px] text-ink-2 hover:border-accent/40') +
+                          ' disabled:cursor-not-allowed disabled:opacity-50'
                         }
                       >
                         {preset.label}
@@ -865,7 +963,7 @@ export const LinkInspector = memo(function LinkInspector({
                 value={generationConfig.signature}
                 disabled={busy}
                 onChange={(event) => onUpdateConfig({ signature: event.target.value })}
-                placeholder="全局落款，例如 @嗨 momo；留空不显示"
+                placeholder="全局落款，例如 @豚啵啵；留空不显示"
                 className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
               />
               <p className="text-[9px] leading-4 text-ink-3">
@@ -1341,20 +1439,28 @@ export const LinkInspector = memo(function LinkInspector({
                 size="sm"
                 variant="primary"
                 leftIcon={<Eye className="h-3.5 w-3.5" />}
-                disabled={previewDisabledFor(draft)}
+                disabled={previewDisabledFor(draft) || busy}
                 title={
-                  previewDisabledFor(draft)
-                    ? '先确认文案和封面，并完成分析'
-                    : ready
-                      ? '打开结果预览'
-                      : '可先查看文案和已有图片，未完成图片仍会提示缺图'
+                  busy
+                    ? '当前任务运行中，先停止或等待完成'
+                    : previewDisabledFor(draft)
+                      ? '先确认文案并完成分析；角色替换模式需完成替换'
+                      : ready
+                        ? '打开结果预览'
+                        : '可先查看文案和已有图片，未完成图片仍会提示缺图'
                 }
                 onClick={() => onPreview()}
               >
                 预览结果
               </Button>
-              <Button size="sm" variant="secondary" onClick={onNew}>
-                新建导入
+              <Button
+                size="sm"
+                variant={newArmed ? 'danger' : 'secondary'}
+                disabled={busy}
+                title={newArmed ? '再点一次确认新建，当前未保存的界面状态会被清空' : '清空当前界面并新建'}
+                onClick={armNew}
+              >
+                {newArmed ? '确认新建' : '新建导入'}
               </Button>
             </div>
             <p className="text-[9px] leading-4 text-ink-3">
@@ -1384,16 +1490,9 @@ export const LinkInspector = memo(function LinkInspector({
       ) : null}
 
       {node.error ? (
-        <div className="border-b border-danger/30 bg-danger-soft/60 px-4 py-2 text-[10px] leading-4 text-danger">
-          <AlertTriangle className="mr-1 inline h-3 w-3" />
-          {node.error}
-        </div>
-      ) : null}
-
-      {error ? (
         <div className="flex items-center gap-2 border-b border-danger/30 bg-danger-soft/60 px-4 py-2 text-[10px] leading-4 text-danger">
           <AlertTriangle className="mr-1 inline h-3 w-3 shrink-0" />
-          <span className="flex-1">{error}</span>
+          <span className="flex-1">{node.error}</span>
           <button
             type="button"
             disabled={busy || running}
@@ -1403,6 +1502,13 @@ export const LinkInspector = memo(function LinkInspector({
           >
             重试
           </button>
+        </div>
+      ) : null}
+
+      {error ? (
+        <div className="flex items-center gap-2 border-b border-danger/30 bg-danger-soft/60 px-4 py-2 text-[10px] leading-4 text-danger">
+          <AlertTriangle className="mr-1 inline h-3 w-3 shrink-0" />
+          <span className="flex-1">{error}</span>
         </div>
       ) : null}
 

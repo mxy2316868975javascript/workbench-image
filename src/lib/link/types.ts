@@ -56,7 +56,7 @@ export const DEFAULT_GENERATION_CONFIG: GenerationConfig = {
   useReference: false,
   coverUseReference: true,
   size: '1080x1440',
-  signature: '@嗨 momo',
+  signature: '@豚啵啵',
 }
 
 /** 角色替换配置：启用后用原帖图片逐张替换角色，跳过封面/金句卡/样图/批量生成。 */

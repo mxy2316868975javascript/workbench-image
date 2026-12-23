@@ -1,6 +1,7 @@
 import {
   ATUAN_SHOT_IDS,
   buildAtuanDraft,
+  buildDolphinDraft,
   buildProfessionalAdvisorDraft,
   buildProfessionalLeadDraft,
   buildProfessionalSpecialistDraft,
@@ -62,6 +63,12 @@ const SEEDS: SeedDefinition[] = [
       { image: 'seed/atuan/comic.jpg', shotId: ATUAN_SHOT_IDS.comic, label: '双格漫画样张' },
     ],
     build: buildAtuanDraft,
+  },
+  {
+    key: 'seed:character:dolphin:v1',
+    name: '豚啵啵',
+    image: 'seed/dolphin/cover.png',
+    build: buildDolphinDraft,
   },
 ]
 
