@@ -1,6 +1,7 @@
 /** 检查器详情数据：把 draft / run 派生成可渲染的 section，保持纯函数便于测试。 */
 
 import { formatDateTime, formatVersionStamp } from '../../../lib/date-time.ts'
+import { visibleCoverLines } from '../../../lib/link/cover-brief.ts'
 import {
   coverPlanOf,
   isDeliverySelected,
@@ -36,9 +37,15 @@ import {
   needsCoverOcr,
 } from './model.ts'
 
+export type DetailTone = 'default' | 'warn' | 'danger' | 'success'
+
 export interface DetailField {
   label: string
   value: string
+  /** URL / ID / 版本 / 时间等字段等宽显示并允许断行。 */
+  mono?: boolean
+  /** 字段语义状态色。 */
+  tone?: DetailTone
 }
 
 export interface DetailEntry {
@@ -54,6 +61,8 @@ export interface DetailSection {
   entries: DetailEntry[]
   collapsible?: boolean
   defaultOpen?: boolean
+  /** 分区语义状态：警告、失败、校对通过等。 */
+  tone?: DetailTone
 }
 
 const TEXT_KIND_LABELS: Record<NoteTextKind, string> = {
@@ -87,10 +96,29 @@ const PLAN_STATUS_LABELS: Record<LinkImagePlan['status'], string> = {
   error: '失败',
 }
 
-function field(label: string, value: string | number | null | undefined): DetailField | null {
+interface FieldOptions {
+  mono?: boolean
+  tone?: DetailTone
+}
+
+function field(
+  label: string,
+  value: string | number | null | undefined,
+  options: FieldOptions = {},
+): DetailField | null {
   if (value === null || value === undefined) return null
   const text = String(value).trim()
-  return text ? { label, value: text } : null
+  if (!text) return null
+  const item: DetailField = { label, value: text }
+  if (options.mono) item.mono = true
+  if (options.tone) item.tone = options.tone
+  return item
+}
+
+function planStatusTone(status: LinkImagePlan['status']): DetailTone | undefined {
+  if (status === 'error') return 'danger'
+  if (status === 'done') return 'success'
+  return undefined
 }
 
 function compact(fields: Array<DetailField | null>): DetailField[] {
@@ -108,7 +136,7 @@ function section(
   id: string,
   title: string,
   entries: Array<DetailEntry | null>,
-  options: Pick<DetailSection, 'meta' | 'collapsible' | 'defaultOpen'> = {},
+  options: Pick<DetailSection, 'meta' | 'collapsible' | 'defaultOpen' | 'tone'> = {},
 ): DetailSection | null {
   const items = entries.filter((item): item is DetailEntry => item !== null)
   if (items.length === 0) return null
@@ -155,12 +183,12 @@ function healthLabel(health: LinkHealth | null): string {
 
 function sourceLinkFields(source: LinkSource): Array<DetailField | null> {
   return [
-    field('作者 ID', source.authorId),
-    field('内容 ID', source.contentId),
-    field('原链接', source.url),
-    field('解析链接', source.resolvedUrl),
-    field('封面', source.coverUrl),
-    field('视频', source.videoUrl),
+    field('作者 ID', source.authorId, { mono: true }),
+    field('内容 ID', source.contentId, { mono: true }),
+    field('原链接', source.url, { mono: true }),
+    field('解析链接', source.resolvedUrl, { mono: true }),
+    field('封面', source.coverUrl, { mono: true }),
+    field('视频', source.videoUrl, { mono: true }),
   ]
 }
 
@@ -171,10 +199,10 @@ export function buildLinkDetails(draft: LinkDraft, historyCount: number): Detail
     section('link-recognized', '识别结果', [
       entry(undefined, [
         field('平台', draft.platform ? platformLabel(draft.platform) : '未识别'),
-        field('输入链接', draft.url || '未输入'),
-        field('标准化', draft.url ? normalizeLinkUrl(draft.url) : ''),
-        field('内容 ID', source?.contentId),
-        field('解析链接', source?.resolvedUrl),
+        field('输入链接', draft.url || '未输入', { mono: true }),
+        field('标准化', draft.url ? normalizeLinkUrl(draft.url) : '', { mono: true }),
+        field('内容 ID', source?.contentId, { mono: true }),
+        field('解析链接', source?.resolvedUrl, { mono: true }),
         field('已抓取', source ? `${sourceTitle || '未命名'} · ${source.author || '未知作者'}` : '否'),
       ]),
     ]),
@@ -184,10 +212,10 @@ export function buildLinkDetails(draft: LinkDraft, historyCount: number): Detail
       [
         entry(undefined, [
           field('项目名', draft.projectName || sourceTitle || '未命名项目'),
-          field('创建时间', formatDateTime(draft.createdAt)),
-          field('最近更新', formatDateTime(draft.updatedAt)),
+          field('创建时间', formatDateTime(draft.createdAt), { mono: true }),
+          field('最近更新', formatDateTime(draft.updatedAt), { mono: true }),
           field('历史记录', `${historyCount} 条`),
-          field('内容版本', formatVersionStamp(draft.contentVersion)),
+          field('内容版本', formatVersionStamp(draft.contentVersion), { mono: true }),
         ]),
       ],
       { collapsible: true, defaultOpen: true },
@@ -240,7 +268,9 @@ export function buildContentDetails(draft: LinkDraft): DetailSection[] {
           { collapsible: true, defaultOpen: false },
         )
       : null,
-    draft.warnings.length > 0 ? section('content-warnings', '抓取警告', [entry(undefined, [], draft.warnings)]) : null,
+    draft.warnings.length > 0
+      ? section('content-warnings', '抓取警告', [entry(undefined, [], draft.warnings)], { tone: 'warn' })
+      : null,
   )
 }
 
@@ -290,7 +320,9 @@ export function buildCleanDetails(draft: LinkDraft): DetailSection[] {
           { collapsible: true, defaultOpen: false },
         )
       : null,
-    draft.warnings.length > 0 ? section('clean-warnings', '警告', [entry(undefined, [], draft.warnings)]) : null,
+    draft.warnings.length > 0
+      ? section('clean-warnings', '警告', [entry(undefined, [], draft.warnings)], { tone: 'warn' })
+      : null,
   )
 }
 
@@ -307,8 +339,8 @@ export function buildVisionDetails(draft: LinkDraft): DetailSection[] {
         field('字数', quality.chars),
         field('句子', quality.sentences),
         field('OCR 覆盖', formatPercent(quality.ocrCoverage)),
-        field('可用性', quality.usable ? '可用' : '偏少'),
-        field('OCR 版本', formatVersionStamp(draft.noteVisionVersion)),
+        field('可用性', quality.usable ? '可用' : '偏少', { tone: quality.usable ? 'success' : 'warn' }),
+        field('OCR 版本', formatVersionStamp(draft.noteVisionVersion), { mono: true }),
       ]),
     ]),
     section(
@@ -319,7 +351,7 @@ export function buildVisionDetails(draft: LinkDraft): DetailSection[] {
           `第 ${image.index + 1} 张`,
           [
             field('角色', IMAGE_ROLE_LABELS[image.role]),
-            field('置信度', formatPercent(image.confidence)),
+            field('置信度', formatPercent(image.confidence), { tone: image.confidence < 0.5 ? 'warn' : undefined }),
             field('文字块', `${image.textBlocks.length} 块`),
             field('描述', truncate(image.description, 120)),
             field('画风', truncate(image.style, 80)),
@@ -383,7 +415,7 @@ export function buildVisionDetails(draft: LinkDraft): DetailSection[] {
         )
       : null,
     quality.warnings.length > 0
-      ? section('vision-warnings', '质量警告', [entry(undefined, [], quality.warnings)])
+      ? section('vision-warnings', '质量警告', [entry(undefined, [], quality.warnings)], { tone: 'warn' })
       : null,
   )
 }
@@ -398,10 +430,12 @@ export function buildAnalyzeDetails(draft: LinkDraft): DetailSection[] {
           entry(undefined, [
             field('来源', analysis.source === 'llm' ? '模型分析' : '规则分析'),
             field('模型', analysis.model),
-            field('时间', formatDateTime(analysis.createdAt)),
-            field('分析版本', formatVersionStamp(draft.analysisVersion)),
-            field('内容版本', formatVersionStamp(draft.contentVersion)),
-            field('状态', hasStaleAnalysis(draft) ? '已过期' : '与内容一致'),
+            field('时间', formatDateTime(analysis.createdAt), { mono: true }),
+            field('分析版本', formatVersionStamp(draft.analysisVersion), { mono: true }),
+            field('内容版本', formatVersionStamp(draft.contentVersion), { mono: true }),
+            field('状态', hasStaleAnalysis(draft) ? '已过期' : '与内容一致', {
+              tone: hasStaleAnalysis(draft) ? 'warn' : 'success',
+            }),
           ]),
         ])
       : null,
@@ -442,7 +476,7 @@ export function buildAnalyzeDetails(draft: LinkDraft): DetailSection[] {
         )
       : null,
     draft.warnings.length > 0
-      ? section('analyze-warnings', '回退与警告', [entry(undefined, [], draft.warnings)])
+      ? section('analyze-warnings', '回退与警告', [entry(undefined, [], draft.warnings)], { tone: 'warn' })
       : null,
   )
 }
@@ -454,32 +488,39 @@ export function buildCoverDetails(draft: LinkDraft): DetailSection[] {
   const sourceTitle = stripHashtags(draft.source?.title ?? '')
   const briefTags = normalizeXhsTags(brief?.tags ?? []).slice(0, LINK_CORE_TAG_COUNT)
   const coverLine = stripHashtags(brief?.coverLine ?? '')
-  const coverLines = (brief?.coverLines ?? [])
+  const coverLines = visibleCoverLines(brief)
     .map((line) => ({ ...line, text: stripHashtags(line.text) }))
     .filter((line) => line.text)
   const briefCaption = (brief?.caption ?? []).map(stripHashtags).filter(Boolean)
   return sections(
-    section('cover-status', '封面状态', [
-      entry(undefined, [
-        field('封面来源', mode === 'first-image-cover' ? '首图是独立封面' : '保留全部原图，额外生成封面'),
-        field('封面版式', draft.coverLayout === 'two-panel' ? '上下双格' : '独立封面'),
-        field(
-          '判断来源',
-          detection
-            ? detection.source === 'manual'
-              ? detection.reason.startsWith('手动设置：')
-                ? truncate(detection.reason, 100)
-                : `手动：${truncate(detection.reason, 100)}`
-              : `自动：${truncate(detection.reason, 100)}`
-            : '待判断',
-        ),
-        field('标题数', brief ? `${brief.titles.length} 条` : '未生成'),
-        field('状态', isCoverConfirmed(draft) ? '已确认' : brief ? '待选标题' : '等待生成'),
-        field('建议版本', draft.coverVersion),
-        field('确认版本', draft.confirmedCoverVersion),
-        field('署名', draft.generationConfig.signature || '不署名'),
-      ]),
-    ]),
+    section(
+      'cover-status',
+      '封面状态',
+      [
+        entry(undefined, [
+          field('封面来源', mode === 'first-image-cover' ? '首图是独立封面' : '保留全部原图，额外生成封面'),
+          field('封面版式', draft.coverLayout === 'two-panel' ? '上下双格' : '独立封面'),
+          field(
+            '判断来源',
+            detection
+              ? detection.source === 'manual'
+                ? detection.reason.startsWith('手动设置：')
+                  ? truncate(detection.reason, 100)
+                  : `手动：${truncate(detection.reason, 100)}`
+                : `自动：${truncate(detection.reason, 100)}`
+              : '待判断',
+          ),
+          field('标题数', brief ? `${brief.titles.length} 条` : '未生成'),
+          field('状态', isCoverConfirmed(draft) ? '已确认' : brief ? '待选标题' : '等待生成', {
+            tone: isCoverConfirmed(draft) ? 'success' : undefined,
+          }),
+          field('建议版本', draft.coverVersion, { mono: true }),
+          field('确认版本', draft.confirmedCoverVersion, { mono: true }),
+          field('署名', draft.generationConfig.signature || '不署名'),
+        ]),
+      ],
+      isCoverConfirmed(draft) ? { tone: 'success' } : {},
+    ),
     brief
       ? section('cover-titles', '标题候选', [
           ...brief.titles.map((title, index) =>
@@ -574,14 +615,21 @@ export function buildReviewDetails(draft: LinkDraft): DetailSection[] {
           { collapsible: true, defaultOpen: false },
         )
       : null,
-    section('review-version', '确认状态', [
-      entry(undefined, [
-        field('确认版本', formatVersionStamp(draft.confirmedVersion) || '未确认'),
-        field('分析版本', formatVersionStamp(draft.analysisVersion)),
-        field('内容版本', formatVersionStamp(draft.contentVersion)),
-        field('状态', draft.confirmedVersion ? (hasStaleAnalysis(draft) ? '已过期' : '已确认') : '待确认'),
-      ]),
-    ]),
+    section(
+      'review-version',
+      '确认状态',
+      [
+        entry(undefined, [
+          field('确认版本', formatVersionStamp(draft.confirmedVersion) || '未确认', { mono: true }),
+          field('分析版本', formatVersionStamp(draft.analysisVersion), { mono: true }),
+          field('内容版本', formatVersionStamp(draft.contentVersion), { mono: true }),
+          field('状态', draft.confirmedVersion ? (hasStaleAnalysis(draft) ? '已过期' : '已确认') : '待确认', {
+            tone: draft.confirmedVersion ? (hasStaleAnalysis(draft) ? 'warn' : 'success') : undefined,
+          }),
+        ]),
+      ],
+      draft.confirmedVersion ? { tone: hasStaleAnalysis(draft) ? 'warn' : 'success' } : {},
+    ),
   )
 }
 
@@ -616,8 +664,8 @@ export function buildPlanDetails(draft: LinkDraft): DetailSection[] {
         entry(
           planRoleLabel(first),
           [
-            field('状态', planStatusLabel(first)),
-            field('图片 ID', first.imageId || '未生成'),
+            field('状态', planStatusLabel(first), { tone: planStatusTone(first.status) }),
+            field('图片 ID', first.imageId || '未生成', { mono: true }),
             field(
               '原图',
               first.sourceIndex === null
@@ -625,6 +673,7 @@ export function buildPlanDetails(draft: LinkDraft): DetailSection[] {
                   ? '无原图（按封面文案生成）'
                   : '无原图（按原文金句生成）'
                 : first.sourceUrl,
+              { mono: true },
             ),
           ],
           [
@@ -642,10 +691,12 @@ export function buildPlanDetails(draft: LinkDraft): DetailSection[] {
       [
         entry(undefined, [
           field('发布规格', '小红书 3:4（1080×1440）'),
-          field('生成尺寸', draft.generationConfig.size),
+          field('生成尺寸', draft.generationConfig.size, { mono: true }),
           field('内容卡版式', contentLayoutLabel(draft.contentLayout)),
-          field('样图版本', draft.sampleVersion),
-          field('已确认', isSampleConfirmed(draft) ? '是' : '否'),
+          field('样图版本', draft.sampleVersion, { mono: true }),
+          field('已确认', isSampleConfirmed(draft) ? '是' : '否', {
+            tone: isSampleConfirmed(draft) ? 'success' : undefined,
+          }),
         ]),
       ],
       { collapsible: true, defaultOpen: false },
@@ -656,6 +707,7 @@ export function buildPlanDetails(draft: LinkDraft): DetailSection[] {
 export function buildSampleCheckDetails(draft: LinkDraft): DetailSection[] {
   const check = draft.sampleCheck
   if (!check) return []
+  const tone: DetailTone = check.matched ? 'success' : 'warn'
   return sections(
     section(
       'sample-check',
@@ -664,10 +716,12 @@ export function buildSampleCheckDetails(draft: LinkDraft): DetailSection[] {
         entry(
           undefined,
           [
-            field('结果', check.matched ? '通过' : '需检查'),
-            field('缺失', `${check.missing.length} 行`),
-            field('多余', `${check.extra.length} 行`),
-            field('错误', `${check.mismatched.length} 处`),
+            field('结果', check.matched ? '通过' : '需检查', { tone }),
+            field('缺失', `${check.missing.length} 行`, { tone: check.missing.length > 0 ? 'warn' : undefined }),
+            field('多余', `${check.extra.length} 行`, { tone: check.extra.length > 0 ? 'warn' : undefined }),
+            field('错误', `${check.mismatched.length} 处`, {
+              tone: check.mismatched.length > 0 ? 'warn' : undefined,
+            }),
           ],
           [
             ...check.missing.map((line) => `缺：${line}`),
@@ -676,7 +730,7 @@ export function buildSampleCheckDetails(draft: LinkDraft): DetailSection[] {
           ],
         ),
       ],
-      { collapsible: true, defaultOpen: !check.matched },
+      { collapsible: true, defaultOpen: !check.matched, tone },
     ),
   )
 }
@@ -693,9 +747,11 @@ export function buildBatchDetails(draft: LinkDraft): DetailSection[] {
       '逐张状态',
       plans.map((plan) =>
         entry(planRoleLabel(plan), [
-          field('状态', `${planStatusLabel(plan)}${plan.status === 'idle' && plan.stopped ? '（已停止）' : ''}`),
-          ...(plan.error ? [field('失败原因', truncate(plan.error, 160))] : []),
-          field('图片 ID', plan.imageId || '未生成'),
+          field('状态', `${planStatusLabel(plan)}${plan.status === 'idle' && plan.stopped ? '（已停止）' : ''}`, {
+            tone: planStatusTone(plan.status),
+          }),
+          ...(plan.error ? [field('失败原因', truncate(plan.error, 160), { tone: 'danger' })] : []),
+          field('图片 ID', plan.imageId || '未生成', { mono: true }),
           field('文字行', `${plan.textLines.length} 行`),
           field(
             '原图',
@@ -708,10 +764,15 @@ export function buildBatchDetails(draft: LinkDraft): DetailSection[] {
                   ? '无原图（按封面文案生成）'
                   : '无原图（按原文金句生成）'
                 : plan.sourceUrl,
+            { mono: true },
           ),
         ]),
       ),
-      { collapsible: true, defaultOpen: true },
+      {
+        collapsible: true,
+        defaultOpen: true,
+        tone: plans.some((plan) => plan.status === 'error') ? 'danger' : undefined,
+      },
     ),
     section(
       'batch-plans',
@@ -732,7 +793,7 @@ export function buildBatchDetails(draft: LinkDraft): DetailSection[] {
           [
             field('画面', truncate(plan.illustration, 140) || '未整理'),
             ...(panelCount > 0 ? [field('分格', `${panelCount} 格`)] : []),
-            field('原图', originalLabel),
+            field('原图', originalLabel, { mono: true }),
           ],
           [...planStructureLines(plan.structure), ...plan.textLines],
         )
@@ -740,7 +801,7 @@ export function buildBatchDetails(draft: LinkDraft): DetailSection[] {
       { collapsible: true, defaultOpen: false },
     ),
     missing.length > 0
-      ? section('batch-missing', '缺失', [entry(undefined, [field('序号', missing.join('、'))])])
+      ? section('batch-missing', '缺失', [entry(undefined, [field('序号', missing.join('、'))])], { tone: 'warn' })
       : null,
   )
 }
@@ -749,57 +810,71 @@ export function buildDeliveryDetails(draft: LinkDraft): DetailSection[] {
   const delivery = buildDelivery(draft)
   const generated = delivery.images.filter((image) => image.generated)
   const missing = delivery.images.filter((image) => !image.generated)
+  const publishTone: DetailTone =
+    delivery.publish.errors.length > 0 ? 'danger' : delivery.publish.warnings.length > 0 ? 'warn' : 'success'
+  const summaryTone: DetailTone =
+    delivery.publish.errors.length > 0
+      ? 'danger'
+      : delivery.publish.warnings.length > 0 || missing.length > 0
+        ? 'warn'
+        : 'success'
   return sections(
-    section('preview-summary', '交付概览', [
-      entry(undefined, [
-        field('标题', delivery.publish.title || delivery.title),
-        field('标题字数', `${delivery.publish.counts.title}/20`),
-        field('正文字数', `${delivery.publish.counts.bodyWithTags}/${LINK_COPY_MAX_CHARS}`),
-        field('话题标签', `${delivery.publish.counts.tags}/${LINK_CORE_TAG_COUNT}`),
-        field(
-          '发布校验',
-          delivery.publish.errors.length > 0
-            ? `错误 ${delivery.publish.errors.length} 项`
-            : delivery.publish.warnings.length > 0
-              ? `${delivery.publish.warnings.length} 条提示`
-              : '通过',
-        ),
-        field('作者', delivery.author),
-        field('平台', delivery.platform),
-        field('段落', `${delivery.paragraphs.length} 段`),
-        field('标签', `${delivery.tags.length} 个`),
-        field('摘要', delivery.summary ? '已有' : '无'),
-        field('观察', `${delivery.insights.length} 条`),
-        field('生成图', `${generated.length} 张`),
-        field('缺图', `${missing.length} 张`),
-      ]),
-    ]),
+    section(
+      'preview-summary',
+      '交付概览',
+      [
+        entry(undefined, [
+          field('标题', delivery.publish.title || delivery.title),
+          field('标题字数', `${delivery.publish.counts.title}/20`, { mono: true }),
+          field('正文字数', `${delivery.publish.counts.bodyWithTags}/${LINK_COPY_MAX_CHARS}`, { mono: true }),
+          field('话题标签', `${delivery.publish.counts.tags}/${LINK_CORE_TAG_COUNT}`, { mono: true }),
+          field(
+            '发布校验',
+            delivery.publish.errors.length > 0
+              ? `错误 ${delivery.publish.errors.length} 项`
+              : delivery.publish.warnings.length > 0
+                ? `${delivery.publish.warnings.length} 条提示`
+                : '通过',
+            { tone: publishTone },
+          ),
+          field('作者', delivery.author),
+          field('平台', delivery.platform),
+          field('段落', `${delivery.paragraphs.length} 段`),
+          field('标签', `${delivery.tags.length} 个`),
+          field('摘要', delivery.summary ? '已有' : '无'),
+          field('观察', `${delivery.insights.length} 条`),
+          field('生成图', `${generated.length} 张`),
+          field('缺图', `${missing.length} 张`, { tone: missing.length > 0 ? 'warn' : undefined }),
+        ]),
+      ],
+      { tone: summaryTone },
+    ),
     section(
       'preview-images',
       '图片清单',
       delivery.images.map((image) =>
         entry(image.label, [
-          field('原图', image.sourceUrl || '无'),
+          field('原图', image.sourceUrl || '无', { mono: true }),
           ...(image.layout ? [field('版式', image.layout)] : []),
           ...(image.sourceIndexes && image.sourceIndexes.length > 1
             ? [field('原图来源', image.sourceIndexes.map((index) => `原图 ${index + 1}`).join('、'))]
             : []),
           ...(image.panels && image.panels.length > 0 ? [field('分格', `${image.panels.length} 格`)] : []),
-          field('生成图', image.generated || '未生成'),
+          field('生成图', image.generated || '未生成', { mono: true }),
         ]),
       ),
       { collapsible: true, defaultOpen: false },
     ),
     section('preview-version', '版本', [
       entry(undefined, [
-        field('预览时间', formatDateTime(draft.previewedAt)),
-        field('内容版本', formatVersionStamp(draft.contentVersion)),
-        field('分析版本', formatVersionStamp(draft.analysisVersion)),
-        field('确认版本', formatVersionStamp(draft.confirmedVersion)),
+        field('预览时间', formatDateTime(draft.previewedAt), { mono: true }),
+        field('内容版本', formatVersionStamp(draft.contentVersion), { mono: true }),
+        field('分析版本', formatVersionStamp(draft.analysisVersion), { mono: true }),
+        field('确认版本', formatVersionStamp(draft.confirmedVersion), { mono: true }),
       ]),
     ]),
     delivery.warnings.length > 0
-      ? section('preview-warnings', '警告', [entry(undefined, [], delivery.warnings)])
+      ? section('preview-warnings', '警告', [entry(undefined, [], delivery.warnings)], { tone: 'warn' })
       : null,
   )
 }

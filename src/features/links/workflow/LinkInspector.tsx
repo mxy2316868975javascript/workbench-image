@@ -7,6 +7,7 @@ import { SubstepTimeline } from '@/components/workflow/SubstepTimeline'
 import { WorkflowInspectorHeader } from '@/components/workflow/WorkflowInspectorHeader'
 import { WorkflowInspectorSection } from '@/components/workflow/WorkflowInspectorSection'
 import { formatDateTime } from '@/lib/date-time'
+import { visibleCoverLines } from '@/lib/link/cover-brief'
 import { coverPlanOf, isDeliverySelected, planRoleLabel } from '@/lib/link/plan-layout'
 import { isPlanComplete } from '@/lib/link/plan-state'
 import { xhsContentCardMax } from '@/lib/link/publish-spec'
@@ -90,6 +91,7 @@ export interface LinkInspectorProps {
   onUpdateCoverLine: (index: number, text: string) => void
   onAddCoverLine: (role: 'subtitle' | 'series' | 'badge') => void
   onRemoveCoverLine: (index: number) => void
+  onSetCoverIncludeIssue: (enabled: boolean) => void
   onResetCoverLines: () => void
   onRestoreOriginalCover: () => void
   onApplyCoverMode: (mode: LinkCoverMode) => void | Promise<void>
@@ -136,6 +138,7 @@ export const LinkInspector = memo(function LinkInspector({
   onUpdateCoverLine,
   onAddCoverLine,
   onRemoveCoverLine,
+  onSetCoverIncludeIssue,
   onResetCoverLines,
   onRestoreOriginalCover,
   onApplyCoverMode,
@@ -370,7 +373,7 @@ export const LinkInspector = memo(function LinkInspector({
               <Badge tone={draft.platform === 'douyin' ? 'info' : draft.platform === 'xhs' ? 'accent' : 'muted'}>
                 {platformLabel(draft.platform)}
               </Badge>
-              {draft.platform ? <span className="text-[10px] text-ink-3">已识别平台</span> : null}
+              {draft.platform ? <span className="text-[12px] text-ink-3">已识别平台</span> : null}
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
@@ -401,7 +404,7 @@ export const LinkInspector = memo(function LinkInspector({
                 </Button>
               ) : null}
             </div>
-            <p className="text-[9px] leading-4 text-ink-3">
+            <p className="text-[11px] leading-5 text-ink-3">
               需要本地 pnpm dev / preview，并安装 ego-browser；静态部署没有抓取接口。
             </p>
             <DetailSections sections={sections} />
@@ -431,7 +434,6 @@ export const LinkInspector = memo(function LinkInspector({
         return draft.source ? (
           <div className="space-y-4">
             <SourceCard source={draft.source} />
-            <DetailSections sections={sections} />
             <Button
               size="sm"
               variant="secondary"
@@ -441,6 +443,7 @@ export const LinkInspector = memo(function LinkInspector({
             >
               重新抓取
             </Button>
+            <DetailSections sections={sections} />
           </div>
         ) : (
           <EmptyState title="还没有内容" description="抓取完成后会显示标题、作者、互动和配图。" />
@@ -452,7 +455,7 @@ export const LinkInspector = memo(function LinkInspector({
         return (
           <div className="space-y-4">
             {node.status === 'running' ? (
-              <div className="flex items-center gap-2 text-[10px] text-ink-3">
+              <div className="flex items-center gap-2 text-[12px] text-ink-3">
                 <Spinner className="h-3 w-3" />
                 逐图识别 {node.progress ? `${node.progress.done}/${node.progress.total}` : '…'}
               </div>
@@ -463,11 +466,6 @@ export const LinkInspector = memo(function LinkInspector({
                 onOpen={(index) => viewer.open(sourceItems, index, { allowDownload: true })}
               />
             ) : null}
-            {draft.noteContent ? (
-              <DetailSections sections={sections} />
-            ) : (
-              <EmptyState title="还没有解析图片" description="抓取完成后会自动逐图识别文字和画面。" />
-            )}
             <Button
               size="sm"
               variant="secondary"
@@ -477,6 +475,11 @@ export const LinkInspector = memo(function LinkInspector({
             >
               {draft.noteContent ? '重新解析图片' : '解析图片'}
             </Button>
+            {draft.noteContent ? (
+              <DetailSections sections={sections} />
+            ) : (
+              <EmptyState title="还没有解析图片" description="抓取完成后会自动逐图识别文字和画面。" />
+            )}
           </div>
         )
       }
@@ -485,7 +488,6 @@ export const LinkInspector = memo(function LinkInspector({
         const sections = buildCleanDetails(draft)
         return draft.source ? (
           <div className="space-y-4">
-            <DetailSections sections={sections} />
             <Button
               size="sm"
               variant="secondary"
@@ -495,6 +497,7 @@ export const LinkInspector = memo(function LinkInspector({
             >
               重新清洗
             </Button>
+            <DetailSections sections={sections} />
           </div>
         ) : (
           <EmptyState title="还没有作品信息" description="抓取完成后会自动整理配图和元数据。" />
@@ -519,19 +522,19 @@ export const LinkInspector = memo(function LinkInspector({
         return (
           <div className="space-y-4">
             {stale ? (
-              <div className="flex items-start gap-1.5 rounded-lg border border-warn/30 bg-warn-soft/50 px-2.5 py-2 text-[10px] leading-4 text-warn">
+              <div className="flex items-start gap-1.5 rounded-lg border border-warn/30 bg-warn-soft/50 px-2.5 py-2 text-[12px] leading-5 text-warn">
                 <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
                 内容已更新，当前分析结果已过期，需要重新分析。
               </div>
             ) : null}
             {node.status === 'running' ? (
-              <div className="flex items-center gap-2 text-[10px] text-ink-3">
+              <div className="flex items-center gap-2 text-[12px] text-ink-3">
                 <Spinner className="h-3 w-3" />
                 分析中… {node.progress ? `${node.progress.done}/${node.progress.total}` : ''}
               </div>
             ) : null}
             {draft.platform === 'xhs' && !hasImageCache ? (
-              <p className="text-[9px] leading-4 text-ink-3">
+              <p className="text-[11px] leading-5 text-ink-3">
                 当前记录没有配图缓存；要拆解配图里的问答，回到链接节点重新抓取。
               </p>
             ) : null}
@@ -544,7 +547,6 @@ export const LinkInspector = memo(function LinkInspector({
                 description="抓取作品后会自动做规则分析；配置文本模型后会补上摘要和洞察。"
               />
             )}
-            <DetailSections sections={sections} />
             <Button
               size="sm"
               variant="secondary"
@@ -554,6 +556,7 @@ export const LinkInspector = memo(function LinkInspector({
             >
               重新分析
             </Button>
+            <DetailSections sections={sections} />
           </div>
         )
       }
@@ -576,6 +579,11 @@ export const LinkInspector = memo(function LinkInspector({
           other: '其他',
         }
         const showOriginalCover = mode === 'first-image-cover' || externalCover
+        const coverLineIndex = new Map((brief?.coverLines ?? []).map((line, index) => [line, index]))
+        const visibleLines = visibleCoverLines(brief).map((line) => ({
+          line,
+          originalIndex: coverLineIndex.get(line) ?? -1,
+        }))
         const coverUrl = showOriginalCover ? (draft.source?.coverUrl ?? '') : ''
         // 原封面走本地代理，避免远程图防盗链；data URL 直接用。
         const coverSrc = coverUrl
@@ -588,13 +596,13 @@ export const LinkInspector = memo(function LinkInspector({
         return (
           <div className="space-y-4">
             <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
-              <p className="text-[10px] font-medium text-ink">封面来源</p>
+              <p className="text-[12px] font-medium text-ink">封面来源</p>
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
                   disabled={busy || running}
                   onClick={() => onApplyCoverMode('first-image-cover')}
-                  className={`rounded-lg border px-2 py-1 text-[10px] transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  className={`rounded-lg border px-2 py-1 text-[12px] transition disabled:cursor-not-allowed disabled:opacity-50 ${
                     mode === 'first-image-cover'
                       ? 'border-accent/60 bg-accent-soft/40 text-ink'
                       : 'border-line bg-panel-soft text-ink-2 hover:border-accent/40'
@@ -606,7 +614,7 @@ export const LinkInspector = memo(function LinkInspector({
                   type="button"
                   disabled={busy || running}
                   onClick={() => onApplyCoverMode('extra-cover')}
-                  className={`rounded-lg border px-2 py-1 text-[10px] transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  className={`rounded-lg border px-2 py-1 text-[12px] transition disabled:cursor-not-allowed disabled:opacity-50 ${
                     mode === 'extra-cover'
                       ? 'border-accent/60 bg-accent-soft/40 text-ink'
                       : 'border-line bg-panel-soft text-ink-2 hover:border-accent/40'
@@ -615,13 +623,13 @@ export const LinkInspector = memo(function LinkInspector({
                   首图是内容页，额外生成封面
                 </button>
               </div>
-              <p className="text-[9px] leading-4 text-ink-3">
+              <p className="text-[11px] leading-5 text-ink-3">
                 {mode === 'first-image-cover'
                   ? '首图作为封面槽位，其余原图作为内容页。'
                   : `保留全部 ${sourceImageCount} 张原图为内容页，额外生成 1 张封面。`}
               </p>
               {detection ? (
-                <p className="text-[9px] leading-4 text-ink-3">
+                <p className="text-[11px] leading-5 text-ink-3">
                   {detection.source === 'manual'
                     ? detection.reason.startsWith('手动设置：')
                       ? detection.reason
@@ -629,14 +637,14 @@ export const LinkInspector = memo(function LinkInspector({
                     : `自动判断：${detection.reason}`}
                 </p>
               ) : (
-                <p className="text-[9px] leading-4 text-ink-3">打开项目后会自动判断首图是否为独立封面。</p>
+                <p className="text-[11px] leading-5 text-ink-3">打开项目后会自动判断首图是否为独立封面。</p>
               )}
-              <p className="text-[9px] leading-4 text-warn">
+              <p className="text-[11px] leading-5 text-warn">
                 切换封面来源会清空封面建议、样图和已生成图片，需要重新确认封面。
               </p>
             </div>
             <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
-              <p className="text-[10px] font-medium text-ink">封面版式</p>
+              <p className="text-[12px] font-medium text-ink">封面版式</p>
               <div className="flex flex-wrap gap-1.5">
                 {(
                   [
@@ -651,7 +659,7 @@ export const LinkInspector = memo(function LinkInspector({
                       type="button"
                       disabled={busy || running}
                       onClick={() => onSetCoverLayout(item.value)}
-                      className={`rounded-lg border px-2 py-1 text-[10px] transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                      className={`rounded-lg border px-2 py-1 text-[12px] transition disabled:cursor-not-allowed disabled:opacity-50 ${
                         active
                           ? 'border-accent/60 bg-accent-soft/40 text-ink'
                           : 'border-line bg-panel-soft text-ink-2 hover:border-accent/40'
@@ -662,7 +670,7 @@ export const LinkInspector = memo(function LinkInspector({
                   )
                 })}
               </div>
-              <p className="text-[9px] leading-4 text-ink-3">
+              <p className="text-[11px] leading-5 text-ink-3">
                 {draft.coverLayout === 'two-panel'
                   ? '套用同款金句卡上下双格：上格标题文字+小场景，下格主视觉；仍只输出 1 张封面图。'
                   : '套用同款金句卡整页单格：顶部大标题、下方主视觉；仍只输出 1 张封面图。'}
@@ -672,8 +680,8 @@ export const LinkInspector = memo(function LinkInspector({
               <div className="flex items-start gap-2.5 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
                 <img src={coverSrc} alt="原封面" className="h-24 w-[72px] shrink-0 rounded-md object-cover" />
                 <div className="min-w-0 space-y-1">
-                  <p className="text-[10px] font-medium text-ink">原封面</p>
-                  <p className="text-[9px] leading-4 text-ink-3">
+                  <p className="text-[12px] font-medium text-ink">原封面</p>
+                  <p className="text-[11px] leading-5 text-ink-3">
                     {draft.coverSource?.lines.length
                       ? `${draft.coverSource.lines.length} 行文字已备份`
                       : '还没有备份文字，跑一次封面节点会自动保存'}
@@ -681,21 +689,21 @@ export const LinkInspector = memo(function LinkInspector({
                   {draft.coverSource?.lines.length ? (
                     <div className="flex flex-wrap gap-1">
                       {draft.coverSource.lines.slice(0, 6).map((line) => (
-                        <span key={line} className="rounded bg-panel px-1 py-0.5 text-[9px] text-ink-3">
+                        <span key={line} className="rounded bg-panel px-1 py-0.5 text-[11px] text-ink-3">
                           {line}
                         </span>
                       ))}
                     </div>
                   ) : null}
                   {draft.coverSource?.illustration ? (
-                    <p className="line-clamp-2 text-[9px] leading-4 text-ink-3">{draft.coverSource.illustration}</p>
+                    <p className="line-clamp-2 text-[11px] leading-5 text-ink-3">{draft.coverSource.illustration}</p>
                   ) : null}
                 </div>
               </div>
             ) : (
               <div className="rounded-lg border border-dashed border-line bg-subtle/25 px-2.5 py-2">
-                <p className="text-[10px] font-medium text-ink">原笔记没有独立封面图</p>
-                <p className="mt-0.5 text-[9px] leading-4 text-ink-3">
+                <p className="text-[12px] font-medium text-ink">原笔记没有独立封面图</p>
+                <p className="mt-0.5 text-[11px] leading-5 text-ink-3">
                   将按标题和文案直接生成封面，不会占用原图内容页。
                 </p>
               </div>
@@ -708,13 +716,13 @@ export const LinkInspector = memo(function LinkInspector({
                     type="button"
                     disabled={busy}
                     onClick={() => onSelectCoverTitle(index)}
-                    className={`w-full rounded-lg border px-2.5 py-2 text-left text-[11px] leading-4 transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                    className={`w-full rounded-lg border px-2.5 py-2 text-left text-[13px] leading-5 transition disabled:cursor-not-allowed disabled:opacity-50 ${
                       index === brief.selectedTitle
                         ? 'border-accent/60 bg-accent-soft/40 text-ink'
                         : 'border-line bg-panel-soft text-ink-2 hover:border-accent/40'
                     }`}
                   >
-                    <span className="mr-1 text-[9px] text-ink-3">{index + 1}</span>
+                    <span className="mr-1 text-[11px] text-ink-3">{index + 1}</span>
                     {title}
                   </button>
                 ))}
@@ -723,15 +731,15 @@ export const LinkInspector = memo(function LinkInspector({
                   type="button"
                   disabled={busy}
                   onClick={() => onSelectCoverTitle(null)}
-                  className={`w-full rounded-lg border px-2.5 py-2 text-left text-[11px] leading-4 transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  className={`w-full rounded-lg border px-2.5 py-2 text-left text-[13px] leading-5 transition disabled:cursor-not-allowed disabled:opacity-50 ${
                     brief.selectedTitle === null
                       ? 'border-accent/60 bg-accent-soft/40 text-ink'
                       : 'border-line bg-panel-soft text-ink-2 hover:border-accent/40'
                   }`}
                 >
-                  <span className="mr-1 text-[9px] text-ink-3">—</span>
+                  <span className="mr-1 text-[11px] text-ink-3">—</span>
                   不选标题
-                  <span className="ml-1 text-[9px] text-ink-3">沿用原标题</span>
+                  <span className="ml-1 text-[11px] text-ink-3">沿用原标题</span>
                 </button>
               </div>
             ) : (
@@ -744,12 +752,22 @@ export const LinkInspector = memo(function LinkInspector({
             {brief ? (
               <div className="space-y-1.5 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[9px] text-ink-3">封面文字（从上到下）</span>
-                  <div className="flex gap-1.5">
+                  <span className="text-[11px] text-ink-3">封面文字（从上到下）</span>
+                  <div className="flex items-center gap-1.5">
+                    <label className="flex cursor-pointer items-center gap-1 text-[11px] text-ink-3 hover:text-ink">
+                      <input
+                        type="checkbox"
+                        checked={brief.includeIssue === true}
+                        disabled={busy}
+                        onChange={(event) => onSetCoverIncludeIssue(event.target.checked)}
+                        className="h-3 w-3 accent-accent disabled:cursor-not-allowed disabled:opacity-50"
+                      />
+                      显示期数
+                    </label>
                     <button
                       type="button"
                       disabled={busy}
-                      className="text-[9px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                      className="text-[11px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={() => onAddCoverLine('subtitle')}
                     >
                       +副标题
@@ -757,34 +775,36 @@ export const LinkInspector = memo(function LinkInspector({
                     <button
                       type="button"
                       disabled={busy}
-                      className="text-[9px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                      className="text-[11px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={() => onAddCoverLine('series')}
                     >
                       +系列
                     </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      className="text-[9px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
-                      onClick={() => onAddCoverLine('badge')}
-                    >
-                      +期数
-                    </button>
+                    {brief.includeIssue === true ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="text-[11px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                        onClick={() => onAddCoverLine('badge')}
+                      >
+                        +期数
+                      </button>
+                    ) : null}
                   </div>
                 </div>
-                {brief.coverLines.map((line, index) => (
+                {visibleLines.map(({ line, originalIndex }) => (
                   <div key={`${line.role}-${line.text}`} className="flex items-center gap-1.5">
-                    <span className="w-12 shrink-0 text-[9px] text-ink-3">{lineLabels[line.role] ?? '其他'}</span>
+                    <span className="w-12 shrink-0 text-[11px] text-ink-3">{lineLabels[line.role] ?? '其他'}</span>
                     <input
                       value={line.text}
                       maxLength={line.role === 'title' ? 20 : 40}
                       disabled={busy}
-                      onChange={(event) => onUpdateCoverLine(index, event.target.value)}
+                      onChange={(event) => onUpdateCoverLine(originalIndex, event.target.value)}
                       placeholder="这一行要画的文字"
-                      className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
+                      className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[12px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
                     />
                     {line.role === 'title' ? (
-                      <span className="w-10 shrink-0 text-right text-[9px] tabular-nums text-ink-3">
+                      <span className="w-10 shrink-0 text-right text-[11px] tabular-nums text-ink-3">
                         {Array.from(line.text).length}/20
                       </span>
                     ) : null}
@@ -793,8 +813,8 @@ export const LinkInspector = memo(function LinkInspector({
                         type="button"
                         aria-label="删除这一行"
                         disabled={busy}
-                        className="shrink-0 px-1 text-[11px] text-ink-3 hover:text-warn disabled:cursor-not-allowed disabled:opacity-50"
-                        onClick={() => onRemoveCoverLine(index)}
+                        className="shrink-0 px-1 text-[13px] text-ink-3 hover:text-warn disabled:cursor-not-allowed disabled:opacity-50"
+                        onClick={() => onRemoveCoverLine(originalIndex)}
                       >
                         ×
                       </button>
@@ -806,7 +826,7 @@ export const LinkInspector = memo(function LinkInspector({
                     <button
                       type="button"
                       disabled={busy}
-                      className="text-[9px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                      className="text-[11px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={onResetCoverLines}
                     >
                       恢复原封面结构
@@ -814,7 +834,7 @@ export const LinkInspector = memo(function LinkInspector({
                     <button
                       type="button"
                       disabled={busy}
-                      className="text-[9px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                      className="text-[11px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={onRestoreOriginalCover}
                     >
                       恢复原封面
@@ -823,9 +843,8 @@ export const LinkInspector = memo(function LinkInspector({
                 ) : null}
               </div>
             ) : null}
-            <DetailSections sections={sections} />
             {confirmed && coverDirty ? (
-              <p className="text-[10px] text-warn">封面文字有改动，请重新确认封面并生成样图。</p>
+              <p className="text-[12px] text-warn">封面文字有改动，请重新确认封面并生成样图。</p>
             ) : null}
             <div className="flex flex-wrap gap-2">
               <Button
@@ -847,15 +866,16 @@ export const LinkInspector = memo(function LinkInspector({
                 {confirmed && !coverDirty ? '已确认封面' : coverDirty && confirmed ? '重新确认封面' : '确认封面'}
               </Button>
             </div>
-            <p className="text-[9px] leading-4 text-ink-3">
+            <p className="text-[13px] leading-5 text-ink-3">
               {mode === 'first-image-cover'
                 ? '首图作为封面槽位，批量生成时不会重复处理。'
                 : `全部 ${sourceImageCount} 张原图保留为内容页，封面单独占 1 张输出槽位（共 ${sourceImageCount + 1} 张）。`}
             </p>
+            <DetailSections sections={sections} />
             <div className="space-y-4 border-t border-line pt-4">
               {draft.analysis ? (
                 <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
-                  <p className="text-[11px] leading-5 text-ink-2">{draft.analysis.summary}</p>
+                  <p className="text-[13px] leading-5 text-ink-2">{draft.analysis.summary}</p>
                   <div className="flex flex-wrap gap-1.5">
                     <Badge tone="info">{draft.analysis.insights.length} 条观察</Badge>
                     <Badge tone={draft.analysis.source === 'llm' ? 'success' : 'muted'}>
@@ -866,8 +886,7 @@ export const LinkInspector = memo(function LinkInspector({
               ) : (
                 <EmptyState title="还没有分析结果" description="先完成内容拆解，再确认。" />
               )}
-              {stale ? <p className="text-[10px] text-warn">分析结果已过期，先重新分析。</p> : null}
-              <DetailSections sections={buildReviewDetails(draft)} />
+              {stale ? <p className="text-[12px] text-warn">分析结果已过期，先重新分析。</p> : null}
               <Button
                 size="sm"
                 variant="primary"
@@ -877,9 +896,10 @@ export const LinkInspector = memo(function LinkInspector({
               >
                 {isConfirmed(draft) ? '已确认文案' : '确认文案'}
               </Button>
-              <p className="text-[9px] leading-4 text-ink-3">
+              <p className="text-[11px] leading-5 text-ink-3">
                 一键生成时会自动确认并按当前封面标题生成样图；停止后也可手动确认或修改。
               </p>
+              <DetailSections sections={buildReviewDetails(draft)} />
             </div>
           </div>
         )
@@ -892,7 +912,7 @@ export const LinkInspector = memo(function LinkInspector({
           <div className="space-y-4">
             {(draft.planVersion ?? 1) < 4 && draft.imagePlan.length > 0 ? (
               <div className="space-y-1.5 rounded-lg border border-warn/30 bg-warn-soft/50 px-2.5 py-2">
-                <p className="text-[10px] leading-4 text-warn">
+                <p className="text-[12px] leading-5 text-warn">
                   当前是旧版画面计划，需要先重新整理为金句卡才能生成样图。
                 </p>
                 {draft.noteContent ? (
@@ -903,10 +923,10 @@ export const LinkInspector = memo(function LinkInspector({
               </div>
             ) : null}
             <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
-              <p className="text-[9px] leading-4 text-ink-3">
+              <p className="text-[11px] leading-5 text-ink-3">
                 发布规格：小红书 3:4（1080×1440），生成图会自动适配白底金句卡模板；旧模板图片需要重新生成。
               </p>
-              <label className="flex items-center gap-2 text-[10px] text-ink-2">
+              <label className="flex items-center gap-2 text-[12px] text-ink-2">
                 <input
                   type="checkbox"
                   checked={generationConfig.useReference}
@@ -915,7 +935,7 @@ export const LinkInspector = memo(function LinkInspector({
                 />
                 参考原图（图生图）
               </label>
-              <label className="flex items-center gap-2 text-[10px] text-ink-2">
+              <label className="flex items-center gap-2 text-[12px] text-ink-2">
                 <input
                   type="checkbox"
                   checked={generationConfig.coverUseReference}
@@ -924,24 +944,25 @@ export const LinkInspector = memo(function LinkInspector({
                 />
                 封面参考原图（只参考主体，重新构图）
               </label>
-              <label className="flex items-start gap-2 text-[10px] text-ink-2">
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  checked={generationConfig.coverHook === true}
-                  disabled={busy}
-                  onChange={(event) => onUpdateConfig({ coverHook: event.target.checked })}
-                />
+              <label className="flex items-start gap-2 text-[12px] text-ink-2">
+                <span className="flex h-5 shrink-0 items-center">
+                  <input
+                    type="checkbox"
+                    checked={generationConfig.coverHook === true}
+                    disabled={busy}
+                    onChange={(event) => onUpdateConfig({ coverHook: event.target.checked })}
+                  />
+                </span>
                 <span className="flex flex-col">
-                  <span>封面 3 秒钩子</span>
-                  <span className="mt-0.5 text-[9px] leading-4 text-ink-3">
+                  <span className="leading-5">封面 3 秒钩子</span>
+                  <span className="mt-0.5 text-[11px] leading-5 text-ink-3">
                     开启后封面标题候选、主标题和主视觉按前 3
                     秒反常识/冲突/利益点规则生成；只影响封面，默认关闭，切换后需重新生成封面建议。
                   </span>
                 </span>
               </label>
               <div className="space-y-1">
-                <p className="text-[9px] leading-4 text-ink-3">画风预设（写入下方画风补充，可继续修改）</p>
+                <p className="text-[11px] leading-5 text-ink-3">画风预设（写入下方画风补充，可继续修改）</p>
                 <div className="flex flex-wrap gap-1">
                   {LINK_STYLE_PRESETS.map((preset) => {
                     const active = activeStyleId === preset.id
@@ -954,8 +975,8 @@ export const LinkInspector = memo(function LinkInspector({
                         onClick={() => onUpdateConfig({ styleNote: preset.styleNote })}
                         className={
                           (active
-                            ? 'rounded-md border border-accent/60 bg-accent-soft/40 px-2 py-0.5 text-[10px] text-ink'
-                            : 'rounded-md border border-line bg-panel-soft px-2 py-0.5 text-[10px] text-ink-2 hover:border-accent/40') +
+                            ? 'rounded-md border border-accent/60 bg-accent-soft/40 px-2 py-0.5 text-[12px] text-ink'
+                            : 'rounded-md border border-line bg-panel-soft px-2 py-0.5 text-[12px] text-ink-2 hover:border-accent/40') +
                           ' disabled:cursor-not-allowed disabled:opacity-50'
                         }
                       >
@@ -970,9 +991,9 @@ export const LinkInspector = memo(function LinkInspector({
                 disabled={busy}
                 onChange={(event) => onUpdateConfig({ styleNote: event.target.value })}
                 placeholder="画风补充，可直接选择上方预设或自定义"
-                className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
+                className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[12px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
               />
-              <p className="text-[9px] leading-4 text-ink-3">
+              <p className="text-[11px] leading-5 text-ink-3">
                 画风以此处为准；原图画风影响明显时，可关闭“参考原图”。修改后会重置样图确认。
               </p>
               <input
@@ -980,15 +1001,15 @@ export const LinkInspector = memo(function LinkInspector({
                 disabled={busy}
                 onChange={(event) => onUpdateConfig({ signature: event.target.value })}
                 placeholder="内容页落款，例如 @豚啵啵；留空不显示"
-                className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
+                className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[12px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
               />
-              <p className="text-[9px] leading-4 text-ink-3">
+              <p className="text-[11px] leading-5 text-ink-3">
                 内容页右下角统一显示为「原创作者：{generationConfig.signature.trim() || '@…'}
                 」的红色粗体落款；封面不显示落款。模型不绘制，留空不显示。
               </p>
             </div>
             <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
-              <p className="text-[10px] font-medium text-ink">内容卡版式</p>
+              <p className="text-[12px] font-medium text-ink">内容卡版式</p>
               <div className="flex flex-wrap gap-1.5">
                 {(
                   [
@@ -1004,7 +1025,7 @@ export const LinkInspector = memo(function LinkInspector({
                       type="button"
                       disabled={busy || running}
                       onClick={() => onSetContentLayout(item.value)}
-                      className={`rounded-lg border px-2 py-1 text-[10px] transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                      className={`rounded-lg border px-2 py-1 text-[12px] transition disabled:cursor-not-allowed disabled:opacity-50 ${
                         active
                           ? 'border-accent/60 bg-accent-soft/40 text-ink'
                           : 'border-line bg-panel-soft text-ink-2 hover:border-accent/40'
@@ -1015,7 +1036,7 @@ export const LinkInspector = memo(function LinkInspector({
                   )
                 })}
               </div>
-              <p className="text-[9px] leading-4 text-ink-3">
+              <p className="text-[11px] leading-5 text-ink-3">
                 {draft.contentLayout === 'single'
                   ? '只用单格：每条事实独立成整页单格，1 页 1 格。'
                   : draft.contentLayout === 'double'
@@ -1024,7 +1045,6 @@ export const LinkInspector = memo(function LinkInspector({
                 切换会重新整理内容卡计划，并清空样图确认与已生成内容图。
               </p>
             </div>
-            <DetailSections sections={planSections} />
             {sampleImage ? (
               <LinkImageGrid
                 items={sampleItems}
@@ -1067,7 +1087,6 @@ export const LinkInspector = memo(function LinkInspector({
                 </Button>
               </div>
             )}
-            <DetailSections sections={checkSections} />
             <div className="flex flex-wrap gap-2">
               {sampleImage ? (
                 <Button
@@ -1113,7 +1132,7 @@ export const LinkInspector = memo(function LinkInspector({
               ) : null}
             </div>
             {sampleConfirmed ? (
-              <p className="text-[10px] text-success">
+              <p className="text-[12px] text-success">
                 {batchReady.ready
                   ? '样图已确认，可以开始批量生成。'
                   : batchReady.reason === '没有待继续生成的内容卡片'
@@ -1121,10 +1140,12 @@ export const LinkInspector = memo(function LinkInspector({
                     : '样图已确认，可以批量生成。'}
               </p>
             ) : hasSample ? (
-              <p className="text-[9px] leading-4 text-ink-3">
+              <p className="text-[11px] leading-5 text-ink-3">
                 样图生成后会自动暂停等待判断；在样图节点或这里确认后，才会继续批量生成。
               </p>
             ) : null}
+            <DetailSections sections={planSections} />
+            <DetailSections sections={checkSections} />
           </div>
         )
       }
@@ -1173,8 +1194,8 @@ export const LinkInspector = memo(function LinkInspector({
                 { label: '本轮进度', value: node.progress ? `${node.progress.done}/${node.progress.total}` : '—' },
               ].map((item) => (
                 <div key={item.label} className="rounded-lg border border-line bg-subtle/35 px-2 py-1.5">
-                  <p className="font-mono text-[13px] font-semibold tabular-nums text-ink">{item.value}</p>
-                  <p className="mt-0.5 text-[9px] text-ink-3">{item.label}</p>
+                  <p className="font-mono text-[15px] font-semibold tabular-nums text-ink">{item.value}</p>
+                  <p className="mt-0.5 text-[11px] text-ink-3">{item.label}</p>
                 </div>
               ))}
             </div>
@@ -1185,7 +1206,7 @@ export const LinkInspector = memo(function LinkInspector({
               />
             ) : null}
             {imageGenerating ? (
-              <p className="flex items-center gap-1.5 text-[10px] text-ink-3">
+              <p className="flex items-center gap-1.5 text-[12px] text-ink-3">
                 <Spinner className="h-3 w-3" />
                 生成中：
                 {currentPlans
@@ -1197,7 +1218,7 @@ export const LinkInspector = memo(function LinkInspector({
             {currentPlans.length > 0 ? (
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
-                  <p className="text-[10px] font-medium text-ink">
+                  <p className="text-[12px] font-medium text-ink">
                     卡片计划 · 交付已选 {selectedDeliveryCount}/{contentCardMax}
                   </p>
                   {draft.noteContent ? (
@@ -1206,12 +1227,12 @@ export const LinkInspector = memo(function LinkInspector({
                     </Button>
                   ) : null}
                 </div>
-                <p className="text-[9px] leading-4 text-ink-3">
+                <p className="text-[11px] leading-5 text-ink-3">
                   封面固定参与交付；默认勾选前 3 张内容卡片，最多选 {contentCardMax}{' '}
                   张，批量生成、预览和导出只包含勾选的卡片。
                 </p>
                 {(draft.planVersion ?? 1) < 4 ? (
-                  <p className="text-[9px] leading-4 text-warn">
+                  <p className="text-[11px] leading-5 text-warn">
                     当前是旧版卡片计划，需重新整理为金句卡后才能批量生成。
                   </p>
                 ) : null}
@@ -1264,31 +1285,33 @@ export const LinkInspector = memo(function LinkInspector({
                       >
                         <div className="flex min-w-0 flex-1 items-start gap-2">
                           {plan.role === 'page' ? (
-                            <input
-                              type="checkbox"
-                              aria-label={`卡片 ${plan.index} 参与交付`}
-                              checked={checked}
-                              disabled={busy || atDeliveryLimit}
-                              title={
-                                busy
-                                  ? '生成中，暂时不能调整勾选'
-                                  : atDeliveryLimit
-                                    ? `最多勾选 ${contentCardMax} 张内容卡片`
-                                    : undefined
-                              }
-                              onChange={(event) => onSetDeliverySelected(plan.index, event.target.checked)}
-                              className="mt-0.5 h-3 w-3 shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
-                            />
+                            <span className="flex h-5 shrink-0 items-center">
+                              <input
+                                type="checkbox"
+                                aria-label={`卡片 ${plan.index} 参与交付`}
+                                checked={checked}
+                                disabled={busy || atDeliveryLimit}
+                                title={
+                                  busy
+                                    ? '生成中，暂时不能调整勾选'
+                                    : atDeliveryLimit
+                                      ? `最多勾选 ${contentCardMax} 张内容卡片`
+                                      : undefined
+                                }
+                                onChange={(event) => onSetDeliverySelected(plan.index, event.target.checked)}
+                                className="h-3 w-3 shrink-0 disabled:cursor-not-allowed disabled:opacity-50"
+                              />
+                            </span>
                           ) : null}
                           <div className="min-w-0 flex-1">
-                            <span className="text-[10px] text-ink-2">
+                            <span className="block text-[12px] leading-5 text-ink-2">
                               {planRoleLabel(plan)} · {label}
                             </span>
                             {plan.error ? (
-                              <p className="mt-0.5 text-[9px] leading-4 text-danger">{plan.error}</p>
+                              <p className="mt-0.5 text-[11px] leading-5 text-danger">{plan.error}</p>
                             ) : null}
                             {plan.structure?.panels.length ? (
-                              <ul className="mt-0.5 space-y-0.5 text-[9px] leading-4 text-ink-3">
+                              <ul className="mt-0.5 space-y-0.5 text-[11px] leading-5 text-ink-3">
                                 {plan.structure.panels.map((panel) => {
                                   const panelText = panel.textLineIndexes
                                     .map((lineIndex) => plan.textLines[lineIndex] ?? '')
@@ -1337,12 +1360,14 @@ export const LinkInspector = memo(function LinkInspector({
                   })}
               </div>
             ) : null}
-            <DetailSections sections={sections} />
-            <p className="text-[9px] leading-4 text-ink-3">
-              默认只生成勾选的前 3 张；已完成且有效的图会被跳过，未完成、失败或已停止的卡片会继续生成。
-            </p>
+            {node.progress ? (
+              <div className="flex items-center gap-2 text-[12px] text-ink-3">
+                {running || imageGenerating ? <Spinner className="h-3 w-3" /> : null}
+                本轮进度 {node.progress.done}/{node.progress.total}
+              </div>
+            ) : null}
             {!sampleConfirmed ? (
-              <p className="text-[9px] leading-4 text-warn">
+              <p className="text-[11px] leading-5 text-warn">
                 {!isCoverConfirmed(draft)
                   ? '封面文案已修改，请先重新确认封面并生成样图。'
                   : !hasSample
@@ -1351,12 +1376,6 @@ export const LinkInspector = memo(function LinkInspector({
                       ? '样图文字校对未通过，请回到「样图」检查并确认后再批量生成。'
                       : '样图配置已变化，请回到「样图」重新确认后再批量生成。'}
               </p>
-            ) : null}
-            {node.progress ? (
-              <div className="flex items-center gap-2 text-[10px] text-ink-3">
-                {running || imageGenerating ? <Spinner className="h-3 w-3" /> : null}
-                本轮进度 {node.progress.done}/{node.progress.total}
-              </div>
             ) : null}
             <div className="flex flex-wrap gap-2">
               <Button
@@ -1390,13 +1409,17 @@ export const LinkInspector = memo(function LinkInspector({
                 </Button>
               ) : null}
             </div>
-            <p className="text-[9px] leading-4 text-ink-3">
+            <p className="text-[11px] leading-5 text-ink-3">
+              默认只生成勾选的前 3 张；已完成且有效的图会被跳过，未完成、失败或已停止的卡片会继续生成。
+            </p>
+            <p className="text-[11px] leading-5 text-ink-3">
               「继续生成剩余」只补当前勾选且未完成的内容卡片，失败、停止或刷新中断的卡片都会继续，已完成的不重做；「重新生成已选」只重做已完成/失败的已选内容卡片，不改封面和待生成卡片。
             </p>
-            <p className="text-[9px] leading-4 text-ink-3">
+            <p className="text-[11px] leading-5 text-ink-3">
               金句卡按原文事实规划，内容卡版式可在样图节点选择：跟随解析 / 只用单格 /
               上下双格；先确认样图，再生成剩余卡片。
             </p>
+            <DetailSections sections={sections} />
           </div>
         )
       }
@@ -1425,31 +1448,31 @@ export const LinkInspector = memo(function LinkInspector({
             >
               <div className="flex items-center gap-2">
                 <Eye className={`h-4 w-4 ${ready ? 'text-success' : 'text-warn'}`} />
-                <p className="text-[12px] font-medium text-ink">{title}</p>
+                <p className="text-[14px] font-medium text-ink">{title}</p>
               </div>
-              <p className="mt-1 text-[10px] leading-4 text-ink-3">
+              <p className="mt-1 text-[12px] leading-5 text-ink-3">
                 已选交付 {deliveryState.done}/{deliveryState.total} 张（含封面
                 {appendOutro ? '，另加 1 张固定收尾图' : ''}
                 ）。弹窗里可以查看图片、复制 Markdown / JSON，并在全部已选图片完成后导出 ZIP。
               </p>
             </div>
-            <label className="flex items-start gap-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2 text-[10px] leading-4 text-ink-2">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={appendOutro}
-                disabled={busy}
-                onChange={(event) => onUpdateDeliveryConfig({ appendOutro: event.target.checked })}
-              />
+            <label className="flex items-start gap-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2 text-[12px] leading-5 text-ink-2">
+              <span className="flex h-5 shrink-0 items-center">
+                <input
+                  type="checkbox"
+                  checked={appendOutro}
+                  disabled={busy}
+                  onChange={(event) => onUpdateDeliveryConfig({ appendOutro: event.target.checked })}
+                />
+              </span>
               <span>
                 <span className="block font-medium text-ink">附加固定收尾图</span>
                 开启后作为最后一张追加到交付图和导出包，计入 18 张上限；默认不启用。
               </span>
             </label>
             {draft.previewedAt ? (
-              <p className="text-[9px] text-ink-3">上次打开：{formatDateTime(draft.previewedAt)}</p>
+              <p className="text-[11px] text-ink-3">上次打开：{formatDateTime(draft.previewedAt)}</p>
             ) : null}
-            <DetailSections sections={sections} />
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
@@ -1479,9 +1502,10 @@ export const LinkInspector = memo(function LinkInspector({
                 {newArmed ? '确认新建' : '新建导入'}
               </Button>
             </div>
-            <p className="text-[9px] leading-4 text-ink-3">
+            <p className="text-[11px] leading-5 text-ink-3">
               弹窗支持预览、复制 Markdown / JSON 和导出 ZIP；导出前需完成全部已选图片。内容变化后需要重新分析并确认。
             </p>
+            <DetailSections sections={sections} />
           </div>
         )
       }
@@ -1502,18 +1526,18 @@ export const LinkInspector = memo(function LinkInspector({
       />
 
       {node.summary ? (
-        <p className="border-b border-line bg-panel/40 px-4 py-2 text-[10px] leading-4 text-ink-3">{node.summary}</p>
+        <p className="border-b border-line bg-panel/40 px-4 py-2 text-[12px] leading-5 text-ink-3">{node.summary}</p>
       ) : null}
 
       {node.error ? (
-        <div className="flex items-center gap-2 border-b border-danger/30 bg-danger-soft/60 px-4 py-2 text-[10px] leading-4 text-danger">
-          <AlertTriangle className="mr-1 inline h-3 w-3 shrink-0" />
+        <div className="flex items-center gap-2 border-b border-danger/30 bg-danger-soft/60 px-4 py-2 text-[12px] leading-5 text-danger">
+          <AlertTriangle className="mr-1 inline h-4 w-4 shrink-0" />
           <span className="flex-1">{node.error}</span>
           <button
             type="button"
             disabled={busy || running}
             title={busy || running ? '当前任务运行中，先停止再重试' : '重试当前节点'}
-            className="shrink-0 rounded px-1.5 py-0.5 text-[9px] hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md px-2 text-[12px] font-medium hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-50"
             onClick={() => onRetry(node.id)}
           >
             重试
@@ -1522,8 +1546,8 @@ export const LinkInspector = memo(function LinkInspector({
       ) : null}
 
       {error ? (
-        <div className="flex items-center gap-2 border-b border-danger/30 bg-danger-soft/60 px-4 py-2 text-[10px] leading-4 text-danger">
-          <AlertTriangle className="mr-1 inline h-3 w-3 shrink-0" />
+        <div className="flex items-center gap-2 border-b border-danger/30 bg-danger-soft/60 px-4 py-2 text-[12px] leading-5 text-danger">
+          <AlertTriangle className="mr-1 inline h-4 w-4 shrink-0" />
           <span className="flex-1">{error}</span>
         </div>
       ) : null}

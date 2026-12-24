@@ -10,6 +10,7 @@ import {
   buildDeliveryDetails,
   buildLinkDetails,
   buildPlanDetails,
+  buildSampleCheckDetails,
   buildVisionDetails,
 } from './inspector-details.ts'
 
@@ -239,26 +240,32 @@ test('delivery details use clean title and normalized tags', () => {
   const fetched = recognized.entries[0].fields.find((field) => field.label === '已抓取')
   assert.ok(!fetched.value.includes('#'))
 
-  const withCover = buildCoverDetails({
-    ...dirty,
-    coverBrief: {
-      titles: ['第4集 | 500个生活冷知识第四集。#冷知识'],
-      coverLine: '标题 #科普',
-      coverLines: [{ role: 'title', text: '标题 #科普', fromSource: false }],
-      coverVisual: '画面',
-      hook: '开头 #冷知识',
-      caption: ['正文 #科普'],
-      cta: '关注 #图解万物',
-      tags: ['#冷知识', '冷知识科普'],
-      selectedTitle: 0,
-    },
-  })
+  const coverBrief = {
+    titles: ['第4集 | 500个生活冷知识第四集。#冷知识'],
+    coverLine: '标题 #科普',
+    coverLines: [
+      { role: 'title', text: '标题 #科普', fromSource: false },
+      { role: 'badge', text: '第一集', fromSource: true },
+    ],
+    coverVisual: '画面',
+    hook: '开头 #冷知识',
+    caption: ['正文 #科普'],
+    cta: '关注 #图解万物',
+    tags: ['#冷知识', '冷知识科普'],
+    selectedTitle: 0,
+  }
+  const withCover = buildCoverDetails({ ...dirty, coverBrief })
   const titles = withCover.find((item) => item.id === 'cover-titles')
   assert.deepEqual(titles.entries[0].lines, ['第4集 | 500个生活冷知识第四集。'])
   const copy = withCover.find((item) => item.id === 'cover-copy')
   assert.ok(!JSON.stringify(copy).includes('##'))
   assert.ok(copy.entries.some((item) => item.lines?.includes('主｜标题')))
+  assert.ok(!copy.entries.some((item) => item.lines?.includes('期｜第一集')))
   assert.ok(copy.entries.some((item) => item.lines?.includes('#冷知识')))
+
+  const withIssue = buildCoverDetails({ ...dirty, coverBrief: { ...coverBrief, includeIssue: true } })
+  const issueCopy = withIssue.find((item) => item.id === 'cover-copy')
+  assert.ok(issueCopy.entries.some((item) => item.lines?.includes('期｜第一集')))
 })
 
 test('link details show normalized url and project history', () => {
@@ -328,4 +335,46 @@ test('batch missing list only includes selected delivery cards', () => {
   const missing = buildBatchDetails(base).find((item) => item.id === 'batch-missing')
   assert.ok(missing)
   assert.equal(missing.entries[0].fields.find((field) => field.label === '序号').value, '内容页 2')
+})
+
+test('detail metadata marks semantic tones and monospace fields without changing labels or values', () => {
+  const content = buildContentDetails(draft())
+  assert.equal(content.find((item) => item.id === 'content-warnings')?.tone, 'warn')
+  const tech = content.find((item) => item.id === 'content-tech')
+  const contentId = tech.entries[0].fields.find((field) => field.label === '内容 ID')
+  assert.equal(contentId.value, 'abc123')
+  assert.equal(contentId.mono, true)
+
+  const links = buildLinkDetails(draft(), 1)
+  const normalized = links
+    .flatMap((item) => item.entries)
+    .flatMap((item) => item.fields)
+    .find((field) => field.label === '标准化')
+  assert.equal(normalized.value, 'https://xhslink.com/o/1')
+  assert.equal(normalized.mono, true)
+
+  const check = buildSampleCheckDetails(draft())
+  assert.equal(check[0].tone, 'warn')
+  const failed = check[0].entries[0].fields
+  assert.equal(failed.find((field) => field.label === '结果').value, '需检查')
+  assert.equal(failed.find((field) => field.label === '结果').tone, 'warn')
+
+  const matched = buildSampleCheckDetails({
+    ...draft(),
+    sampleCheck: { matched: true, missing: [], extra: [], mismatched: [] },
+  })
+  assert.equal(matched[0].tone, 'success')
+  assert.equal(matched[0].entries[0].fields.find((field) => field.label === '结果').tone, 'success')
+
+  const delivery = buildDeliveryDetails(draft())
+  const summary = delivery.find((item) => item.id === 'preview-summary')
+  assert.equal(summary.tone, 'warn')
+  const fields = summary.entries[0].fields
+  assert.equal(fields.find((field) => field.label === '发布校验').tone, 'warn')
+  assert.equal(fields.find((field) => field.label === '缺图').value, '1 张')
+  assert.equal(fields.find((field) => field.label === '缺图').tone, 'warn')
+  const version = delivery.find((item) => item.id === 'preview-version')
+  const previewedAt = version.entries[0].fields.find((field) => field.label === '预览时间')
+  assert.equal(previewedAt.value, formatDateTime(draft().previewedAt))
+  assert.equal(previewedAt.mono, true)
 })

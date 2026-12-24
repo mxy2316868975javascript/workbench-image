@@ -311,12 +311,21 @@ test('delivery keeps cover lines and renders them in markdown', () => {
   }
   const delivery = buildDelivery(withCover)
   assert.equal(delivery.title, '50个反常识冷知识')
-  assert.deepEqual(delivery.coverLines, ['50个反常识冷知识', '500个生活冷知识', '第一集'])
+  // 默认不显示期数：交付行过滤 badge，但 stored coverLines 仍保留。
+  assert.deepEqual(delivery.coverLines, ['50个反常识冷知识', '500个生活冷知识'])
 
   const markdown = buildMarkdown(withCover)
   assert.ok(markdown.includes('## 封面文案'))
   assert.ok(markdown.includes('500个生活冷知识'))
-  assert.ok(markdown.includes('第一集'))
+  assert.ok(!markdown.includes('第一集'))
+  assert.ok(withCover.coverBrief.coverLines.some((line) => line.role === 'badge'))
+
+  const withIssue = {
+    ...withCover,
+    coverBrief: { ...withCover.coverBrief, includeIssue: true },
+  }
+  assert.deepEqual(buildDelivery(withIssue).coverLines, ['50个反常识冷知识', '500个生活冷知识', '第一集'])
+  assert.ok(buildMarkdown(withIssue).includes('第一集'))
 })
 
 test('基于已计算 delivery 的 Markdown/JSON 与旧入口输出一致', () => {

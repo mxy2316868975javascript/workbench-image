@@ -512,7 +512,10 @@ test('quote-card prompts render single-page and two-panel templates with shared 
   assert.ok(singlePrompt.includes('并在底部叠加落款带'))
   assert.ok(singlePrompt.includes('距离各自面板底边至少留出约 12% 高度的空白'))
   assert.ok(singlePrompt.includes('不要自行绘制外框、圆角边框'))
-  assert.ok(singlePrompt.includes('纯白或极浅暖白干净背景'))
+  assert.ok(singlePrompt.includes('统一暖米白纸底（轻微暖调、极淡纸纹）'))
+  assert.ok(singlePrompt.includes('标题区与插画区使用同一种纸底颜色'))
+  assert.ok(!singlePrompt.includes('纯白或极浅暖白干净背景'))
+  assert.ok(!singlePrompt.includes('全幅浅米黄旧纸底'))
   assert.ok(singlePrompt.includes('清晰端庄的毛笔楷书/行楷题字风格'))
   assert.ok(singlePrompt.includes('避免夸张飞白、枯笔、断笔、草书连笔、粘连和重影'))
   assert.ok(singlePrompt.includes('标题字号以成图宽度约 5%-6.5% 为上限'))
@@ -532,7 +535,7 @@ test('quote-card prompts render single-page and two-panel templates with shared 
   assert.ok(!singlePrompt.includes('#7a1f24'))
   assert.ok(!singlePrompt.includes('深蓝'))
   assert.ok(singlePrompt.includes('最高优先级：标题文字必须完整清晰'))
-  assert.ok(singlePrompt.includes('标题区只允许纯色/极简浅色背景和标题文字'))
+  assert.ok(singlePrompt.includes('标题区只允许暖米白纸底（仅极淡纸纹，与插画区同色）和标题文字'))
   assert.ok(singlePrompt.includes('第一行标题顶端必须距整张画布顶部至少 12% 高度'))
   assert.ok(singlePrompt.includes('绝不能从画布顶部或 4%-6% 位置开始'))
   assert.ok(singlePrompt.includes('标题文字、始终位于画面最上层') || singlePrompt.includes('始终位于画面最上层'))
@@ -638,7 +641,11 @@ test('quote-card prompts render single-page and two-panel templates with shared 
   assert.ok(coverPrompt.includes('画面中不要出现列表编号'))
   assert.ok(!coverPrompt.includes('关键词可用暗红色'))
   assert.ok(!coverPrompt.includes('墨黑色为主、关键词暗红色'))
-  assert.ok(coverPrompt.includes('标题区只允许纯色/极简浅色背景和标题文字'))
+  assert.ok(coverPrompt.includes('标题区只允许暖米白纸底（仅极淡纸纹，与插画区同色）和标题文字'))
+  assert.ok(coverPrompt.includes('统一暖米白纸底（轻微暖调、极淡纸纹）'))
+  assert.ok(coverPrompt.includes('标题区与插画区使用同一种纸底颜色'))
+  assert.ok(!coverPrompt.includes('纯白或极浅暖白干净背景'))
+  assert.ok(!coverPrompt.includes('全幅浅米黄旧纸底'))
   assert.ok(coverPrompt.includes('标题字号以画布宽度约 5%-6.5% 为上限'))
   assert.ok(coverPrompt.includes('标题字号不得低于画布宽度的约 4.5%'))
   assert.ok(coverPrompt.includes('封面不显示落款或署名'))
@@ -695,7 +702,7 @@ test('cover prompt never leaks the platform title when selected title is empty',
   assert.ok(prompt.includes('禁止绘制平台原标题、主题元数据、参考图原文字、集数前缀或任何未列出的第一行标题'))
 })
 
-test('vintage science style uses old paper and colored-pencil elements without changing structure', () => {
+test('vintage science style uses warm paper and colored-pencil elements without changing structure', () => {
   const source = {
     platform: 'douyin',
     url: 'https://v.douyin.com/demo/',
@@ -736,14 +743,17 @@ test('vintage science style uses old paper and colored-pencil elements without c
     status: 'idle',
   }
   const pagePrompt = buildLinkImagePrompt(source, pagePlan, config, undefined, [], 'page', false, undefined, 0)
-  assert.ok(pagePrompt.includes('全幅浅米黄旧纸底'))
+  assert.ok(pagePrompt.includes('统一暖米白纸底（轻微暖调、极淡纸纹）'))
+  assert.ok(pagePrompt.includes('标题区与插画区使用同一种纸底颜色'))
+  assert.ok(!pagePrompt.includes('全幅浅米黄旧纸底'))
   assert.ok(pagePrompt.includes('手绘线稿 + 彩铅/淡彩平涂的复古科普插画区'))
   assert.ok(pagePrompt.includes('复古科普元素规则'))
   assert.ok(pagePrompt.includes('清晰深色手绘墨线/钢笔线稿'))
   assert.ok(pagePrompt.includes('2-4 个与主题一致的无文字小道具'))
-  assert.ok(pagePrompt.includes('复古风格只改变背景、线条上色和元素风格，不改版式结构'))
+  assert.ok(pagePrompt.includes('复古风格只改变线条、上色和元素风格，不改版式结构与纸底'))
   assert.ok(pagePrompt.includes('版式结构锁（必须严格保持不变）'))
   assert.ok(pagePrompt.includes('清晰端庄的毛笔楷书/行楷题字风格'))
+  assert.ok(pagePrompt.includes('并在底部叠加落款带'))
   assert.ok(!pagePrompt.includes('纯白或极浅暖白干净背景'))
   assert.ok(!pagePrompt.includes('水彩/手绘插画区'))
 
@@ -760,8 +770,13 @@ test('vintage science style uses old paper and colored-pencil elements without c
     },
   }
   const coverPrompt = buildLinkImagePrompt(source, coverPlan, config, undefined, [], 'cover', false, undefined, 0)
-  assert.ok(coverPrompt.includes('全幅浅米黄旧纸底'))
+  assert.ok(coverPrompt.includes('统一暖米白纸底（轻微暖调、极淡纸纹）'))
+  assert.ok(coverPrompt.includes('标题区与插画区使用同一种纸底颜色'))
+  assert.ok(!coverPrompt.includes('全幅浅米黄旧纸底'))
   assert.ok(coverPrompt.includes('手绘线稿 + 彩铅/淡彩平涂的复古科普插画区'))
+  assert.ok(coverPrompt.includes('复古风格只改变线条、上色和元素风格，不改版式结构与纸底'))
+  assert.ok(coverPrompt.includes('封面不预留底部落款带或额外底部空白'))
+  assert.ok(coverPrompt.includes('封面不显示落款或署名'))
   assert.ok(!coverPrompt.includes('第4集 | 500个生活冷知识第四集。'))
   assert.ok(coverPrompt.includes('禁止绘制平台原标题'))
   assert.ok(!coverPrompt.includes('纯白或极浅暖白干净背景'))

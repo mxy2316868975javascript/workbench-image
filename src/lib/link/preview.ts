@@ -1,6 +1,6 @@
 /** 链接拆解交付物：派生标题、正文段落、标签、图片和摘要。 */
 import { formatDateTime } from '../date-time.ts'
-import { coverTitleOf } from './cover-brief.ts'
+import { coverTitleOf, visibleCoverLines } from './cover-brief.ts'
 import { OUTRO_DEFAULT_FILE, OUTRO_IMAGE_LABEL, outroEnabled } from './outro.ts'
 import { isCardStructure, quoteCardLayoutLabel } from './page-structure.ts'
 import { isDeliverySelected, planSourceIndexes } from './plan-layout.ts'
@@ -248,7 +248,9 @@ export function buildDelivery(draft: LinkDraft, options: DeliveryOptions = {}): 
       url: source?.url ?? '',
       publishedAt: source?.publishedAt ?? '',
       hook: coverBrief?.hook ?? '',
-      coverLines: coverBrief?.coverLines.map((line) => line.text).filter(Boolean) ?? [],
+      coverLines: visibleCoverLines(coverBrief)
+        .map((line) => line.text)
+        .filter(Boolean),
       paragraphs,
       cta: coverBrief?.cta ?? '',
       tags: coverBrief?.tags.length ? coverBrief.tags : (source?.tags ?? []),

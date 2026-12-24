@@ -200,6 +200,46 @@ test('旧草稿的标题与正文话题会清洗并合并进标签', () => {
   assert.deepEqual(brief.tags, ['冷知识', '冷知识科普', '科普', '图解万物'])
 })
 
+test('旧封面缺少 includeIssue 时默认不显示期数且保留 badge 备份', () => {
+  const coverBrief = {
+    titles: ['标题'],
+    coverLine: '标题',
+    coverLines: [
+      { role: 'title', text: '标题', fromSource: false },
+      { role: 'badge', text: '第一集', fromSource: true },
+    ],
+    coverVisual: '画面',
+    hook: '开头',
+    caption: ['正文'],
+    cta: '结尾',
+    tags: ['冷知识'],
+    selectedTitle: null,
+  }
+  const legacy = sanitizeLinkProject({
+    id: 'p-issue',
+    schemaVersion: 3,
+    draft: { id: 'p-issue', coverBrief },
+  })
+  assert.ok(legacy)
+  assert.equal(legacy.draft.coverBrief?.includeIssue, false)
+  assert.deepEqual(
+    legacy.draft.coverBrief?.coverLines.map((line) => `${line.role}:${line.text}`),
+    ['title:标题', 'badge:第一集'],
+  )
+
+  const enabled = sanitizeLinkProject({
+    id: 'p-issue',
+    schemaVersion: 3,
+    draft: { id: 'p-issue', coverBrief: { ...coverBrief, includeIssue: true } },
+  })
+  assert.ok(enabled)
+  assert.equal(enabled.draft.coverBrief?.includeIssue, true)
+  assert.deepEqual(
+    enabled.draft.coverBrief?.coverLines.map((line) => `${line.role}:${line.text}`),
+    ['title:标题', 'badge:第一集'],
+  )
+})
+
 test('清洗并保留新计划字段、封面版式与每格来源', () => {
   const record = sanitizeLinkProject({
     id: 'p7',

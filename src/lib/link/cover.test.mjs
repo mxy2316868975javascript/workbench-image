@@ -11,6 +11,7 @@ import {
   parseCoverBrief,
   preferredOriginalCoverTitle,
   sanitizeCandidateTitles,
+  visibleCoverLines,
 } from './cover-brief.ts'
 import { coverVersionOf } from './version.ts'
 
@@ -39,7 +40,42 @@ test('parses cover brief and normalizes tags', () => {
   assert.deepEqual(brief.caption, ['第一段正文', '第二段正文'])
   assert.deepEqual(brief.tags, ['冷知识', '生活常识', '涨知识', '人体冷知识'])
   assert.equal(brief.selectedTitle, null)
+  assert.equal(brief.includeIssue, false)
   assert.equal(brief.coverVisual, '章鱼、键盘、熊猫、橘子')
+})
+
+test('visibleCoverLines hides badge by default and keeps stored coverLines', () => {
+  const brief = parseCoverBrief(
+    JSON.stringify({
+      titles: ['标题一'],
+      coverLine: '标题一',
+      coverLines: [
+        { role: 'title', text: '标题一' },
+        { role: 'series', text: '系列名' },
+        { role: 'badge', text: '第一集' },
+      ],
+      coverVisual: '画面',
+      hook: '开头',
+      caption: ['正文'],
+      cta: '结尾',
+      tags: ['#冷知识'],
+    }),
+  )
+  assert.equal(brief.includeIssue, false)
+  assert.deepEqual(
+    visibleCoverLines(brief).map((line) => `${line.role}:${line.text}`),
+    ['title:标题一', 'series:系列名'],
+  )
+  // 隐藏期数不删除 stored coverLines 里的 badge 备份。
+  assert.deepEqual(
+    brief.coverLines.map((line) => `${line.role}:${line.text}`),
+    ['title:标题一', 'series:系列名', 'badge:第一集'],
+  )
+  assert.deepEqual(
+    visibleCoverLines({ ...brief, includeIssue: true }).map((line) => `${line.role}:${line.text}`),
+    ['title:标题一', 'series:系列名', 'badge:第一集'],
+  )
+  assert.deepEqual(visibleCoverLines(null), [])
 })
 
 test('keeps series and volume lines but never trusts the model count', () => {
@@ -314,6 +350,8 @@ test('cover version changes when the selected title changes', () => {
   )
   assert.equal(coverVersionOf(null), '')
   assert.notEqual(coverVersionOf(brief), coverVersionOf(brief, 'two-panel'))
+  assert.notEqual(coverVersionOf(brief), coverVersionOf({ ...brief, includeIssue: true }))
+  assert.equal(coverVersionOf(brief), coverVersionOf({ ...brief, includeIssue: false }))
 })
 
 test('candidate titles drop counts that are not in the content', () => {

@@ -35,6 +35,7 @@ import {
   mergeCoverLines,
   preferredOriginalCoverTitle,
   sanitizeCandidateTitles,
+  visibleCoverLines,
 } from '@/lib/link/cover-brief'
 import { classifyCoverMode, hasExternalCover } from '@/lib/link/cover-detect'
 import { buildFactCards, type FactCardDraft } from '@/lib/link/fact-cards'
@@ -687,6 +688,8 @@ export interface LinkWorkflowState {
   removeCoverLine: (index: number) => void
   resetCoverLinesFromSource: () => void
   restoreOriginalCover: () => void
+  /** 切换是否显示期数（badge 行）；关闭时 badge 仍保留在 coverLines 里 */
+  setCoverIncludeIssue: (enabled: boolean) => void
   /** 手动切换“首图是封面 / 额外生成封面”，会重置需要重建的计划与样图状态 */
   applyCoverMode: (mode: LinkCoverMode) => Promise<void>
   /** 从现有 noteContent 重新规划单/双格金句卡 */
@@ -2543,6 +2546,8 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         })
         const merged = {
           ...brief,
+          // 重新生成时沿用当前项目的期数显示开关，避免用户设置被重置。
+          includeIssue: current.coverBrief?.includeIssue === true,
           titles: effectiveTitles,
           selectedTitle: selectedIndex,
           coverLines: mergedCoverLines,
@@ -2672,6 +2677,42 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         run: { ...state.run, sample: undefined, batch: undefined, preview: undefined },
         error: null,
       }))
+    },
+
+    setCoverIncludeIssue: (enabled) => {
+      const current = get().draft
+      const brief = current.coverBrief
+      if (!brief) return
+      const nextIncludeIssue = enabled === true
+      if ((brief.includeIssue === true) === nextIncludeIssue) return
+      const next = { ...brief, includeIssue: nextIncludeIssue }
+      const coverIndex = current.imagePlan.find((plan) => plan.role === 'cover')?.index
+      const coverUrl = coverIndex !== undefined ? get().generated[coverIndex] : undefined
+      if (coverUrl?.startsWith('blob:')) URL.revokeObjectURL(coverUrl)
+      set((state) => ({
+        draft: {
+          ...state.draft,
+          coverBrief: next,
+          coverVersion: coverVersionOf(next, coverLayoutOf(current)),
+          confirmedCoverVersion: '',
+          sampleVersion: '',
+          confirmedSampleVersion: '',
+          sampleCheck: null,
+          previewedAt: '',
+          imagePlan: state.draft.imagePlan.map((plan) => (plan.role === 'cover' ? resetPlanOutput(plan) : plan)),
+          updatedAt: nowIso(),
+        },
+        ...(coverIndex !== undefined
+          ? {
+              generated: withoutKey(state.generated, coverIndex),
+              generatedPartial: withoutKey(state.generatedPartial, coverIndex),
+            }
+          : {}),
+        run: { ...state.run, sample: undefined, batch: undefined, preview: undefined },
+        error: null,
+        statusMessage: '期数显示已切换，请确认封面并重新生成样图',
+      }))
+      void persistDraft()
     },
 
     addCoverLine: (role) => {
@@ -3295,11 +3336,12 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         return
       }
       const title = coverLineTitleOf(brief, current.source?.title ?? '')
-      const lines = brief.coverLines.some((line) => line.role === 'title' && line.text.trim())
-        ? brief.coverLines
+      const visibleLines = visibleCoverLines(brief)
+      const lines = visibleLines.some((line) => line.role === 'title' && line.text.trim())
+        ? visibleLines
         : title
-          ? [{ role: 'title' as const, text: title, fromSource: false }, ...brief.coverLines]
-          : brief.coverLines
+          ? [{ role: 'title' as const, text: title, fromSource: false }, ...visibleLines]
+          : visibleLines
       const textLines = lines
         .map((line) => ({ ...line, text: stripHashtags(line.text).trim() }))
         .filter((line) => line.text && (line.role === 'title' || !isNoiseCoverLine(line.text)))

@@ -84,6 +84,7 @@ export function coverVersionOf(brief: LinkCoverBrief | null, coverLayout: LinkCo
     cta: brief.cta,
     tags: brief.tags,
     selectedTitle: brief.selectedTitle,
+    includeIssue: brief.includeIssue === true,
     coverLayout,
   })}`
 }

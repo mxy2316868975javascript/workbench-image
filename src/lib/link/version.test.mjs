@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { computeSampleVersion, isSampleVersionStale, sampleVersionOf } from './version.ts'
+import { computeSampleVersion, coverVersionOf, isSampleVersionStale, sampleVersionOf } from './version.ts'
 
 function plan(overrides = {}) {
   return {
@@ -39,6 +39,22 @@ function draft(overrides = {}) {
     ...overrides,
   }
 }
+
+test('cover version changes when the issue visibility toggle changes', () => {
+  const brief = {
+    titles: ['标题'],
+    coverLine: '标题',
+    coverLines: [{ role: 'title', text: '标题', fromSource: false }],
+    coverVisual: '画面',
+    hook: '开头',
+    caption: ['正文'],
+    cta: '结尾',
+    tags: ['冷知识'],
+    selectedTitle: null,
+  }
+  assert.notEqual(coverVersionOf(brief), coverVersionOf({ ...brief, includeIssue: true }))
+  assert.equal(coverVersionOf(brief), coverVersionOf({ ...brief, includeIssue: false }))
+})
 
 test('empty plans do not produce a sample version', () => {
   assert.equal(computeSampleVersion(draft({ imagePlan: [] })), '')

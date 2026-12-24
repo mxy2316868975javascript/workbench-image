@@ -53,7 +53,7 @@ export function WorkflowInspectorHeader({
         </span>
 
         <div className="min-w-0 flex-1">
-          <div className="flex h-3.5 items-center gap-2 text-[10px] text-ink-3">
+          <div className="flex h-5 items-center gap-2 text-[12px] leading-5 text-ink-3">
             {stage ? (
               <>
                 <span data-stage={stage} className="wf-stage-text font-sans font-medium normal-case tracking-[0.02em]">
@@ -72,12 +72,12 @@ export function WorkflowInspectorHeader({
           </div>
           <div className="mt-0.5 flex items-center justify-between gap-2">
             <h2 className="min-w-0 truncate text-[15px] font-semibold leading-5 text-ink">{title}</h2>
-            <WorkflowStatusChip status={status} label={statusLabel} size="md" />
+            <WorkflowStatusChip status={status} label={statusLabel} size="md" className="text-[13px]" />
           </div>
         </div>
       </div>
 
-      {hint ? <p className="mt-2 text-[11px] leading-5 text-ink-3">{hint}</p> : null}
+      {hint ? <p className="mt-2 text-[13px] leading-5 text-ink-3">{hint}</p> : null}
     </header>
   )
 }

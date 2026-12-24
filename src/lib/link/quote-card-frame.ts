@@ -1,9 +1,10 @@
-/** 金句卡统一后处理：白底细墨框、上下双格、蓝色小花角饰与底部浅色落款带。 */
+/** 金句卡统一后处理：暖米白纸底细墨框、上下双格、蓝色小花角饰与底部略深落款带。 */
 import { AppError } from '../errors.ts'
 import { XHS_PUBLISH_SPEC } from './publish-spec.ts'
 
-export const QUOTE_CARD_PAPER_COLOR = '#fffdf8'
-export const QUOTE_CARD_FOOTER_COLOR = '#fffaf2'
+export const QUOTE_CARD_PAPER_COLOR = '#f7f1e6'
+export const QUOTE_CARD_FOOTER_COLOR = '#efe7d8'
+export const QUOTE_CARD_FOOTER_SEPARATOR_COLOR = '#e2d7c3'
 export const QUOTE_CARD_BORDER_COLOR = '#1f1a17'
 export const QUOTE_CARD_FLOWER_COLOR = '#2f5f9e'
 export const QUOTE_CARD_FLOWER_CENTER = '#d2aa58'
@@ -121,7 +122,7 @@ export function quoteCardFooterArea(
   }
 }
 
-/** 纯函数：计算白底黑框卡片在目标画布上的面板框、间隙、落款带和角饰位置。 */
+/** 纯函数：计算暖米白纸底墨框卡片在目标画布上的面板框、间隙、落款带和角饰位置。 */
 export function quoteCardFrameLayout(
   width: number,
   height: number,
@@ -333,6 +334,9 @@ export function drawQuoteCardFrame(
   if (options.includeFooter !== false) {
     context.fillStyle = QUOTE_CARD_FOOTER_COLOR
     context.fillRect(footer.x, footer.y, footer.width, footer.height)
+    // 落款带顶部用 1px 低对比细线分隔，避免落款带与纸底直接相接显得生硬
+    context.fillStyle = QUOTE_CARD_FOOTER_SEPARATOR_COLOR
+    context.fillRect(footer.x, footer.y, footer.width, 1)
   }
   if (gap) {
     context.fillStyle = QUOTE_CARD_PAPER_COLOR

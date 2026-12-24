@@ -16,7 +16,7 @@ function fakeContext() {
     strokeStyle: '',
     lineWidth: 0,
     fillRect(x, y, width, height) {
-      calls.push(['fillRect', x, y, width, height])
+      calls.push(['fillRect', x, y, width, height, this.fillStyle])
     },
     beginPath() {
       calls.push(['beginPath'])
@@ -52,7 +52,7 @@ function fakeContext() {
   return { context, calls }
 }
 
-test('computes white-page quote card geometry with thin border and footer', () => {
+test('computes warm-paper quote card geometry with thin border and footer', () => {
   const single = quoteCardFrameLayout(1080, 1440, 1)
   assert.equal(quoteFooterHeight(1440), 66)
   assert.deepEqual(single.footer, { x: 0, y: 1354, width: 1080, height: 86 })
@@ -159,12 +159,31 @@ test('protects the top title in each double panel while keeping full-bleed cover
   assertNear(bottomFixed.dest.width, 1040)
 })
 
-test('draws white footer, thin dark single borders and flowers without tapes', () => {
+test('draws warm paper footer with separator, thin dark borders and flowers without tapes', () => {
   const { context, calls } = fakeContext()
   const layout = drawQuoteCardFrame(context, 1080, 1440, 2)
   assert.equal(layout.panelCount, 2)
-  assert.ok(calls.some((call) => call[0] === 'fillRect' && call[1] === 0 && call[2] === 1354 && call[4] === 86))
-  assert.ok(calls.some((call) => call[0] === 'fillRect' && call[1] === 20 && call[2] === 678 && call[4] === 18))
+  assert.ok(
+    calls.some(
+      (call) => call[0] === 'fillRect' && call[1] === 0 && call[2] === 1354 && call[4] === 86 && call[5] === '#efe7d8',
+    ),
+  )
+  assert.ok(
+    calls.some(
+      (call) =>
+        call[0] === 'fillRect' &&
+        call[1] === 0 &&
+        call[2] === 1354 &&
+        call[3] === 1080 &&
+        call[4] === 1 &&
+        call[5] === '#e2d7c3',
+    ),
+  )
+  assert.ok(
+    calls.some(
+      (call) => call[0] === 'fillRect' && call[1] === 20 && call[2] === 678 && call[4] === 18 && call[5] === '#f7f1e6',
+    ),
+  )
   assert.equal(calls.filter((call) => call[0] === 'roundRect').length, 2)
   assert.equal(calls.filter((call) => call[0] === 'stroke').length, 2)
   assert.equal(calls.filter((call) => call[0] === 'arc').length, 12)
@@ -217,7 +236,13 @@ test('applyQuoteCardFrame clips upper and lower halves independently and encodes
   ])
   assert.ok(
     calls.some(
-      (call) => call[0] === 'fillRect' && call[1] === 0 && call[2] === 0 && call[3] === 1080 && call[4] === 1440,
+      (call) =>
+        call[0] === 'fillRect' &&
+        call[1] === 0 &&
+        call[2] === 0 &&
+        call[3] === 1080 &&
+        call[4] === 1440 &&
+        call[5] === '#f7f1e6',
     ),
   )
   const draws = calls.filter((call) => call[0] === 'drawImage')
@@ -353,6 +378,17 @@ test('cover frame omits footer band and extends panels to bottom margin', () => 
   assert.equal(layout.footer.height, 0)
   assert.equal(
     calls.some((call) => call[0] === 'fillRect'),
+    false,
+  )
+
+  const { context: doubleContext, calls: doubleCalls } = fakeContext()
+  const doubleLayout = drawQuoteCardFrame(doubleContext, 1080, 1440, 2, { includeFooter: false })
+  assert.equal(doubleLayout.footer.height, 0)
+  assert.equal(
+    doubleCalls.some(
+      (call) =>
+        call[0] === 'fillRect' && (call[2] === 1354 || call[4] === 1 || call[5] === '#efe7d8' || call[5] === '#e2d7c3'),
+    ),
     false,
   )
 })

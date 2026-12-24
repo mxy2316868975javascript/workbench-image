@@ -36,7 +36,7 @@ function fakeContext(measure = (text, size) => text.length * size * 0.5) {
       calls.push(['fillText', text, x, y])
     },
     fillRect(...args) {
-      calls.push(['fillRect', ...args])
+      calls.push(['fillRect', ...args, this.fillStyle])
     },
     beginPath() {
       calls.push(['beginPath'])
@@ -70,7 +70,11 @@ test('draws red bottom-right 原创作者 signature once without a dark pill', (
   assert.equal(layout.fontSize, 32)
   assert.equal(layout.x + layout.width, 1080 - 32)
   assert.equal(layout.y + layout.height / 2, 1397)
-  assert.ok(calls.some((call) => call[0] === 'fillRect' && call[1] === 0 && call[2] === 1354 && call[4] === 86))
+  assert.ok(
+    calls.some(
+      (call) => call[0] === 'fillRect' && call[1] === 0 && call[2] === 1354 && call[4] === 86 && call[5] === '#efe7d8',
+    ),
+  )
   assert.equal(calls.filter((call) => call[0] === 'fillText').length, 1)
   const fillText = calls.find((call) => call[0] === 'fillText')
   assert.equal(fillText?.[3], 1397.5)

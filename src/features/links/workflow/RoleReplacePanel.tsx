@@ -145,7 +145,7 @@ export function RoleReplacePanel({
 
   return (
     <div className="space-y-3">
-      <label className="flex items-start gap-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2 text-[10px] leading-4 text-ink-2">
+      <label className="flex items-start gap-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2 text-[12px] leading-5 text-ink-2">
         <input
           type="checkbox"
           className="mt-0.5"
@@ -163,15 +163,15 @@ export function RoleReplacePanel({
         <>
           <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-medium text-ink">角色参考图</span>
+              <span className="text-[12px] font-medium text-ink">角色参考图</span>
               {selectedCharacter ? <Badge>{selectedCharacter.name}</Badge> : null}
             </div>
             {loading ? (
-              <p className="text-[9px] text-ink-3">正在读取角色资产库…</p>
+              <p className="text-[11px] text-ink-3">正在读取角色资产库…</p>
             ) : loadError ? (
-              <p className="text-[9px] text-danger">{loadError}</p>
+              <p className="text-[11px] text-danger">{loadError}</p>
             ) : characters.length === 0 ? (
-              <p className="text-[9px] text-ink-3">
+              <p className="text-[11px] text-ink-3">
                 角色资产库还是空的，请先去「角色」页面创建角色卡并上传封面或参考图。
               </p>
             ) : (
@@ -180,7 +180,7 @@ export function RoleReplacePanel({
                   value={config.characterId ?? ''}
                   disabled={busy}
                   onChange={(event) => pickCharacter(event.target.value)}
-                  className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none focus:border-accent"
+                  className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[12px] text-ink outline-none focus:border-accent"
                 >
                   <option value="">选择角色卡</option>
                   {characters.map((card) => (
@@ -190,11 +190,11 @@ export function RoleReplacePanel({
                   ))}
                 </select>
                 {selectedCharacter && references.length === 0 ? (
-                  <p className="text-[9px] text-warn">该角色卡没有封面或参考图，请先去角色资产库补充。</p>
+                  <p className="text-[11px] text-warn">该角色卡没有封面或参考图，请先去角色资产库补充。</p>
                 ) : null}
                 {references.length > 0 ? (
                   <div className="space-y-1">
-                    <p className="text-[9px] leading-4 text-ink-3">
+                    <p className="text-[11px] leading-5 text-ink-3">
                       选择 1-3 张参考图（已选 {config.referenceImageIds.length}/3）
                     </p>
                     <div className="grid grid-cols-4 gap-1.5">
@@ -215,7 +215,7 @@ export function RoleReplacePanel({
                               alt={image.label}
                               className="aspect-square w-full bg-subtle/40 object-contain"
                             />
-                            <span className="absolute bottom-0 left-0 right-0 truncate bg-black/55 px-1 py-0.5 text-[8px] text-white">
+                            <span className="absolute bottom-0 left-0 right-0 truncate bg-black/55 px-1 py-0.5 text-[11px] text-white">
                               {image.label}
                             </span>
                           </button>
@@ -230,18 +230,18 @@ export function RoleReplacePanel({
 
           <div className="space-y-1.5 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-medium text-ink">替换提示词</span>
+              <span className="text-[12px] font-medium text-ink">替换提示词</span>
               {config.prompt ? (
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => onUpdate({ prompt: '' })}
-                  className="text-[9px] text-accent hover:underline disabled:opacity-50"
+                  className="text-[11px] text-accent hover:underline disabled:opacity-50"
                 >
                   恢复默认
                 </button>
               ) : (
-                <span className="text-[9px] text-ink-3">当前使用默认模板</span>
+                <span className="text-[11px] text-ink-3">当前使用默认模板</span>
               )}
             </div>
             <textarea
@@ -249,20 +249,20 @@ export function RoleReplacePanel({
               disabled={busy}
               rows={10}
               onChange={(event) => onUpdate({ prompt: event.target.value })}
-              className="w-full resize-y rounded-md border border-line bg-panel px-2 py-1.5 text-[10px] leading-4 text-ink outline-none focus:border-accent"
+              className="w-full resize-y rounded-md border border-line bg-panel px-2 py-1.5 text-[12px] leading-5 text-ink outline-none focus:border-accent"
             />
-            <p className="text-[9px] leading-4 text-ink-3">
+            <p className="text-[11px] leading-5 text-ink-3">
               会自动补充参考图说明：第 1 张是原帖底图，第 2 张起是角色参考图。修改配置会清空已有替换结果。
             </p>
           </div>
 
           <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] text-ink-2">
+              <span className="text-[12px] text-ink-2">
                 将替换 {total} 张原图{total > 0 ? '，第一张作封面' : ''}
               </span>
               {draft.imagePlan.length > 0 ? (
-                <span className="text-[9px] text-ink-3">
+                <span className="text-[11px] text-ink-3">
                   {done}/{draft.imagePlan.length} 张完成
                 </span>
               ) : null}
@@ -287,7 +287,7 @@ export function RoleReplacePanel({
             {failed.length > 0 ? (
               <div className="space-y-1">
                 {failed.slice(0, 3).map((plan) => (
-                  <p key={plan.index} className="text-[9px] leading-4 text-danger">
+                  <p key={plan.index} className="text-[11px] leading-5 text-danger">
                     第 {plan.index + 1} 张：{plan.error || '替换失败'}
                   </p>
                 ))}
@@ -302,7 +302,7 @@ export function RoleReplacePanel({
           </div>
         </>
       ) : (
-        <p className="rounded-lg border border-line bg-subtle/25 px-2.5 py-2 text-[9px] leading-4 text-ink-3">
+        <p className="rounded-lg border border-line bg-subtle/25 px-2.5 py-2 text-[11px] leading-5 text-ink-3">
           未启用时按原链路继续：内容拆解 → 封面文案 → 样图 → 批量生成 → 结果预览。
         </p>
       )}

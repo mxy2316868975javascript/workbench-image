@@ -100,6 +100,12 @@ export function preferredOriginalCoverTitle(lines: string[]): string {
   )
 }
 
+/** 封面实际展示/成图/交付的行：未开启期数时过滤 badge，stored coverLines 保持不动。 */
+export function visibleCoverLines(brief: LinkCoverBrief | null | undefined): LinkCoverLine[] {
+  if (!brief) return []
+  return brief.includeIssue === true ? brief.coverLines : brief.coverLines.filter((line) => line.role !== 'badge')
+}
+
 /** 当前交付标题：选中的候选标题；显式不选时返回空串，由交付层回退原标题。 */
 export function coverTitleOf(brief: LinkCoverBrief | null | undefined): string {
   if (!brief || brief.selectedTitle === null) return ''
@@ -450,5 +456,7 @@ export function parseCoverBrief(raw: string): LinkCoverBrief {
     tags,
     // 默认不选候选标题，沿用原标题；用户仍可在封面节点手动选一条。
     selectedTitle: null,
+    // 期数默认不显示，badge 行继续保存在 coverLines 里作为备份。
+    includeIssue: false,
   }
 }

@@ -37,7 +37,7 @@ function railTone(status: WorkflowStatusKey): string {
  */
 export function SubstepTimeline({ items, className }: { items: SubstepTimelineItem[]; className?: string }) {
   if (items.length === 0) {
-    return <p className="text-[11px] text-ink-3">这个节点没有子步骤。</p>
+    return <p className="text-[13px] leading-5 text-ink-3">这个节点没有子步骤。</p>
   }
 
   return (
@@ -67,9 +67,9 @@ export function SubstepTimeline({ items, className }: { items: SubstepTimelineIt
 
             <div className={cn('wf-substep__body', !last && 'pb-3.5')}>
               <div className="flex items-start justify-between gap-2">
-                <p className={cn('text-[11px] font-medium leading-4', labelTone(item.status))}>{item.label}</p>
+                <p className={cn('text-[13px] font-medium leading-5', labelTone(item.status))}>{item.label}</p>
                 {item.trailing ? (
-                  <span className="shrink-0 font-mono text-[10px] leading-4 tabular-nums text-ink-3">
+                  <span className="shrink-0 font-mono text-[12px] leading-5 tabular-nums text-ink-3">
                     {item.trailing}
                   </span>
                 ) : null}
@@ -86,7 +86,7 @@ export function SubstepTimeline({ items, className }: { items: SubstepTimelineIt
                       style={{ width: `${percent ?? 0}%` }}
                     />
                   </span>
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-ink-3">
+                  <span className="shrink-0 font-mono text-[12px] tabular-nums text-ink-3">
                     {item.done ?? 0}/{total}
                   </span>
                 </div>
@@ -95,7 +95,7 @@ export function SubstepTimeline({ items, className }: { items: SubstepTimelineIt
               {item.detail ? (
                 <p
                   className={cn(
-                    'mt-1 whitespace-pre-wrap break-words text-[10px] leading-4',
+                    'mt-1 whitespace-pre-wrap break-words text-[12px] leading-5',
                     item.status === 'error' ? 'text-danger' : 'text-ink-3',
                   )}
                 >

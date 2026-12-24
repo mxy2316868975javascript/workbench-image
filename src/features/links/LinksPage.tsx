@@ -61,6 +61,7 @@ export function LinksPage() {
   const removeCoverLine = useLinkWorkflow((state) => state.removeCoverLine)
   const resetCoverLinesFromSource = useLinkWorkflow((state) => state.resetCoverLinesFromSource)
   const restoreOriginalCover = useLinkWorkflow((state) => state.restoreOriginalCover)
+  const setCoverIncludeIssue = useLinkWorkflow((state) => state.setCoverIncludeIssue)
   const applyCoverMode = useLinkWorkflow((state) => state.applyCoverMode)
   const rebuildCardPlans = useLinkWorkflow((state) => state.rebuildCardPlans)
   const setCoverLayout = useLinkWorkflow((state) => state.setCoverLayout)
@@ -425,6 +426,7 @@ export function LinksPage() {
             onUpdateCoverLine={(index, text) => updateCoverLine(index, text)}
             onAddCoverLine={(role) => addCoverLine(role)}
             onRemoveCoverLine={(index) => removeCoverLine(index)}
+            onSetCoverIncludeIssue={(enabled) => setCoverIncludeIssue(enabled)}
             onResetCoverLines={() => resetCoverLinesFromSource()}
             onRestoreOriginalCover={() => restoreOriginalCover()}
             onApplyCoverMode={(mode) => void applyCoverMode(mode)}

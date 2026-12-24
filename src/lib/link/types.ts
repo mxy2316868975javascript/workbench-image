@@ -195,6 +195,8 @@ export interface LinkCoverBrief {
   tags: string[]
   /** 当前选中的标题下标；null 表示不选标题、沿用原标题 */
   selectedTitle: number | null
+  /** 是否显示期数（badge 行）；默认关闭，关闭时 badge 仍保留在 coverLines 里作为备份 */
+  includeIssue: boolean
 }
 
 export interface LinkDraft {

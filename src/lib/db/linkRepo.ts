@@ -358,6 +358,8 @@ function sanitizeCoverBrief(value: unknown): LinkCoverBrief | null {
     cta,
     tags: mergeXhsTags(readStringArray(value.tags), extractedTags).tags,
     selectedTitle,
+    // 旧记录缺少该字段时默认不显示期数，badge 行仍保留在 coverLines 里。
+    includeIssue: value.includeIssue === true,
   }
 }
 
