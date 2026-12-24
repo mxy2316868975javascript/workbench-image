@@ -344,6 +344,14 @@ export function hasValidSampleConfirmation(draft: LinkDraft): boolean {
   return Boolean(expected && expected === version)
 }
 
+/** 样图节点快捷确认按钮：样图已生成、封面已确认、版本一致且尚未确认。 */
+export function canConfirmSampleFromNode(draft: LinkDraft): boolean {
+  if (!hasSampleImage(draft) || !isCoverConfirmed(draft) || hasValidSampleConfirmation(draft)) return false
+  const version = draft.sampleVersion
+  const expected = computeSampleVersion(draft)
+  return Boolean(version && expected && version === expected)
+}
+
 export interface UnfinishedDeliveryTargets {
   /** 封面仍需补生成 */
   cover: boolean
@@ -793,7 +801,7 @@ export function previewDisabledFor(draft: LinkDraft): boolean {
   return !isConfirmed(draft) || hasStaleAnalysis(draft)
 }
 
-export type LinkAutoAction = LinkNextAction | 'confirm-analysis' | 'confirm-cover' | 'confirm-sample' | 'preview'
+export type LinkAutoAction = LinkNextAction | 'confirm-analysis' | 'confirm-cover' | 'preview'
 
 export type LinkAutoStep =
   | { kind: 'action'; action: LinkAutoAction; node: LinkNodeId }
@@ -858,7 +866,8 @@ export function nextAutoLinkStep(draft: LinkDraft): LinkAutoStep {
     if (!draft.sampleVersion || expectedSampleVersion !== draft.sampleVersion) {
       return { kind: 'action', action: 'sample', node: 'sample' }
     }
-    return { kind: 'action', action: 'confirm-sample', node: 'sample' }
+    // 样图生成后必须等用户判断，不再自动确认并跳过批量前的人工确认。
+    return { kind: 'wait', node: 'sample', message: '样图已生成，请在样图节点确认后继续' }
   }
   if (step.node === 'preview') return { kind: 'action', action: 'preview', node: 'preview' }
   return step

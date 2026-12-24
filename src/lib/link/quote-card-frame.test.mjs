@@ -334,3 +334,25 @@ test('applyQuoteCardFrame detects lower-panel background start and uses the clea
   assertNear(draws[1]?.[8], expectedWidth)
   assertNear(draws[1]?.[9], 658)
 })
+
+test('cover frame omits footer band and extends panels to bottom margin', () => {
+  const single = quoteCardFrameLayout(1080, 1440, 1, { includeFooter: false })
+  assert.deepEqual(single.footer, { x: 0, y: 1420, width: 1080, height: 0 })
+  assert.deepEqual(single.panels[0], { x: 20, y: 20, width: 1040, height: 1400, radius: 32 })
+
+  const double = quoteCardFrameLayout(1080, 1440, 2, { includeFooter: false })
+  assert.equal(double.panels[0]?.height, 691)
+  assert.equal(double.panels[1]?.y, 729)
+  assert.equal((double.panels[1]?.y ?? 0) + (double.panels[1]?.height ?? 0), 1420)
+
+  const tiles = quoteCardImageTiles(1152, 1536, 1080, 1440, 1, [], null, { includeFooter: false })
+  assert.ok((tiles[0]?.dest.height ?? 0) >= 1400)
+
+  const { context, calls } = fakeContext()
+  const layout = drawQuoteCardFrame(context, 1080, 1440, 1, { includeFooter: false })
+  assert.equal(layout.footer.height, 0)
+  assert.equal(
+    calls.some((call) => call[0] === 'fillRect'),
+    false,
+  )
+})

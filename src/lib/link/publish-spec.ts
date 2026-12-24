@@ -19,6 +19,9 @@ export const XHS_PUBLISH_SPEC = {
 /** 链接拆解交付正文的字数目标：整段含话题和 Markdown 符号不超过 100 字。 */
 export const LINK_COPY_MAX_CHARS = 100
 
+/** 交付产物只保留最核心的 4 个标签；平台 tagsMax 仍是 10。 */
+export const LINK_CORE_TAG_COUNT = 4
+
 /** 单篇封面固定占 1 张，因此最多可选 17 张内容卡片参与交付。 */
 export const XHS_CONTENT_CARD_MAX = XHS_PUBLISH_SPEC.imageMax - 1
 
@@ -217,6 +220,46 @@ function normalizeTagsDetailed(tags: readonly string[]): NormalizedTagsResult {
 
 export function normalizeXhsTags(tags: readonly string[]): string[] {
   return normalizeTagsDetailed(tags).tags
+}
+
+export interface CoreTagContext {
+  /** 原笔记标题：标题里出现的话题权重最高 */
+  title?: string
+  /** 正文/说明文案，用于统计话题出现次数 */
+  caption?: string
+  /** 其他可检索文本，例如 OCR 段落或封面行 */
+  extraText?: string
+  /** 原标签列表：已存在的标签加基础分 */
+  tags?: readonly string[]
+}
+
+/**
+ * 交付标签核心度：标题命中 +3，原标签已有 +2，正文/OCR 出现每次 +1（封顶 3）；
+ * 同分保留原顺序，只取前 4 个。未传上下文时等同于按原顺序取前 4。
+ */
+export function pickCoreTags(candidates: readonly string[], context: CoreTagContext = {}): string[] {
+  const normalized = normalizeXhsTags(candidates)
+  if (normalized.length <= LINK_CORE_TAG_COUNT) return normalized
+  const title = context.title ?? ''
+  const body = [context.caption ?? '', context.extraText ?? ''].filter(Boolean).join('\n')
+  const sourceKeys = new Set(normalizeXhsTags(context.tags ?? []).map((tag) => tag.toLowerCase()))
+  const countIn = (text: string, tag: string): number => {
+    if (!text) return 0
+    const pattern = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return (text.match(new RegExp(pattern, 'gi')) ?? []).length
+  }
+  return normalized
+    .map((tag, index) => ({
+      tag,
+      index,
+      score:
+        (countIn(title, tag) > 0 ? 3 : 0) +
+        (sourceKeys.has(tag.toLowerCase()) ? 2 : 0) +
+        Math.min(3, countIn(body, tag)),
+    }))
+    .sort((left, right) => right.score - left.score || left.index - right.index)
+    .slice(0, LINK_CORE_TAG_COUNT)
+    .map((item) => item.tag)
 }
 
 export function mergeXhsTags(...groups: Array<readonly string[] | undefined>): NormalizedTagsResult {

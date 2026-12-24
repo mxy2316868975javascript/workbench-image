@@ -457,6 +457,8 @@ test('default prompt uses explicit style note and style consistency rule', () =>
   assert.match(prompt, /画风：干净的手绘插画/)
   assert.match(prompt, /不要水彩晕染/)
   assert.match(prompt, /画风一致性：/)
+  assert.ok(prompt.includes('封面底部不预留落款带或额外空白'))
+  assert.ok(!prompt.includes('底部预留约 5% 落款带'))
 })
 
 test('quote-card prompts render single-page and two-panel templates with shared footer', () => {
@@ -507,6 +509,8 @@ test('quote-card prompts render single-page and two-panel templates with shared 
   assert.ok(singlePrompt.includes('实际生成画布为竖版 3:4（1152x1536）'))
   assert.ok(singlePrompt.includes('左右不要留空白边'))
   assert.ok(singlePrompt.includes('不会裁切标题文字'))
+  assert.ok(singlePrompt.includes('并在底部叠加落款带'))
+  assert.ok(singlePrompt.includes('距离各自面板底边至少留出约 12% 高度的空白'))
   assert.ok(singlePrompt.includes('不要自行绘制外框、圆角边框'))
   assert.ok(singlePrompt.includes('纯白或极浅暖白干净背景'))
   assert.ok(singlePrompt.includes('清晰端庄的毛笔楷书/行楷题字风格'))
@@ -637,7 +641,12 @@ test('quote-card prompts render single-page and two-panel templates with shared 
   assert.ok(coverPrompt.includes('标题区只允许纯色/极简浅色背景和标题文字'))
   assert.ok(coverPrompt.includes('标题字号以画布宽度约 5%-6.5% 为上限'))
   assert.ok(coverPrompt.includes('标题字号不得低于画布宽度的约 4.5%'))
-  assert.ok(coverPrompt.includes('底部落款带不要绘制署名'))
+  assert.ok(coverPrompt.includes('封面不显示落款或署名'))
+  assert.ok(coverPrompt.includes('元素丰富度：每格画面至少包含'))
+  assert.ok(coverPrompt.includes('封面主视觉：保留并重组原封面主题的 3-6 个核心主体'))
+  assert.ok(coverPrompt.includes('封面主视觉必画场景元素'))
+  assert.ok(coverPrompt.includes('封面不预留底部落款带或额外底部空白'))
+  assert.ok(!coverPrompt.includes('距离各自面板底边至少留出约 12% 高度的空白'))
 })
 
 test('cover prompt never leaks the platform title when selected title is empty', () => {

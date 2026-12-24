@@ -8,6 +8,7 @@ import {
   formatMarkdownPublishBody,
   formatXhsTagsLine,
   LINK_COPY_MAX_CHARS,
+  LINK_CORE_TAG_COUNT,
   mergeXhsTags,
   normalizeXhsTags,
   splitTitleAndTags,
@@ -36,9 +37,11 @@ function readRole(value: unknown): LinkCoverLineRole {
   return COVER_LINE_ROLES.includes(value as LinkCoverLineRole) ? (value as LinkCoverLineRole) : 'other'
 }
 
-/** 标签去重、去 #、限 10 个；顺序保持模型给出的「系列 / 泛词 / 长尾」。 */
+/** 标签去重、去 #、只留最核心的 4 个；顺序保持模型给出的「系列 / 泛词 / 长尾」。 */
 function normalizeTags(value: unknown): string[] {
-  return normalizeXhsTags(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [])
+  return normalizeXhsTags(
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [],
+  ).slice(0, LINK_CORE_TAG_COUNT)
 }
 
 function parseCoverLines(value: unknown, tagsOut: string[] = []): LinkCoverLine[] {
@@ -136,7 +139,7 @@ export function editCoverLine(brief: LinkCoverBrief, index: number, text: string
   const titles = titleText
     ? brief.titles.map((item, itemIndex) => (itemIndex === brief.selectedTitle ? titleText : item))
     : brief.titles
-  const tags = mergeXhsTags(brief.tags, extractHashtags(text)).tags
+  const tags = mergeXhsTags(brief.tags, extractHashtags(text)).tags.slice(0, LINK_CORE_TAG_COUNT)
   return { ...brief, titles, coverLines: lines, coverLine: lines[0]?.text ?? brief.coverLine, tags }
 }
 
@@ -414,7 +417,7 @@ export function parseCoverBrief(raw: string): LinkCoverBrief {
     hookSplit.tags,
     captionSplits.flatMap((item) => item.tags),
     ctaSplit.tags,
-  ).tags
+  ).tags.slice(0, LINK_CORE_TAG_COUNT)
   const coverVisual = readText(record.coverVisual, 400)
   const missing: string[] = []
   if (coverLines.length === 0) missing.push('coverLines')

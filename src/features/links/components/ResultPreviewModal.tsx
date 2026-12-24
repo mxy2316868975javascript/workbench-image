@@ -10,7 +10,7 @@ import { messageOf } from '@/lib/errors'
 import { OUTRO_IMAGE_LABEL, outroEnabled, outroImageUrl } from '@/lib/link/outro'
 import { isDeliverySelected } from '@/lib/link/plan-layout'
 import { buildDelivery, buildJsonFromDelivery, buildMarkdownFromDelivery } from '@/lib/link/preview'
-import { LINK_COPY_MAX_CHARS, XHS_PUBLISH_SPEC } from '@/lib/link/publish-spec'
+import { LINK_COPY_MAX_CHARS, LINK_CORE_TAG_COUNT, XHS_PUBLISH_SPEC } from '@/lib/link/publish-spec'
 import type { LinkDeliveryConfig, LinkDraft } from '@/lib/link/types'
 import { useAppStore } from '@/store/appStore'
 import { downloadLinkPackage } from '../exportPackage'
@@ -291,8 +291,8 @@ export function ResultPreviewModal({
           </label>
           <span className="text-[10px] text-ink-3">
             {delivery.paragraphs.length} 段正文 · 标题 {delivery.publish.counts.title}/20 · 正文{' '}
-            {delivery.publish.counts.bodyWithTags}/{LINK_COPY_MAX_CHARS} · 标签 {delivery.publish.counts.tags}/10 · 图片{' '}
-            {delivery.publish.counts.images}/{XHS_PUBLISH_SPEC.imageMax}
+            {delivery.publish.counts.bodyWithTags}/{LINK_COPY_MAX_CHARS} · 标签 {delivery.publish.counts.tags}/
+            {LINK_CORE_TAG_COUNT} · 图片 {delivery.publish.counts.images}/{XHS_PUBLISH_SPEC.imageMax}
           </span>
         </div>
 

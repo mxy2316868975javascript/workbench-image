@@ -15,6 +15,7 @@ export interface LinkCanvasNodeView {
   error: string | null
   progress: LinkNodeView['progress']
   runningSubstep: CanvasSubstepView | null
+  sampleConfirmable: boolean
 }
 
 export interface LinkNodeData extends Record<string, unknown> {
@@ -32,7 +33,7 @@ export interface CanvasNodeEntry {
   position: { x: number; y: number }
 }
 
-export function toCanvasNodeEntry(node: LinkNodeView): CanvasNodeEntry {
+export function toCanvasNodeEntry(node: LinkNodeView, options: { sampleConfirmable?: boolean } = {}): CanvasNodeEntry {
   const running = node.substeps.find((substep) => substep.status === 'running')
   const view: LinkCanvasNodeView = {
     id: node.id,
@@ -42,6 +43,7 @@ export function toCanvasNodeEntry(node: LinkNodeView): CanvasNodeEntry {
     error: node.error,
     progress: node.progress,
     runningSubstep: running ? { id: running.id, label: running.label } : null,
+    sampleConfirmable: node.id === 'sample' && options.sampleConfirmable === true,
   }
   const signature = JSON.stringify([
     view.status,
@@ -51,6 +53,7 @@ export function toCanvasNodeEntry(node: LinkNodeView): CanvasNodeEntry {
     view.progress?.total ?? null,
     view.runningSubstep?.id ?? '',
     view.runningSubstep?.label ?? '',
+    view.sampleConfirmable,
   ])
   return {
     id: node.id,

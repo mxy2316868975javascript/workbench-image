@@ -47,8 +47,10 @@ export interface GenerationConfig {
   coverUseReference: boolean
   /** 交付图尺寸：默认小红书 3:4（1080x1440），生成后完整适配不裁切 */
   size: string
-  /** 全局落款账号；成图右下角显示为「原创作者：{signature}」，空字符串不显示 */
+  /** 内容页落款账号；成图右下角显示为「原创作者：{signature}」，封面不显示落款，空字符串不显示 */
   signature: string
+  /** 封面 3 秒钩子：默认关闭；开启后仅封面建议使用反常识/冲突/利益点开场规则 */
+  coverHook: boolean
 }
 
 export const DEFAULT_GENERATION_CONFIG: GenerationConfig = {
@@ -57,6 +59,7 @@ export const DEFAULT_GENERATION_CONFIG: GenerationConfig = {
   coverUseReference: true,
   size: '1080x1440',
   signature: '@豚啵啵',
+  coverHook: false,
 }
 
 /** 角色替换配置：启用后用原帖图片逐张替换角色，跳过封面/金句卡/样图/批量生成。 */
@@ -188,7 +191,7 @@ export interface LinkCoverBrief {
   caption: string[]
   /** 结尾引导 */
   cta: string
-  /** 发布用标签：2 个泛词 + 3 个长尾 */
+  /** 最核心的 4 个发布标签，按核心度排序：系列词 / 泛词 / 2 个长尾或场景词 */
   tags: string[]
   /** 当前选中的标题下标；null 表示不选标题、沿用原标题 */
   selectedTitle: number | null

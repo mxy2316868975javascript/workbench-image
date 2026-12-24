@@ -37,7 +37,7 @@ test('parses cover brief and normalizes tags', () => {
     ['title:重写的主标题', 'series:500个生活冷知识', 'badge:第一集'],
   )
   assert.deepEqual(brief.caption, ['第一段正文', '第二段正文'])
-  assert.deepEqual(brief.tags, ['冷知识', '生活常识', '涨知识', '人体冷知识', '多余的第六个'])
+  assert.deepEqual(brief.tags, ['冷知识', '生活常识', '涨知识', '人体冷知识'])
   assert.equal(brief.selectedTitle, null)
   assert.equal(brief.coverVisual, '章鱼、键盘、熊猫、橘子')
 })
@@ -168,7 +168,7 @@ test('rejects a brief without titles', () => {
   assert.throws(() => parseCoverBrief(JSON.stringify({ titles: [] })), /封面标题/)
 })
 
-test('rejects overlong title candidates and keeps up to 10 tags', () => {
+test('rejects overlong title candidates and keeps only the 4 core tags', () => {
   const base = {
     titles: ['一二三四五六七八九十一二三四五六七八九十超出'],
     coverLines: [{ role: 'title', text: '标题' }],
@@ -180,7 +180,7 @@ test('rejects overlong title candidates and keeps up to 10 tags', () => {
   }
   assert.throws(() => parseCoverBrief(JSON.stringify(base)), /超过 20/)
   const parsed = parseCoverBrief(JSON.stringify({ ...base, titles: ['正常标题'] }))
-  assert.equal(parsed.tags.length, 10)
+  assert.equal(parsed.tags.length, 4)
 })
 
 test('editing title line clamps to 20 characters', () => {
@@ -427,4 +427,30 @@ test('rejects publish body over 100 chars and allows empty cta', () => {
     () => parseCoverBrief(JSON.stringify({ ...base, caption: ['字'.repeat(60), '字'.repeat(60)] })),
     /发布正文.*超过 100 字上限/,
   )
+})
+
+test('keeps model core tags first and fills only missing slots from other fields', () => {
+  const base = {
+    coverLines: [{ role: 'title', text: '标题' }],
+    coverVisual: '画面',
+    hook: '钩子',
+    caption: ['正文'],
+  }
+  const filled = parseCoverBrief(
+    JSON.stringify({
+      ...base,
+      titles: ['标题 #补位一 #补位二 #多余'],
+      tags: ['核心一', '核心二'],
+    }),
+  )
+  assert.deepEqual(filled.tags, ['核心一', '核心二', '补位一', '补位二'])
+
+  const modelFour = parseCoverBrief(
+    JSON.stringify({
+      ...base,
+      titles: ['标题 #一条 #二条'],
+      tags: ['核心一', '核心二', '核心三', '核心四', '多余五'],
+    }),
+  )
+  assert.deepEqual(modelFour.tags, ['核心一', '核心二', '核心三', '核心四'])
 })

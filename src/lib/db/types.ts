@@ -1,6 +1,7 @@
 /** IndexedDB 记录类型：用量与链接拆解。 */
 
 import type { LinkDraft } from '../link/types'
+import type { NailDraft, NailImageKind, NailImageSlot, NailMode } from '../nail/types'
 
 export interface UsageBucket {
   imageCount: number
@@ -42,4 +43,26 @@ export interface LinkImageRecord {
   kind: LinkImageKind
   blob: Blob
   mime: string
+}
+
+/** 美甲工作台项目：草稿里放规格、文案和槽位计划；图片在 nailImages。 */
+export interface NailProjectRecord {
+  id: string
+  mode: NailMode
+  name: string
+  createdAt: number
+  updatedAt: number
+  schemaVersion: number
+  draft: NailDraft
+}
+
+export interface NailImageRecord {
+  id: string
+  projectId: string
+  slot: NailImageSlot
+  kind: NailImageKind
+  blob: Blob
+  mime: string
+  width?: number
+  height?: number
 }

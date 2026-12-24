@@ -599,3 +599,38 @@ test('outro counts toward the 18-image publish limit', () => {
   assert.equal(withOutro.publish.counts.images, 19)
   assert.ok(withOutro.publish.errors.some((error) => error.includes('18')))
 })
+
+test('delivery keeps only the four core cover tags', () => {
+  const base = draft()
+  const withCover = {
+    ...base,
+    coverBrief: {
+      titles: ['候选标题'],
+      coverLine: '候选标题',
+      coverLines: [{ role: 'title', text: '候选标题', fromSource: false }],
+      coverVisual: '画面',
+      hook: '核心',
+      caption: ['要点'],
+      cta: '',
+      tags: ['甲', '乙', '丙', '丁', '戊', '己'],
+      selectedTitle: 0,
+    },
+  }
+  const delivery = buildDelivery(withCover)
+  assert.deepEqual(delivery.tags, ['甲', '乙', '丙', '丁'])
+  assert.equal(delivery.publish.tagsLine, '#甲 #乙 #丙 #丁')
+})
+
+test('fallback delivery scores source tags and keeps the four core ones', () => {
+  const base = draft()
+  base.noteContent = null
+  base.source = {
+    ...base.source,
+    title: '标题 #标题词 #冷知识',
+    caption: '正文 场景词 冷知识 冷知识',
+    tags: ['原标签', '泛词', '多余词'],
+  }
+  const delivery = buildDelivery(base)
+  assert.deepEqual(delivery.tags, ['冷知识', '标题词', '原标签', '泛词'])
+  assert.equal(delivery.publish.tagsLine, '#冷知识 #标题词 #原标签 #泛词')
+})

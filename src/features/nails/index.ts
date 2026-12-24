@@ -1,0 +1,1 @@
+export { NailsPage } from './NailsPage'

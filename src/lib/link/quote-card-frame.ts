@@ -34,6 +34,11 @@ export interface QuoteCardFrameLayout {
   strokeWidth: number
 }
 
+export interface QuoteCardFrameOptions {
+  /** 内容页默认保留底部落款带；封面传 false，面板延伸到画布底部基础边距，不留额外底部空白。 */
+  includeFooter?: boolean
+}
+
 export interface QuoteFrameContext {
   fillStyle: unknown
   strokeStyle: unknown
@@ -117,13 +122,21 @@ export function quoteCardFooterArea(
 }
 
 /** 纯函数：计算白底黑框卡片在目标画布上的面板框、间隙、落款带和角饰位置。 */
-export function quoteCardFrameLayout(width: number, height: number, panelCount: 1 | 2): QuoteCardFrameLayout {
+export function quoteCardFrameLayout(
+  width: number,
+  height: number,
+  panelCount: 1 | 2,
+  options: QuoteCardFrameOptions = {},
+): QuoteCardFrameLayout {
   const safeWidth = Math.max(1, Math.round(width))
   const safeHeight = Math.max(1, Math.round(height))
+  const includeFooter = options.includeFooter !== false
   const margin = Math.max(10, Math.round(safeWidth * 0.0185))
-  const footer = quoteCardFooterArea(safeWidth, safeHeight)
+  const footer = includeFooter
+    ? quoteCardFooterArea(safeWidth, safeHeight)
+    : { x: 0, y: safeHeight - margin, width: safeWidth, height: 0 }
   const contentTop = margin
-  const contentBottom = Math.max(contentTop + 1, footer.y)
+  const contentBottom = Math.max(contentTop + 1, includeFooter ? footer.y : safeHeight - margin)
   const available = Math.max(1, contentBottom - contentTop)
   const radius = Math.max(10, Math.round(safeWidth * 0.0296))
   const panelWidth = Math.max(1, safeWidth - margin * 2)
@@ -227,10 +240,11 @@ export function quoteCardImageTiles(
   panelCount: 1 | 2,
   contentTops: Array<number | null> = [],
   bottomSourceStart: number | null = null,
+  options: QuoteCardFrameOptions = {},
 ): QuoteCardImageTile[] {
   const safeSourceWidth = Math.max(1, sourceWidth)
   const safeSourceHeight = Math.max(1, sourceHeight)
-  const layout = quoteCardFrameLayout(targetWidth, targetHeight, panelCount)
+  const layout = quoteCardFrameLayout(targetWidth, targetHeight, panelCount, options)
   if (panelCount === 1) {
     const panel = layout.panels[0]
     if (!panel) return []
@@ -311,12 +325,15 @@ export function drawQuoteCardFrame(
   width: number,
   height: number,
   panelCount: 1 | 2,
+  options: QuoteCardFrameOptions = {},
 ): QuoteCardFrameLayout {
-  const layout = quoteCardFrameLayout(width, height, panelCount)
+  const layout = quoteCardFrameLayout(width, height, panelCount, options)
   const { footer, gap } = layout
   context.save()
-  context.fillStyle = QUOTE_CARD_FOOTER_COLOR
-  context.fillRect(footer.x, footer.y, footer.width, footer.height)
+  if (options.includeFooter !== false) {
+    context.fillStyle = QUOTE_CARD_FOOTER_COLOR
+    context.fillRect(footer.x, footer.y, footer.width, footer.height)
+  }
   if (gap) {
     context.fillStyle = QUOTE_CARD_PAPER_COLOR
     context.fillRect(gap.x, gap.y, gap.width, gap.height)
@@ -450,6 +467,7 @@ export async function applyQuoteCardFrame(
   dataUrl: string,
   panelCount: 1 | 2,
   runtime: QuoteFrameRuntime = browserQuoteFrameRuntime,
+  options: QuoteCardFrameOptions = {},
 ): Promise<string> {
   try {
     const bitmap = await runtime.decode(dataUrl)
@@ -467,7 +485,7 @@ export async function applyQuoteCardFrame(
       if (!context.roundRect || !context.clip || !context.drawImage) {
         throw new AppError({ kind: 'validation', message: '浏览器画布不支持圆角面板裁剪' })
       }
-      const layout = quoteCardFrameLayout(width, height, panelCount)
+      const layout = quoteCardFrameLayout(width, height, panelCount, options)
       const detectedBottomStart =
         panelCount === 2
           ? (runtime.detectPanelBackgroundStart?.(bitmap, { fromRatio: 0.5, toRatio: 0.68 }) ?? null)
@@ -492,6 +510,7 @@ export async function applyQuoteCardFrame(
         panelCount,
         contentTops,
         bottomStart,
+        options,
       )
       context.fillStyle = QUOTE_CARD_PAPER_COLOR
       context.fillRect(0, 0, width, height)
@@ -515,7 +534,7 @@ export async function applyQuoteCardFrame(
         )
         context.restore()
       }
-      drawQuoteCardFrame(context, width, height, panelCount)
+      drawQuoteCardFrame(context, width, height, panelCount, options)
       return canvas.toDataURL('image/png')
     } finally {
       bitmap.close?.()

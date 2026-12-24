@@ -254,6 +254,7 @@ function sanitizeGenerationConfig(value: unknown): GenerationConfig {
     coverUseReference: value.coverUseReference !== false,
     size,
     signature,
+    coverHook: value.coverHook === true,
   }
 }
 

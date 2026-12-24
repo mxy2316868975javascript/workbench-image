@@ -38,6 +38,7 @@ export interface WorkflowNodeCardProps {
   hint?: string
   footerLeft?: string | null
   footerRight?: ReactNode
+  footerAction?: ReactNode
   progress?: { done: number; total: number } | null
   targetHandles?: NodePortSpec[]
   sourceHandles?: NodePortSpec[]
@@ -89,6 +90,7 @@ export function WorkflowNodeCard({
   hint,
   footerLeft,
   footerRight,
+  footerAction,
   progress,
   targetHandles,
   sourceHandles,
@@ -146,8 +148,9 @@ export function WorkflowNodeCard({
       <p className={cn('wf-node__summary', (error || status === 'error') && 'is-error')}>{error ?? summary}</p>
 
       <div className="wf-node__meta">
-        <span className="truncate">{footerLeft}</span>
-        <span className="shrink-0 font-mono tabular-nums">{footerRight}</span>
+        <span className="min-w-0 flex-1 truncate">{footerLeft}</span>
+        {footerRight != null ? <span className="shrink-0 font-mono tabular-nums">{footerRight}</span> : null}
+        {footerAction ? <div className="wf-node__action">{footerAction}</div> : null}
       </div>
 
       {percent !== null ? (

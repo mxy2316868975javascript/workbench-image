@@ -1,4 +1,4 @@
-import { Activity, BookUser, Home, Info, Link2, type LucideIcon } from 'lucide-react'
+import { Activity, BookUser, Home, Info, Link2, type LucideIcon, Sparkles } from 'lucide-react'
 import { Link, NavLink } from 'react-router-dom'
 import { cn } from '@/lib/cn'
 import { APP_NAME } from '@/lib/env'
@@ -9,6 +9,7 @@ import { LogoMark } from './LogoMark'
 const NAV_ITEMS = [
   { to: '/', label: '工作台', icon: Home, end: true },
   { to: '/links', label: '链接拆解', icon: Link2, end: true },
+  { to: '/nails', label: '美甲', icon: Sparkles, end: true },
   { to: '/characters', label: '角色卡', icon: BookUser, end: false },
 ] as const
 

@@ -3,6 +3,7 @@ import test from 'node:test'
 import { computeSampleVersion, roleReplaceVersionOf } from '../../../lib/link/version.ts'
 import {
   batchReadiness,
+  canConfirmSampleFromNode,
   canContinueGeneration,
   canGenerateSingleImage,
   canRegenerateSelection,
@@ -696,9 +697,9 @@ test('auto step auto-confirms cover, sample and opens preview in order', () => {
   }
   assert.ok(sampled.sampleVersion)
   assert.deepEqual(nextAutoLinkStep(sampled), {
-    kind: 'action',
-    action: 'confirm-sample',
+    kind: 'wait',
     node: 'sample',
+    message: '样图已生成，请在样图节点确认后继续',
   })
   assert.deepEqual(nextAutoLinkStep({ ...sampled, sampleCheck: null }), {
     kind: 'wait',
@@ -1077,4 +1078,18 @@ test('defaultSelectedNodeId prefers error over warning, waiting and ready', () =
     ]),
     'a',
   )
+})
+
+test('sample node quick confirm requires a current unconfirmed sample', () => {
+  const ready = resumableDraft()
+  assert.equal(canConfirmSampleFromNode(ready), false)
+  assert.equal(canConfirmSampleFromNode({ ...ready, confirmedSampleVersion: '' }), true)
+  assert.equal(canConfirmSampleFromNode({ ...ready, confirmedSampleVersion: '', sampleVersion: 'stale' }), false)
+  assert.equal(canConfirmSampleFromNode({ ...ready, confirmedSampleVersion: '', confirmedCoverVersion: '' }), false)
+  const noSample = {
+    ...ready,
+    confirmedSampleVersion: '',
+    imagePlan: ready.imagePlan.map((plan, index) => (index === 0 ? { ...plan, status: 'error' } : plan)),
+  }
+  assert.equal(canConfirmSampleFromNode(noSample), false)
 })

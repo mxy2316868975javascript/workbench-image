@@ -51,7 +51,9 @@ test('空库直接返回全部表，且不创建空事务', () => {
   assert.equal(gaps.includes('settings'), true)
   assert.equal(gaps.includes('linkProjects'), true)
   assert.equal(gaps.includes('drawGenerations'), false)
-  assert.equal(gaps.length, 6)
+  assert.equal(gaps.includes('nailProjects'), true)
+  assert.equal(gaps.includes('nailImages'), true)
+  assert.equal(gaps.length, 8)
 })
 
 test('识别下线模块遗留的对象表', () => {

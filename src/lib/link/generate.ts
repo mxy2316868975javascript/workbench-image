@@ -8,6 +8,7 @@ import { extractJson } from '../openai/extract-json.ts'
 import { imageToDataUrl, streamImage } from '../openai/images.ts'
 import { type ChatJsonProgress, chatJson } from '../openai/json.ts'
 import { parseCoverBrief, stripEpisodeCountLabel } from './cover-brief.ts'
+import { buildCoverRetryPrompt, buildCoverSystemPrompt } from './cover-prompt.ts'
 import { buildLinkImagePrompt, surfaceVariationHint } from './image-prompt.ts'
 import { parsePageContent, quoteCardPanelCount } from './page-structure.ts'
 import { type LinkPromptOverrides, type OptimizedLinkPrompt, parseOptimizedLinkPrompt } from './policy-retry.ts'
@@ -62,7 +63,7 @@ const PLAN_SYSTEM_PROMPT = `你在把图文笔记的每一页整理成保持原�
 - structure 必须忠实提取原图版式：layout、panelCount、panels、textPlacement 都来自原图，不能改动分格数量、分割方式、文字区位置和阅读顺序；panel.content 写该格原图的主体/场景分配。
 - textLines 是对象数组，按画面阅读顺序排列；每项固定为 {"panel": 分格下标, "text": "一行文字"}。panel 是 structure.panels 里从 0 开始的下标，每行文字必须且只能选择其中一个 panel；不要输出字符串数组，也不要在 structure 里写 textLineIndexes。
 - 一页里的文字按原顺序拆成短行，每行不超过 24 个字；textLines 只保留原文里真实出现的文字，不改写、不总结、不补写。
-- illustration 是表面重绘方案：保持 structure 的版式和每格主体分配不变，只更换背景细节、配色、光影、道具、装饰元素、材质笔触和角色表情；不能改变分格数量或位置，不能移动文字区，也不能只做换色版。
+- illustration 是表面重绘方案：保持 structure 的版式和每格主体分配不变，必须写全该页的主体与动作、关键道具、环境装饰和背景细节，并体现前景/中景/背景层次与光影；用顿号或逗号分隔成可拆清单的短语（例如「主体A做动作、关键道具1、关键道具2、环境装饰1、背景细节1」）；不能改变分格数量或位置，不能移动文字区，也不能只做换色版。
 - 每页要落实「表面变化方向」；原图画面描述只用来提取结构和理解内容，不能照抄原图细节。
 - index 与输入页序号一致，不要漏页。
 - 不要输出任何作者署名、账号名、水印、logo、@用户名；原文出现时直接剔除，不要写进 textLines。
@@ -152,40 +153,6 @@ export async function buildImagePlans(input: {
   return result.data
 }
 
-const COVER_SYSTEM_PROMPT = `你在给小红书图文笔记做发布前的封面策划。用户会给你原笔记的标题、标签、正文片段、摘要，以及原封面上的文字和画面描述。
-输出 JSON：
-{
-  "titles": ["三条标题"],
-  "coverLines": [
-    { "role": "title", "text": "重写的主标题" },
-    { "role": "series", "text": "原封面的系列名" },
-    { "role": "badge", "text": "原封面的期数" }
-  ],
-  "coverVisual": "重新设计的封面画面方案",
-  "hook": "加粗标题文字",
-  "caption": ["要点一", "要点二"],
-  "cta": "可选短收尾",
-  "tags": ["3-5 个发布标签"]
-}
-规则：
-- titles 每条不超过 20 个汉字，是小红书发布标题，必须落在「真实素材」里的一条事实上：可以原样引用，也可以围绕该事实提问；不许引入素材没有的数字、人物、结论。
-- 三条标题必须围绕同一个核心事实或主张，只换说法、语气或切入点；不要分别写三条互不相关的事实，否则选中任意一条都会和正文、封面脱节。素材不足时直接用该事实原句，不要硬凑清单或编造数字。
-- titles 里的数字只能来自素材或正文编号统计出的条数；没给就不要写「N个/N条/第N条」。
-- coverLines 是真正画进封面的行，2-4 行，每行不超过 24 字，顺序就是从上到下的版式顺序；role=title 的主标题行不超过 20 字并与候选标题保持同一主张。
-- coverLines 里 title 只放与候选标题同一主张的主标题，**不要写「N条」**；badge 只写期数（第X集/第X期）。封面任何一行都不要出现「本期 N 条」「共N条」或任何条数徽标，条数不会被补写。
-- 原封面已有的系列名、期数、副标题按原封面结构保留，只允许重写 role 为 title 的那一行；不许删掉原封面上的有效信息。
-- 系列名只写一行，不要中英文各写一遍；英文副标放 subtitle。
-- coverVisual 是封面插画的新画面方案，不是原封面复述：保留原封面的 3-6 个核心主体（角色或物品），但必须重新设计构图、镜头、场景、背景、配色和装饰元素，不能沿用原封面的分镜、版式或背景；要明确写出新的画面安排，必须给出且不能为空，不要只写一个主体；主体和场景安排在标题区下方和画面中下部，顶部留出干净标题区，不要让任何人物、头发或道具遮挡/进入标题文字区域；不要写文字。
-- hook 是加粗标题的文字，不超过 16 字，一句核心结论或问题；只写文字，不要自己加 **。
-- caption 是 2-3 条短要点，每条不超过 18 字；只写文字，不要加 -、编号或任何 Markdown 符号，也不要把几条合并成一段。
-- 交付会把发布正文排成「**加粗标题** + 要点列表 + 可选收尾 + 话题标签」的 Markdown。整段正文连同所有 Markdown 符号、空格、换行和话题标签合计不超过 100 字；优先保证 1 条标题 + 2 条要点 + 3-5 个标签能放下。
-- caption 禁用 AI 腔和作文模板：「总的来说」「值得一提的是」「不难发现」「由此可见」「说到底」「首先/其次/最后」「不仅…而且…」；不写排比句、对称金句、空泛拔高、连续反问，也不写「评论区告诉我」「点赞收藏关注」式口号。口语短句，每条只讲一个具体事实。
-- cta 是一句可选的自然收尾，不超过 10 字；没有就留空字符串，不喊口号。
-- tags 共 3-5 个，按固定顺序输出：第 1 个是系列词（形如「50个反常识冷知识」，不带 #），第 2 个是泛词，其余是长尾或场景词；不要重复、不要品牌名、不要蹭无关热词。
-- titles、coverLines、hook、caption、cta 中绝对不能出现 # 或 ＃ 话题标签，标签只能放在 tags 字段；标题和封面行只保留正文标题文字，不要把话题拼在标题末尾。
-- 不编造原文没有的事实、数字或结论；不要出现作者名、账号名、平台名。
-- 只输出 JSON，不要 Markdown 代码块或解释。`
-
 /** 一次文本调用产出封面标题、封面文案和正文首尾句。 */
 export async function buildCoverBrief(input: {
   source: LinkSource
@@ -199,6 +166,8 @@ export async function buildCoverBrief(input: {
   episodeCount?: number | null
   /** 正文里可直接引用的事实行 */
   facts?: string[]
+  /** 封面 3 秒钩子模式：仅在开启时追加钩子规则 */
+  coverHook?: boolean
   signal?: AbortSignal
   onProgress?: (progress: ChatJsonProgress) => void
 }): Promise<LinkCoverBrief> {
@@ -239,7 +208,7 @@ export async function buildCoverBrief(input: {
     {
       model: ENDPOINTS.text.model,
       messages: [
-        { role: 'system', content: COVER_SYSTEM_PROMPT },
+        { role: 'system', content: buildCoverSystemPrompt({ coverHook: input.coverHook }) },
         { role: 'user', content },
       ],
       temperature: 0.7,
@@ -250,8 +219,7 @@ export async function buildCoverBrief(input: {
       baseMaxTokens: 3_000,
       maxMaxTokens: 6_000,
       parse: parseCoverBrief,
-      retryPrompt:
-        '上次输出不完整或发布正文超过 100 字。请重新输出完整 JSON：hook 是不超过 16 字的标题文字，caption 是 2-3 条不超过 18 字的短要点，cta 可留空，tags 3-5 个；最终 Markdown 正文含话题不超过 100 字。只输出 JSON。',
+      retryPrompt: buildCoverRetryPrompt({ coverHook: input.coverHook }),
       signal: input.signal,
       onProgress: input.onProgress,
       connectTimeoutMs: 120_000,
@@ -431,7 +399,9 @@ export async function generateLinkImage(input: {
     seed = event.image.seed
     const panelCount = quoteCardPanelCount(input.plan.structure)
     const finalDataUrl = panelCount
-      ? await applyQuoteCardFrame(dataUrl, panelCount)
+      ? await applyQuoteCardFrame(dataUrl, panelCount, undefined, {
+          includeFooter: input.variant !== 'cover',
+        })
       : await fitImageDataUrlToSize(dataUrl, XHS_PUBLISH_SPEC.outputWidth, XHS_PUBLISH_SPEC.outputHeight)
     return { dataUrl: finalDataUrl, prompt, seed }
   }

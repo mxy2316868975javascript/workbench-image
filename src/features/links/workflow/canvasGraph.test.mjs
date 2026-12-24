@@ -80,3 +80,16 @@ test('selection changes do not reset node data identity unexpectedly', () => {
   assert.equal(next[1].selected, true)
   assert.equal(next[1].data.signature, initial[1].data.signature)
 })
+
+test('sample confirmable flag is part of node signature and only applies to sample', () => {
+  const sample = nodeView({
+    id: 'sample',
+    definition: { ...nodeView().definition, id: 'sample', index: 9, position: { x: 0, y: 360 } },
+  })
+  const before = toCanvasNodeEntry(sample)
+  const after = toCanvasNodeEntry(sample, { sampleConfirmable: true })
+  assert.equal(before.view.sampleConfirmable, false)
+  assert.equal(after.view.sampleConfirmable, true)
+  assert.notEqual(before.signature, after.signature)
+  assert.equal(toCanvasNodeEntry(nodeView(), { sampleConfirmable: true }).view.sampleConfirmable, false)
+})

@@ -13,6 +13,7 @@ import { currentLinkDraftId, useLinkWorkflow } from './useLinkWorkflow'
 import { LinkInspector } from './workflow/LinkInspector'
 import { LinkWorkflowCanvas } from './workflow/LinkWorkflowCanvas'
 import {
+  canConfirmSampleFromNode,
   canContinueGeneration,
   canRegenerateSelection,
   deriveLinkNodes,
@@ -93,6 +94,7 @@ export function LinksPage() {
   const bootstrapped = useRef(false)
   const nodes = useMemo(() => deriveLinkNodes({ draft, run }), [draft, run])
   const previewDisabled = previewDisabledFor(draft)
+  const sampleConfirmable = canConfirmSampleFromNode(draft)
   const nextStep = useMemo(() => nextAutoLinkStep(draft), [draft])
   const parsedInput = useMemo(() => parseLinkInput(draft.url), [draft.url])
   const target = useMemo(
@@ -288,7 +290,7 @@ export function LinksPage() {
                 onClick={() => void continueRun()}
                 className="h-7 px-2.5"
               >
-                {nextIsPreview ? '打开预览' : '继续生成'}
+                {nextIsPreview ? '打开预览' : '继续'}
               </Button>
               <Button
                 size="sm"
@@ -299,7 +301,7 @@ export function LinksPage() {
                 onClick={() => void regenerateSelected()}
                 className="h-7 px-2.5"
               >
-                重新生成
+                运行
               </Button>
               <Button
                 size="sm"
@@ -314,7 +316,7 @@ export function LinksPage() {
                 onClick={armRestart}
                 className="h-7 px-2.5"
               >
-                {restartArmed ? '确认重新开始' : '重新开始'}
+                {restartArmed ? '确认重新开始' : '运行'}
               </Button>
             </>
           ) : (
@@ -327,7 +329,7 @@ export function LinksPage() {
               onClick={() => void start(parsedInput.url || draft.url)}
               className="h-7 px-2.5"
             >
-              {running ? '生成中' : '一键生成'}
+              {running ? '运行中' : '一键运行'}
             </Button>
           )}
           {running ? (
@@ -383,7 +385,17 @@ export function LinksPage() {
 
       <div data-app-scroll className="flex min-h-0 flex-1 flex-row overflow-hidden">
         <div className="relative min-h-0 min-w-0 flex-1">
-          <LinkWorkflowCanvas nodes={nodes} selectedId={selected} onSelect={select} />
+          <LinkWorkflowCanvas
+            nodes={nodes}
+            selectedId={selected}
+            onSelect={select}
+            sampleConfirmable={sampleConfirmable}
+            busy={running}
+            onConfirmSample={() => {
+              confirmSample()
+              if (!useLinkWorkflow.getState().error) void continueRun()
+            }}
+          />
         </div>
 
         <aside className="min-h-0 w-[390px] shrink-0 overflow-y-auto border-l border-line bg-panel/60">

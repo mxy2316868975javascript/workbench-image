@@ -7,6 +7,7 @@ import {
   mergeXhsTags,
   normalizeXhsTags,
   normalizeXhsTitle,
+  pickCoreTags,
   splitTitleAndTags,
   XHS_CONTENT_CARD_MAX,
   XHS_DEFAULT_CONTENT_CARDS,
@@ -159,4 +160,15 @@ test('warns when generated markdown publish body exceeds 100 chars', () => {
   })
   assert.ok(publish.counts.bodyWithTags > 100)
   assert.ok(publish.warnings.some((item) => item.includes('超过 100 字目标')))
+})
+
+test('pickCoreTags scores title, source tags and body hits then keeps 4', () => {
+  const picked = pickCoreTags(['场景词', '长尾词', '原标签', '冷知识', '泛词', '多余词'], {
+    title: '冷知识科普',
+    caption: '冷知识 冷知识 冷知识 #长尾词',
+    extraText: '长尾词 场景词',
+    tags: ['原标签'],
+  })
+  assert.deepEqual(picked, ['冷知识', '长尾词', '原标签', '场景词'])
+  assert.deepEqual(pickCoreTags(['一', '二', '三', '四', '五']), ['一', '二', '三', '四'])
 })

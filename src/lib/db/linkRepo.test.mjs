@@ -572,7 +572,7 @@ test('封面提示词版本升级时只重置封面样图并保留内容卡', ()
     },
   })
   assert.ok(record)
-  assert.equal(record.draft.coverPromptRevision, 'cover-title-v3')
+  assert.equal(record.draft.coverPromptRevision, 'cover-title-v5')
   assert.equal(record.draft.imagePlan[0]?.status, 'idle')
   assert.equal(record.draft.imagePlan[0]?.imageId, null)
   assert.deepEqual(record.draft.imagePlan[0]?.textLines, ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV'])
@@ -734,4 +734,22 @@ test('旧草稿补默认交付配置，开启收尾图时内容卡片上限收�
   const selected = withOutro.draft.imagePlan.filter((plan) => plan.deliverySelected !== false)
   assert.equal(selected.length, 16)
   assert.ok(withOutro.draft.warnings.some((warning) => warning.includes('16')))
+})
+
+test('旧草稿生成配置补 coverHook 默认值并清洗非法开关', () => {
+  const legacy = sanitizeLinkProject({ id: 'p-h1', draft: { id: 'p-h1' } })
+  assert.ok(legacy)
+  assert.equal(legacy.draft.generationConfig.coverHook, false)
+
+  const hooked = sanitizeLinkProject({
+    id: 'p-h2',
+    draft: { id: 'p-h2', generationConfig: { coverHook: true } },
+  })
+  assert.equal(hooked?.draft.generationConfig.coverHook, true)
+
+  const invalid = sanitizeLinkProject({
+    id: 'p-h3',
+    draft: { id: 'p-h3', generationConfig: { coverHook: 'true' } },
+  })
+  assert.equal(invalid?.draft.generationConfig.coverHook, false)
 })

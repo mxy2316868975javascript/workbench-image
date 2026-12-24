@@ -21,10 +21,10 @@ function configHash(input: unknown): string {
 }
 
 /** 渲染链路版本：适配方式、署名叠加等绘制逻辑变化时递增，让旧样图确认失效。 */
-const LINK_IMAGE_RENDER_REVISION = 'quote-card-mix-v12'
+const LINK_IMAGE_RENDER_REVISION = 'quote-card-mix-v14'
 
 /** 封面生图提示词版本：提示词结构变化时递增，读库时只失效旧封面样图与封面计划。 */
-export const COVER_PROMPT_REVISION = 'cover-title-v3'
+export const COVER_PROMPT_REVISION = 'cover-title-v5'
 
 export interface SampleVersionInput {
   analysisVersion: string

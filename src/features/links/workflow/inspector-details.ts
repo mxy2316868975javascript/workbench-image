@@ -14,6 +14,7 @@ import { normalizeLinkUrl } from '../../../lib/link/project-key.ts'
 import {
   cleanLinkSource,
   LINK_COPY_MAX_CHARS,
+  LINK_CORE_TAG_COUNT,
   normalizeXhsTags,
   stripHashtags,
 } from '../../../lib/link/publish-spec.ts'
@@ -451,7 +452,7 @@ export function buildCoverDetails(draft: LinkDraft): DetailSection[] {
   const detection = draft.coverDetection
   const mode = detection?.mode ?? 'extra-cover'
   const sourceTitle = stripHashtags(draft.source?.title ?? '')
-  const briefTags = normalizeXhsTags(brief?.tags ?? [])
+  const briefTags = normalizeXhsTags(brief?.tags ?? []).slice(0, LINK_CORE_TAG_COUNT)
   const coverLine = stripHashtags(brief?.coverLine ?? '')
   const coverLines = (brief?.coverLines ?? [])
     .map((line) => ({ ...line, text: stripHashtags(line.text) }))
@@ -754,7 +755,7 @@ export function buildDeliveryDetails(draft: LinkDraft): DetailSection[] {
         field('标题', delivery.publish.title || delivery.title),
         field('标题字数', `${delivery.publish.counts.title}/20`),
         field('正文字数', `${delivery.publish.counts.bodyWithTags}/${LINK_COPY_MAX_CHARS}`),
-        field('话题标签', `${delivery.publish.counts.tags}/10`),
+        field('话题标签', `${delivery.publish.counts.tags}/${LINK_CORE_TAG_COUNT}`),
         field(
           '发布校验',
           delivery.publish.errors.length > 0

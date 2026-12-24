@@ -18,7 +18,7 @@ import { WorkflowMiniMap } from '@/components/workflow/WorkflowMiniMap'
 import type { WorkflowStatusKey } from '@/components/workflow/WorkflowStatus'
 import { type LinkFlowNode, type LinkNodeData, syncFlowNodes, toCanvasNodeEntry } from './canvasGraph'
 import './workflow.css'
-import { LinkNodeSelectContext, LinkWorkflowNode } from './LinkWorkflowNode'
+import { LinkNodeActionContext, LinkNodeSelectContext, LinkWorkflowNode } from './LinkWorkflowNode'
 import { LINK_EDGES, type LinkNodeId, type LinkNodeView } from './model'
 
 const NODE_TYPES = { link: LinkWorkflowNode }
@@ -34,6 +34,9 @@ interface LinkWorkflowCanvasProps {
   nodes: LinkNodeView[]
   selectedId: LinkNodeId
   onSelect: (id: LinkNodeId) => void
+  sampleConfirmable?: boolean
+  onConfirmSample?: () => void
+  busy?: boolean
 }
 
 const REACHED: ReadonlySet<WorkflowStatusKey> = new Set<WorkflowStatusKey>(['success', 'ready', 'skipped'])
@@ -55,7 +58,14 @@ function miniStageOf(node: Node) {
   return (node.data as LinkNodeData | undefined)?.node.definition.stage
 }
 
-function CanvasInner({ nodes, selectedId, onSelect }: LinkWorkflowCanvasProps) {
+function CanvasInner({
+  nodes,
+  selectedId,
+  onSelect,
+  sampleConfirmable = false,
+  onConfirmSample,
+  busy = false,
+}: LinkWorkflowCanvasProps) {
   const { getNodes, getViewport, setCenter } = useReactFlow()
   const nodesInitialized = useNodesInitialized()
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -65,7 +75,14 @@ function CanvasInner({ nodes, selectedId, onSelect }: LinkWorkflowCanvasProps) {
   const previousEdgesRef = useRef<Edge[]>([])
   const [handoffAt, setHandoffAt] = useState<Record<string, number>>({})
 
-  const entries = useMemo(() => nodes.map(toCanvasNodeEntry), [nodes])
+  const entries = useMemo(
+    () => nodes.map((node) => toCanvasNodeEntry(node, { sampleConfirmable })),
+    [nodes, sampleConfirmable],
+  )
+  const sampleAction = useMemo(
+    () => ({ onConfirmSample: onConfirmSample ?? (() => {}), busy }),
+    [busy, onConfirmSample],
+  )
   const initialNodesRef = useRef<LinkFlowNode[] | null>(null)
   if (initialNodesRef.current === null) initialNodesRef.current = syncFlowNodes([], entries, selectedId)
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<LinkFlowNode>(initialNodesRef.current)
@@ -167,38 +184,40 @@ function CanvasInner({ nodes, selectedId, onSelect }: LinkWorkflowCanvasProps) {
 
   return (
     <LinkNodeSelectContext.Provider value={onSelect}>
-      <div ref={wrapperRef} className="h-full w-full min-h-0">
-        <ReactFlow
-          nodes={rfNodes}
-          edges={flowEdges}
-          onNodesChange={onNodesChange}
-          nodeTypes={NODE_TYPES}
-          edgeTypes={EDGE_TYPES}
-          onNodeClick={handleNodeClick}
-          fitView
-          fitViewOptions={FIT_VIEW_OPTIONS}
-          minZoom={0.3}
-          maxZoom={1.35}
-          nodesConnectable={false}
-          nodesDraggable={false}
-          nodesFocusable={false}
-          edgesFocusable={false}
-          elementsSelectable={false}
-          deleteKeyCode={null}
-          selectionKeyCode={null}
-          multiSelectionKeyCode={null}
-          proOptions={PRO_OPTIONS}
-          className="link-flow h-full w-full"
-        >
-          <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#242b38" />
-          <Controls position="top-right" showInteractive={false} fitViewOptions={CONTROLS_FIT_OPTIONS} />
-          <WorkflowMiniMap
-            statusOf={miniStatusOf}
-            stageOf={miniStageOf}
-            onNodeClick={(id) => onSelect(id as LinkNodeId)}
-          />
-        </ReactFlow>
-      </div>
+      <LinkNodeActionContext.Provider value={sampleAction}>
+        <div ref={wrapperRef} className="h-full w-full min-h-0">
+          <ReactFlow
+            nodes={rfNodes}
+            edges={flowEdges}
+            onNodesChange={onNodesChange}
+            nodeTypes={NODE_TYPES}
+            edgeTypes={EDGE_TYPES}
+            onNodeClick={handleNodeClick}
+            fitView
+            fitViewOptions={FIT_VIEW_OPTIONS}
+            minZoom={0.3}
+            maxZoom={1.35}
+            nodesConnectable={false}
+            nodesDraggable={false}
+            nodesFocusable={false}
+            edgesFocusable={false}
+            elementsSelectable={false}
+            deleteKeyCode={null}
+            selectionKeyCode={null}
+            multiSelectionKeyCode={null}
+            proOptions={PRO_OPTIONS}
+            className="link-flow h-full w-full"
+          >
+            <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#242b38" />
+            <Controls position="top-right" showInteractive={false} fitViewOptions={CONTROLS_FIT_OPTIONS} />
+            <WorkflowMiniMap
+              statusOf={miniStatusOf}
+              stageOf={miniStageOf}
+              onNodeClick={(id) => onSelect(id as LinkNodeId)}
+            />
+          </ReactFlow>
+        </div>
+      </LinkNodeActionContext.Provider>
     </LinkNodeSelectContext.Provider>
   )
 }

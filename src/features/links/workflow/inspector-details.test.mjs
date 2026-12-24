@@ -229,7 +229,7 @@ test('delivery details use clean title and normalized tags', () => {
   assert.equal(title.value, '第4集 | 500个生活冷知识第四集。')
   assert.ok(!title.value.includes('#'))
   assert.ok(summary.entries[0].fields.some((field) => field.label === '标签' && field.value === '4 个'))
-  assert.ok(summary.entries[0].fields.some((field) => field.label === '话题标签' && field.value === '4/10'))
+  assert.ok(summary.entries[0].fields.some((field) => field.label === '话题标签' && field.value === '4/4'))
 
   const clean = buildCleanDetails(dirty)
   const tags = clean.find((item) => item.id === 'clean-tags')

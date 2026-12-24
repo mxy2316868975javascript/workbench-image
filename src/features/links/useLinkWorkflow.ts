@@ -1120,11 +1120,13 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         attempt += 1
         continue
       }
-      // 校验通过后再统一叠加底部落款；金句卡边框已铺好底带，避免二次填充擦掉角花。
-      const signedDataUrl = await applyImageSignature(result.dataUrl, input.config.signature, undefined, {
-        paintFooter: quoteCardPanelCount(input.plan.structure) === null,
-      })
-      return { result: { ...result, dataUrl: signedDataUrl }, check: checked.check, warning }
+      // 封面不显示落款；内容页校验通过后再统一叠加底部落款，金句卡边框已铺好底带，避免二次填充擦掉角花。
+      const finalDataUrl = cover
+        ? result.dataUrl
+        : await applyImageSignature(result.dataUrl, input.config.signature, undefined, {
+            paintFooter: quoteCardPanelCount(input.plan.structure) === null,
+          })
+      return { result: { ...result, dataUrl: finalDataUrl }, check: checked.check, warning }
     }
   }
 
@@ -1538,9 +1540,6 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             break
           case 'sample':
             await get().generateSample()
-            break
-          case 'confirm-sample':
-            get().confirmSample()
             break
           case 'batch':
             await get().runBatch()
@@ -2523,6 +2522,7 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
             coverDescription: sourceDescription,
             episodeCount,
             facts,
+            coverHook: current.generationConfig.coverHook === true,
             signal,
             onProgress: coverProgress.push,
           }),
@@ -3418,16 +3418,25 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         next.useReference === current.generationConfig.useReference &&
         next.coverUseReference === current.generationConfig.coverUseReference &&
         next.signature === current.generationConfig.signature &&
-        next.size === current.generationConfig.size
+        next.size === current.generationConfig.size &&
+        next.coverHook === current.generationConfig.coverHook
       ) {
         return
       }
+      const coverHookChanged = next.coverHook !== current.generationConfig.coverHook
       revokeGeneratedUrls()
       set((state) => ({
         draft: {
           ...state.draft,
           generationConfig: next,
           imagePlan: resetPlanOutputs(state.draft.imagePlan),
+          ...(coverHookChanged
+            ? {
+                coverBrief: null,
+                coverVersion: '',
+                confirmedCoverVersion: '',
+              }
+            : {}),
           sampleVersion: '',
           confirmedSampleVersion: '',
           sampleCheck: null,
@@ -3436,8 +3445,16 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         },
         generated: {},
         generatedPartial: {},
-        run: { ...state.run, sample: undefined, batch: undefined, preview: undefined },
-        statusMessage: '生成配置已修改，请重新生成并确认样图',
+        run: {
+          ...state.run,
+          ...(coverHookChanged ? { cover: undefined } : {}),
+          sample: undefined,
+          batch: undefined,
+          preview: undefined,
+        },
+        statusMessage: coverHookChanged
+          ? '封面钩子模式已切换，请重新生成封面建议'
+          : '生成配置已修改，请重新生成并确认样图',
         error: null,
       }))
       schedulePersist()

@@ -141,6 +141,12 @@
   color: var(--text-3);
 }
 
+.wf-node__action {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
 .wf-node__progress {
   position: absolute;
   right: 14px;

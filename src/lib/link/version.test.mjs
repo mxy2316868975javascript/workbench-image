@@ -147,3 +147,10 @@ test('contentLayout changes the sample version when not following parsed layout'
   assert.notEqual(double, base)
   assert.notEqual(single, double)
 })
+
+test('coverHook toggle changes the sample version', () => {
+  const base = draft({ generationConfig: { ...draft().generationConfig, coverHook: false } })
+  const hooked = draft({ generationConfig: { ...draft().generationConfig, coverHook: true } })
+  assert.equal(computeSampleVersion(base), computeSampleVersion(base))
+  assert.notEqual(computeSampleVersion(base), computeSampleVersion(hooked))
+})

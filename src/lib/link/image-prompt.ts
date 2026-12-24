@@ -60,6 +60,22 @@ function coverVariationHint(index: number): string {
   return COVER_VARIATION_HINTS[index % COVER_VARIATION_HINTS.length] ?? ''
 }
 
+const ELEMENT_RICHNESS_RULES = [
+  '- 元素丰富度：每格画面至少包含 1-2 个主景主体及动作/互动、3-5 个关键道具、2-4 个无文字环境装饰或背景细节，形成前景/中景/背景三层，主体轮廓清晰、遮挡关系明确。',
+  '- 元素补充：在完整保留画面描述和必画元素的前提下，可补充与主题/场景一致的无文字小道具、植物、家具、工具、纹理或光影；不得替换、省略已有主体和必画元素，不得让装饰抢占主体或形成杂乱堆砌。',
+  '- 禁止只画单个主体、半身特写、大面积空白背景或纯色背景；元素围绕主体形成叙事，大小和位置有主次层次。',
+  '- 所有补充元素必须避开顶部标题区、文字行、四周安全边距和底部留白，不得新增任何文字、数字、标签、标注、logo、署名或水印。',
+]
+
+const COVER_VISUAL_RICHNESS_RULES = [
+  '- 封面主视觉：保留并重组原封面主题的 3-6 个核心主体，每个主体有明确动作/表情/互动；配置 3-5 个主题道具、2-4 个环境或装饰元素，形成前中后景三层。',
+  '- 封面禁止只画一个主体、纯色背景或复刻原封面构图；主体和道具全部位于标题区下方，顶部保持干净标题区。',
+]
+
+function sceneChecklistLine(items: string[]): string {
+  return items.map((item, index) => `（${index + 1}）${item}`).join('')
+}
+
 export function surfaceVariationHint(index: number): string {
   return PAGE_SURFACE_HINTS[index % PAGE_SURFACE_HINTS.length] ?? ''
 }
@@ -138,23 +154,29 @@ export function buildLinkImagePrompt(
   const illustration = overrides?.illustration?.trim() || plan.illustration
   const styleNote = overrides?.styleNote !== undefined ? overrides.styleNote.trim() : config.styleNote.trim()
   const signature = config.signature.trim().slice(0, 40)
-  // 配置署名也进入负面约束：模型不画署名，最终由程序统一叠加在整张图右下角。
+  // 配置署名也进入负面约束：模型不画署名；内容页由程序统一叠加落款，封面不叠加落款。
   const banned = [
     ...new Set([...authorTerms, ...(signature ? [signature] : [])].map((term) => term.trim()).filter(Boolean)),
   ]
   const bannedLine =
     banned.length > 0 ? `不要出现这些账号或署名：${banned.map((term) => `「${term}」`).join('、')}。` : ''
-  const signatureLine = signature
-    ? '署名：不要自行绘制任何署名、账号名、作者名、水印、logo 或二维码；指定署名由后期统一叠加，画面中不要出现。'
-    : '署名：不要绘制任何署名、账号名、作者名、水印、logo 或二维码。'
+  const signatureLine = cover
+    ? signature
+      ? '署名：封面不显示任何署名、账号名、作者名、水印、logo 或二维码；不要自行绘制署名，封面也不会叠加落款。'
+      : '署名：封面不显示任何署名、账号名、作者名、水印、logo 或二维码，画面中不要出现。'
+    : signature
+      ? '署名：不要自行绘制任何署名、账号名、作者名、水印、logo 或二维码；指定署名由后期统一叠加，画面中不要出现。'
+      : '署名：不要绘制任何署名、账号名、作者名、水印、logo 或二维码。'
   const quoteCard = !cover && isQuoteCardStructure(plan.structure)
   const quoteCover = cover && isQuoteCardCoverStructure(plan.structure)
   const contentCard = !cover && isCardStructure(plan.structure)
   const card = !cover && !quoteCard && isCardStructure(plan.structure)
   const coverTwoPanel = cover && plan.structure?.layout === '封面上下双格'
   const baseHeader = `竖版中文图文笔记${cover ? '封面' : contentCard ? '内容卡片' : '内容页'}，成图发布规格 ${XHS_PUBLISH_SPEC.aspectRatio}（${XHS_PUBLISH_SPEC.outputWidth}x${XHS_PUBLISH_SPEC.outputHeight}），主题：${topic}。`
-  const safeArea = `构图画布为竖版 ${XHS_PUBLISH_SPEC.aspectRatio}（${XHS_PUBLISH_SPEC.requestSize}）；后期会完整适配到 ${XHS_PUBLISH_SPEC.outputWidth}x${XHS_PUBLISH_SPEC.outputHeight}（${XHS_PUBLISH_SPEC.aspectRatio}），不裁切内容。文字和主体不要贴边，四周预留约 4% 安全边距，底部预留约 5% 落款带，不要在该带放置文字、人物或关键图案。`
-  const quoteSafeArea = `实际生成画布为竖版 3:4（${XHS_PUBLISH_SPEC.requestSize}），与发布规格 ${XHS_PUBLISH_SPEC.outputWidth}x${XHS_PUBLISH_SPEC.outputHeight}（${XHS_PUBLISH_SPEC.aspectRatio}）同比例；画面会铺满到每个圆角面板并在底部叠加落款带，不会裁切标题文字。第一行标题顶端必须距整张画布顶部至少 12% 高度，上下双格的下格标题不能贴近中缝、须留在下格顶部安全区；左右不要留空白边。每格插画区里的桌面、容器和所有关键道具必须完整露出，位于插画区中部偏上，距离各自面板底边至少留出约 12% 高度的空白，严禁把桌面或关键道具放在画面最底部、紧贴底边或被底边裁切。`
+  const safeArea = `构图画布为竖版 ${XHS_PUBLISH_SPEC.aspectRatio}（${XHS_PUBLISH_SPEC.requestSize}）；后期会完整适配到 ${XHS_PUBLISH_SPEC.outputWidth}x${XHS_PUBLISH_SPEC.outputHeight}（${XHS_PUBLISH_SPEC.aspectRatio}），不裁切内容。文字和主体不要贴边，四周预留约 4% 安全边距${cover ? '；封面底部不预留落款带或额外空白，插画可延伸到底部基础安全边距内，不要贴边或被裁切。' : '，底部预留约 5% 落款带，不要在该带放置文字、人物或关键图案。'}`
+  const quoteSafeArea = cover
+    ? `实际生成画布为竖版 3:4（${XHS_PUBLISH_SPEC.requestSize}），与发布规格 ${XHS_PUBLISH_SPEC.outputWidth}x${XHS_PUBLISH_SPEC.outputHeight}（${XHS_PUBLISH_SPEC.aspectRatio}）同比例；画面会铺满到每个圆角面板，封面不预留底部落款带或额外底部空白，面板插画可延伸至底部基础安全边距；不会裁切标题文字。第一行标题顶端必须距整张画布顶部至少 12% 高度，上下双格的下格标题不能贴近中缝、须留在下格顶部安全区；左右不要留空白边。每格插画区里的桌面、容器和所有关键道具必须完整露出，位于插画区中部偏上，可延伸至面板底部附近，但距面板底边保留约 4% 基础安全边距，严禁贴底边或被底边裁切。`
+    : `实际生成画布为竖版 3:4（${XHS_PUBLISH_SPEC.requestSize}），与发布规格 ${XHS_PUBLISH_SPEC.outputWidth}x${XHS_PUBLISH_SPEC.outputHeight}（${XHS_PUBLISH_SPEC.aspectRatio}）同比例；画面会铺满到每个圆角面板并在底部叠加落款带，不会裁切标题文字。第一行标题顶端必须距整张画布顶部至少 12% 高度，上下双格的下格标题不能贴近中缝、须留在下格顶部安全区；左右不要留空白边。每格插画区里的桌面、容器和所有关键道具必须完整露出，位于插画区中部偏上，距离各自面板底边至少留出约 12% 高度的空白，严禁把桌面或关键道具放在画面最底部、紧贴底边或被底边裁切。`
   const styleLine = styleNote ? `画风：${styleNote}。` : `画风：${DEFAULT_LINK_STYLE_NOTE}。`
   const styleConsistencyLine =
     '画风一致性：严格遵循上面的画风描述统一所有画面的线条、上色、材质和笔触，不要混入其他画风或自行改成常见绘本/水彩风格，除非画风明确要求；画风描述只限制线条、配色、材质与笔触，不得据此减少画面主体或省略画面描述中的关键人物、动作和道具。'
@@ -167,7 +189,7 @@ export function buildLinkImagePrompt(
   const titleZoneSurface = vintageScience ? '浅旧纸底（仅极淡纸纹）' : '纯色/极简浅色背景'
   const illustrationArea = vintageScience ? '手绘线稿 + 彩铅/淡彩平涂的复古科普插画区' : '水彩/手绘插画区'
   const cardTemplate = `金句卡模板（全篇必须统一）：${surfaceText}；每个面板顶部是${titleStyleText}大标题；所有标题文字统一使用同一种墨黑色，不要红色、暗红、棕色、蓝色或任何彩色高亮，不做关键词变色强调；标题区只允许${titleZoneSurface}和标题文字，禁止任何人物、身体局部、头发、服饰、道具、植物、云层、纹理或装饰进入标题区，也禁止遮挡标题笔画，标题文字层始终在最上层；标题区下方是${illustrationArea}；不要自行绘制外框、圆角边框、装饰角饰、分隔线或底部落款带，这些由后期程序统一叠加。颜色限制只针对标题文字，插画中的红辣椒、红色衣物、晚霞等物体按画面描述正常使用原本颜色。`
-  const coverTemplate = `金句卡模板（全篇必须统一）：${surfaceText}；顶部是${titleStyleText}大标题，所有标题文字统一使用同一种墨黑色，不要红色、暗红、棕色、蓝色或任何彩色高亮，不做关键词变色强调；标题区只允许${titleZoneSurface}和标题文字，禁止任何人物、身体局部、头发、服饰、道具、植物、云层、纹理或装饰进入标题区，也禁止遮挡标题笔画，标题文字层始终在最上层；标题区下方是${illustrationArea}；不要自行绘制外框、圆角边框、装饰角饰、分隔线或底部落款带，这些由后期程序统一叠加。`
+  const coverTemplate = `金句卡模板（全篇必须统一）：${surfaceText}；顶部是${titleStyleText}大标题，所有标题文字统一使用同一种墨黑色，不要红色、暗红、棕色、蓝色或任何彩色高亮，不做关键词变色强调；标题区只允许${titleZoneSurface}和标题文字，禁止任何人物、身体局部、头发、服饰、道具、植物、云层、纹理或装饰进入标题区，也禁止遮挡标题笔画，标题文字层始终在最上层；标题区下方是${illustrationArea}；不要自行绘制外框、圆角边框、装饰角饰或分隔线，这些由后期程序统一叠加；封面不显示任何落款或署名。`
   const vintageStyleRules = vintageScience
     ? [
         '- 复古科普元素规则：使用清晰深色手绘墨线/钢笔线稿（粗黑闭合轮廓线、线宽均匀，每个主体和道具都要有明确外轮廓），彩铅与淡彩平涂，轻量排线/颗粒阴影，复古低饱和暖色调（米黄、赭石、灰绿、砖红、藏蓝）；主体与 2-4 个与主题一致的无文字小道具/环境装饰成组拼贴成科普小剧场，元素丰富但主次清楚、轮廓清晰；禁止写实动物毛发、厚重体积光、柔和模糊渐变、水彩晕染糊边、写实照片、3D、厚重油画、现代扁平矢量、高饱和霓虹色或杂乱背景。',
@@ -250,7 +272,7 @@ export function buildLinkImagePrompt(
       '- 每一行必须逐字匹配，不要增加、删除、替换任何字，不要改写或缩写，不要把相邻两行合并成一行。',
       vintageScience
         ? '- 画面必须完整画出每格画面描述中的全部关键主体、动作和道具（例如餐桌上的盐水杯、红辣椒、勺子等），不能只画人物或省略关键道具；可在必画元素之外补充 2-4 个与主题/场景一致的无文字小道具或环境装饰，使复古科普元素更丰富，但不得替换必画主体，也不得新增任何文字、标签、图示符号。'
-        : '- 画面必须完整画出每格画面描述中的全部关键主体、动作和道具（例如餐桌上的盐水杯、红辣椒、勺子等），不能只画人物或省略关键道具，但不得新增描述之外的主体或文字。',
+        : '- 画面必须完整画出每格画面描述中的全部关键主体、动作和道具（例如餐桌上的盐水杯、红辣椒、勺子等），不能只画人物或省略关键道具；可补充与主题/场景一致的无文字小道具和环境装饰，但不得替换必画主体，也不得新增任何文字、标签、图示符号。',
       `- 大标题使用${titleStyleText}；不要圆体或生硬默认字。全篇保持同一套书法字体、字号层级和标题样式，字迹清晰优先于装饰效果。`,
       '- 标题字号以成图宽度约 5%-6.5% 为上限（1080px 成图约 54-70px），标题块宽度不超过面板宽度的 85%，顶部居中排布；按行数缩小字号：单行不超过约 6.5%、两行不超过约 5.5%、三行不超过约 4.5%，确保整个标题块高度不超过面板高度的 28%（双格每格约 185px、单格约 370px），绝不能用超大字号占满上半屏，不要把字拉满整行或贴到左右边框；标题字号不得低于成图宽度的约 4.5%（1080px 成图约 49px），不能为了塞字缩到看不清；分行时不要拆开数字、量词和后面的名词（例如「十万发子弹」）。',
       single
@@ -261,6 +283,7 @@ export function buildLinkImagePrompt(
       '- 每一格只允许出现该格分配的大标题文字；禁止副标题、正文小字、编号、标签、图示小字、装饰文字、署名和水印。',
       '- 负面约束补充：标题文字不得被人物、头发、帽子、手部、衣服、道具、植物、云层、背景纹理或装饰遮挡、截断或穿过；人物和插画主体不得进入每格顶部标题区。',
       '- 插画复核：绘制前逐格核对必画场景元素清单；每格的所有主体、动作和道具都必须清楚可见，缺少任一主体或道具均不合格。',
+      ...ELEMENT_RICHNESS_RULES,
       ...baseNegative,
       ...refs,
       `表面变化方向：${surfaceVariationHint(plan.index)}；保持分格、标题位置和文字内容不变，只重绘每格画面细节。`,
@@ -283,6 +306,8 @@ export function buildLinkImagePrompt(
     const topLines = cleanedLines
     const visual = illustration ? illustration.replace(/[。.]$/, '') : '重新设计后的封面主视觉场景'
     const topScene = plan.structure?.panels[0]?.content?.trim() || '围绕封面标题绘制呼应的小场景'
+    const visualItems = sceneChecklist(visual)
+    const topItems = sceneChecklist(topScene)
     const refs = quoteReferenceLines({ cover: true, referenceUsed, referenceCount, single })
     const structureLock = single
       ? '版式结构锁（必须严格保持不变）：封面整页单格，在中间有效区域内每格顶部约 30%-35% 为干净标题区（只放标题文字与浅色背景），下方是一整幅封面主视觉插画；不分格；标题文字位于最上层，人物头部、头发、手、服饰、道具、植物或背景都不得进入标题区或遮挡任何标题笔画；发生冲突时缩小或下移插画主体，绝不遮字；禁止在画面内绘制外框、圆角边框、装饰角饰或分隔线。'
@@ -295,6 +320,19 @@ export function buildLinkImagePrompt(
       ...vintageStyleRules,
       coverTemplate,
       single ? `封面主视觉：${visual}。` : `上格小场景：${topScene}。\n下格主视觉：${visual}；下格不增加未指定文字。`,
+      ...(visualItems.length > 0
+        ? [
+            `封面主视觉必画场景元素（必须全部出现在标题区下方的主视觉插画区，缺一不可，禁止只画人物特写或省略关键道具）：${sceneChecklistLine(visualItems)}。`,
+            `封面主视觉插画必须完整呈现：${visualItems.join('、')}；所有主体、动作和道具都要清楚可见，不能只画人物脸部或放大单一主体而省略环境道具。`,
+          ]
+        : []),
+      ...(!single && topItems.length > 0
+        ? [
+            `上格必画场景元素（必须全部出现在上格小场景插画区，缺一不可，禁止只画人物特写或省略关键道具）：${sceneChecklistLine(topItems)}。`,
+          ]
+        : []),
+      ...COVER_VISUAL_RICHNESS_RULES,
+      ...ELEMENT_RICHNESS_RULES,
       structureLock,
       `封面顶部必须出现的文字共 ${topLines.length} 行，逐行如下，每一行都必须出现且与给定内容完全一致：`,
       quoted || '（封面无文字）',
@@ -317,8 +355,8 @@ export function buildLinkImagePrompt(
       ...refs,
       `构图变化方向：${coverVariationHint(plan.index)}；画面必须与参考图明显不同，禁止描摹或简单换色。`,
       single
-        ? '版式：整页封面金句卡；顶部标题区、下方主视觉插画；留足安全边距，底部落款带不要绘制署名。'
-        : '版式：上下封面金句卡；上格标题区+小场景，下格主视觉；留足安全边距，底部落款带不要绘制署名。',
+        ? '版式：整页封面金句卡；顶部标题区、下方主视觉插画；留足安全边距，封面不显示落款或署名，封面铺满底部，不留落款带或额外底部空白，保留外框基础安全边距。'
+        : '版式：上下封面金句卡；上格标题区+小场景，下格主视觉；留足安全边距，封面不显示落款或署名，封面铺满底部，不留落款带或额外底部空白，保留外框基础安全边距。',
     ]
       .filter(Boolean)
       .join('\n')
@@ -351,8 +389,14 @@ export function buildLinkImagePrompt(
       '版式结构锁（必须严格保持不变）：内容卡片固定上下双格，上格在上、下格在下，两格等宽，中间留窄间隙；每格文字放在该格左上方的文字区，插画放在文字下方，阅读顺序先上后下；禁止合并两格、禁止移动文字区和跨格复用主体或背景。',
       ...panels.flatMap((panel, panelIndex) => {
         const lineCount = panel.lines.length
+        const sceneItems = sceneChecklist(panel.illustration)
         return [
           `${panel.position}（第 ${panelIndex + 1} 格）画面：${panel.illustration.replace(/[。.]$/, '')}。`,
+          ...(sceneItems.length > 0
+            ? [
+                `${panel.position}必画场景元素（必须全部出现在该格插画区，缺一不可，禁止只画人物特写或省略关键道具）：${sceneChecklistLine(sceneItems)}。`,
+              ]
+            : []),
           lineCount > 0
             ? `${panel.position}必须出现的文字共 ${lineCount} 行，逐行如下，每一行都必须出现且与给定内容完全一致：`
             : `${panel.position}无文字，只绘制该格插画。`,
@@ -366,6 +410,16 @@ export function buildLinkImagePrompt(
       '- 字体与配色要和插画风格统一：优先使用有设计感的手写体、圆体或柔和宋体标题字，不要生硬的默认纯黑粗黑体。',
       '- 文字颜色从画面配色里取深棕、墨绿、深蓝或炭灰等协调深色，副标题和角标用同色系较浅色；避免纯黑，保持足够对比度，可加轻微描边、底纹或小色块让文字融进画面，不要厚重投影。',
       '- 画面里只允许出现上面列出的文字，禁止额外文字、署名、水印、标签、图示小字或装饰文字。',
+      '画面内容规则：',
+      ...panels.flatMap((panel) => {
+        const sceneItems = sceneChecklist(panel.illustration)
+        return sceneItems.length > 0
+          ? [
+              `- ${panel.position}插画必须完整呈现：${sceneItems.join('、')}；所有主体、动作和道具都要清楚可见，不能只画人物脸部或放大单一主体而省略环境道具。`,
+            ]
+          : []
+      }),
+      ...ELEMENT_RICHNESS_RULES,
       ...baseNegative,
       ...refs,
       ...panels.map((_, panelIndex) => surfaceHint(panelIndex)),
@@ -378,6 +432,7 @@ export function buildLinkImagePrompt(
   if (coverTwoPanel) {
     const topLines = cleanedLines
     const visual = illustration ? illustration.replace(/[。.]$/, '') : '重新设计后的封面主视觉场景'
+    const visualItems = sceneChecklist(visual)
     return [
       baseHeader,
       safeArea,
@@ -388,6 +443,14 @@ export function buildLinkImagePrompt(
       `上格必须出现的文字共 ${topLines.length} 行，逐行如下，每一行都必须出现且与给定内容完全一致：`,
       quoted || '（上格无文字）',
       `下格画面：${visual}；下格不增加未指定文字。`,
+      ...(visualItems.length > 0
+        ? [
+            `下格主视觉必画场景元素（必须全部出现在下格插画区，缺一不可，禁止只画人物特写或省略关键道具）：${sceneChecklistLine(visualItems)}。`,
+            `下格插画必须完整呈现：${visualItems.join('、')}；所有主体、动作和道具都要清楚可见，不能只画人物脸部或放大单一主体而省略环境道具。`,
+          ]
+        : []),
+      ...COVER_VISUAL_RICHNESS_RULES,
+      ...ELEMENT_RICHNESS_RULES,
       '文字规则：',
       '- 全部使用简体中文，字形清晰完整。',
       `- 上格 ${topLines.length} 行文字必须全部画出，按从上到下排列：第 1 行主标题最大，第 2 行副标题/系列次之，其余行（期数）最小；单行过长时缩小字号，不要换行挤掉后面的行。`,
@@ -398,7 +461,7 @@ export function buildLinkImagePrompt(
       ...baseNegative,
       ...refs,
       `构图变化方向：${coverVariationHint(plan.index)}；画面必须与参考图明显不同，禁止描摹或简单换色。`,
-      '版式：上格文字区、下格主视觉区；留足安全边距，右下角不要绘制署名。',
+      '版式：上格文字区、下格主视觉区；留足安全边距，封面不显示落款或署名，封面铺满底部，不留落款带或额外底部空白，保留外框基础安全边距。',
     ]
       .filter(Boolean)
       .join('\n')
@@ -406,15 +469,24 @@ export function buildLinkImagePrompt(
 
   const structureLock = cover ? '' : formatStructureLock(plan.structure)
   const hasStructure = Boolean(structureLock)
+  const visualItems = illustration ? sceneChecklist(illustration) : []
   return [
     baseHeader,
     safeArea,
     styleLine,
     styleConsistencyLine,
     `画面：${illustration ? illustration.replace(/[。.]$/, '') : '根据下方文字内容绘制相关场景'}。`,
+    ...(visualItems.length > 0
+      ? [
+          `画面必画场景元素（必须全部出现在插画区，缺一不可，禁止只画人物特写或省略关键道具）：${sceneChecklistLine(visualItems)}。`,
+          `画面插画必须完整呈现：${visualItems.join('、')}；所有主体、动作和道具都要清楚可见，不能只画人物脸部或放大单一主体而省略环境道具。`,
+        ]
+      : []),
     cover
-      ? '封面要求：保留原封面的 3-6 个核心主体，但必须重新组织画面——更换构图、镜头视角、场景背景、配色和装饰元素；主体 3-6 个，排布有层次，不要只画一个，也不能复刻原封面的版式或分镜。'
+      ? '封面要求：保留原封面的 3-6 个核心主体，但必须重新组织画面——更换构图、镜头视角、场景背景、配色和装饰元素；主体 3-6 个，排布有层次，不要只画一个，也不能复刻原封面的版式或分镜；配置 3-5 个关键道具和 2-4 个环境装饰，形成前中后景三层。'
       : '',
+    ...(cover ? COVER_VISUAL_RICHNESS_RULES : []),
+    ...ELEMENT_RICHNESS_RULES,
     structureLock,
     `画面上必须出现的文字共 ${cleanedLines.length} 行，逐行如下，每一行都必须出现且与给定内容完全一致：`,
     quoted || '（本页无文字，只绘制插画）',
@@ -442,7 +514,7 @@ export function buildLinkImagePrompt(
       ? `构图变化方向：${coverVariationHint(plan.index)}；画面必须与参考图明显不同，禁止描摹或简单换色。`
       : `表面变化方向：${surfaceVariationHint(plan.index)}；保持结构锁和文字位置不变，只重绘画面细节。`,
     cover
-      ? '版式：顶部标题区、中部插画区；留足安全边距，文字与插画分区，不要遮挡主体，右下角不要绘制署名。'
+      ? '版式：顶部标题区、中部插画区；留足安全边距，文字与插画分区，不要遮挡主体，封面不显示落款或署名，封面铺满底部，不留落款带或额外底部空白，保留外框基础安全边距。'
       : hasStructure
         ? '版式：严格按版式结构锁执行，文字区和插画区不要互相侵占。'
         : '版式：文字清晰可读，与插画分区排布，不要遮挡主体。',

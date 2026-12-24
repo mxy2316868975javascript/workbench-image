@@ -924,6 +924,22 @@ export const LinkInspector = memo(function LinkInspector({
                 />
                 封面参考原图（只参考主体，重新构图）
               </label>
+              <label className="flex items-start gap-2 text-[10px] text-ink-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={generationConfig.coverHook === true}
+                  disabled={busy}
+                  onChange={(event) => onUpdateConfig({ coverHook: event.target.checked })}
+                />
+                <span className="flex flex-col">
+                  <span>封面 3 秒钩子</span>
+                  <span className="mt-0.5 text-[9px] leading-4 text-ink-3">
+                    开启后封面标题候选、主标题和主视觉按前 3
+                    秒反常识/冲突/利益点规则生成；只影响封面，默认关闭，切换后需重新生成封面建议。
+                  </span>
+                </span>
+              </label>
               <div className="space-y-1">
                 <p className="text-[9px] leading-4 text-ink-3">画风预设（写入下方画风补充，可继续修改）</p>
                 <div className="flex flex-wrap gap-1">
@@ -963,12 +979,12 @@ export const LinkInspector = memo(function LinkInspector({
                 value={generationConfig.signature}
                 disabled={busy}
                 onChange={(event) => onUpdateConfig({ signature: event.target.value })}
-                placeholder="全局落款，例如 @豚啵啵；留空不显示"
+                placeholder="内容页落款，例如 @豚啵啵；留空不显示"
                 className="w-full rounded-md border border-line bg-panel px-2 py-1 text-[10px] text-ink outline-none placeholder:text-ink-3 focus:border-accent"
               />
               <p className="text-[9px] leading-4 text-ink-3">
-                成图右下角统一显示为「原创作者：{generationConfig.signature.trim() || '@…'}
-                」的红色粗体落款；模型不绘制，留空不显示。
+                内容页右下角统一显示为「原创作者：{generationConfig.signature.trim() || '@…'}
+                」的红色粗体落款；封面不显示落款。模型不绘制，留空不显示。
               </p>
             </div>
             <div className="space-y-2 rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
@@ -1106,7 +1122,7 @@ export const LinkInspector = memo(function LinkInspector({
               </p>
             ) : hasSample ? (
               <p className="text-[9px] leading-4 text-ink-3">
-                自动流程会检查文字并继续批量生成；停止后可在这里调整配置或重新生成样图。
+                样图生成后会自动暂停等待判断；在样图节点或这里确认后，才会继续批量生成。
               </p>
             ) : null}
           </div>

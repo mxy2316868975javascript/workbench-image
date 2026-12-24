@@ -9,8 +9,10 @@ import {
   cleanLinkContent,
   isXhsOutputSize,
   LINK_COPY_MAX_CHARS,
+  LINK_CORE_TAG_COUNT,
   type LinkPublishPayload,
   normalizeXhsTags,
+  pickCoreTags,
   XHS_PUBLISH_SPEC,
 } from './publish-spec.ts'
 import type { LinkDraft, LinkImagePlan, LinkImageRole } from './types'
@@ -164,9 +166,18 @@ function finalizePublish(
     tags: base.tags,
   })
   const markdown = options.markdown === true
-  // 封面建议生成的正文按 100 字预算排版，只使用封面建议自己的标签，避免原标题/原正文里的
-  // 话题再次合并进来把正文撑过 100 字。
-  const tags = markdown ? normalizeXhsTags(base.tags ?? []) : cleaned.tags
+  // 封面建议生成的正文按 100 字预算排版，只使用封面建议自己的前 4 个核心标签，
+  // 避免原标题/原正文里的话题再次合并进来把正文撑过 100 字。
+  const tagContext = {
+    title: draft.source?.title ?? base.title,
+    caption: [draft.source?.caption ?? '', draft.noteContent?.caption.cleaned ?? '', ...(base.paragraphs ?? [])].join(
+      '\n',
+    ),
+    extraText: (base.coverLines ?? []).join('\n'),
+    tags: base.tags ?? [],
+  }
+  const markdownTags = normalizeXhsTags(base.tags ?? []).slice(0, LINK_CORE_TAG_COUNT)
+  const tags = markdown && markdownTags.length > 0 ? markdownTags : pickCoreTags(cleaned.tags, tagContext)
   const publish = buildLinkPublish({
     title: cleaned.title,
     hook: cleaned.hook,
@@ -261,7 +272,7 @@ function buildChineseMarkdown(delivery: LinkDelivery): string {
   const publish = delivery.publish
   lines.push('', '## 小红书发布文案', '')
   lines.push(`- 标题（${publish.counts.title}/${XHS_PUBLISH_SPEC.titleMax}）：${publish.title || '无'}`)
-  lines.push(`- 话题（${publish.counts.tags}/${XHS_PUBLISH_SPEC.tagsMax}）：${publish.tagsLine || '无'}`)
+  lines.push(`- 话题（${publish.counts.tags}/${LINK_CORE_TAG_COUNT}）：${publish.tagsLine || '无'}`)
   lines.push(`- 正文（${publish.counts.bodyWithTags}/${LINK_COPY_MAX_CHARS}）：`, '', publish.bodyWithTags || '无')
   for (const warning of publish.warnings) lines.push(`- 提示：${warning}`)
   for (const error of publish.errors) lines.push(`- 错误：${error}`)
@@ -303,7 +314,7 @@ export function buildPublishMarkdownFromDelivery(delivery: LinkDelivery): string
   lines.push('## 正文（可直接粘贴，含话题标签）', publish.bodyWithTags || '（无）', '')
   lines.push(`字数（正文+话题）：${publish.counts.bodyWithTags}/${LINK_COPY_MAX_CHARS}`, '')
   lines.push('## 话题', publish.tagsLine || '（无）', '')
-  lines.push(`数量：${publish.counts.tags}/${XHS_PUBLISH_SPEC.tagsMax}`, '')
+  lines.push(`数量：${publish.counts.tags}/${LINK_CORE_TAG_COUNT}`, '')
   lines.push('## 图片顺序', ...delivery.images.map((image) => `- ${image.label}：${image.generated ?? '未生成'}`), '')
   lines.push(`图片数量：${publish.counts.images}/${XHS_PUBLISH_SPEC.imageMax}`, '')
   if (publish.warnings.length > 0) {
