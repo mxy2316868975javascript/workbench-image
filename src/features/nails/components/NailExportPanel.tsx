@@ -55,7 +55,7 @@ export function NailExportPanel() {
         <span className="inline-flex items-center gap-1">
           <Check className="h-3 w-3 text-success" />
           {draft.mode === 'listing'
-            ? 'listing/01-hero.png · listing/02-hand.png · …'
+            ? 'listing/01-hero.png · listing/02-full-set.png · …'
             : 'preview/01-preview-full.png · preview/02-preview-close.png · …'}
         </span>
         <span>·</span>

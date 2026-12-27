@@ -55,6 +55,24 @@ export async function deleteLinkImagesByKinds(draftId: string, kinds: LinkImageK
   await deleteLinkImageRows(draftId, allowed)
 }
 
+/** 只删除指定计划槽位的生成图，用于只重做封面等场景，避免误删内容页图片。 */
+export async function deleteLinkImagesByIndexes(
+  draftId: string,
+  indexes: Iterable<number>,
+  kinds: LinkImageKind[] = ['sample', 'generated'],
+): Promise<void> {
+  const targetIndexes = new Set(indexes)
+  const allowed = new Set<string>(kinds)
+  if (targetIndexes.size === 0 || allowed.size === 0) return
+  const db = await getDB()
+  const rows = await db.getAllFromIndex('linkImages', 'by-draft', draftId)
+  const targets = rows.filter((row) => targetIndexes.has(row.index) && allowed.has(row.kind))
+  if (targets.length === 0) return
+  const tx = db.transaction('linkImages', 'readwrite')
+  for (const row of targets) await tx.store.delete(row.id)
+  await tx.done
+}
+
 const LEGACY_ENGLISH_KINDS = new Set(['sample-en', 'generated-en'])
 
 /** 删除旧版本遗留下来的英文样图/批量图 Blob，避免升级后永久占用 IndexedDB。 */

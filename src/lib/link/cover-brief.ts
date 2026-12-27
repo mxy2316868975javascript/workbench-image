@@ -17,7 +17,7 @@ import {
 } from './publish-spec.ts'
 import type { LinkCoverBrief, LinkCoverLine, LinkCoverLineRole } from './types'
 
-const COVER_LINE_ROLES: LinkCoverLineRole[] = ['title', 'subtitle', 'series', 'badge', 'other']
+const COVER_LINE_ROLES: LinkCoverLineRole[] = ['title', 'series', 'badge', 'other']
 const MAX_COVER_LINES = 4
 const MAX_CAPTION_ITEMS = 4
 
@@ -50,6 +50,12 @@ function parseCoverLines(value: unknown, tagsOut: string[] = []): LinkCoverLine[
     const record = typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : null
     const raw = readText(record ? record.text : item, 60)
     if (!raw) continue
+    const rawRole = record
+      ? String(record.role ?? '')
+          .trim()
+          .toLowerCase()
+      : ''
+    if (rawRole === 'subtitle' || rawRole === '副标题') continue
     tagsOut.push(...extractHashtags(raw))
     const text = stripEpisodeCountLabel(stripHashtags(raw).slice(0, 40))
     if (!text || isNoiseCoverLine(text)) continue
@@ -81,8 +87,6 @@ function isStructuralCoverLine(text: string): boolean {
 
 function roleOfSourceLine(text: string): LinkCoverLineRole {
   if (/第\s*\d+\s*[期集季]/.test(text)) return 'badge'
-  // 纯英文副标（如 500 Life Facts · Volume 1）单独占 subtitle，不要和中文系列挤同一角色。
-  if (!/[\u4e00-\u9fa5]/.test(text) && /[A-Za-z]/.test(text)) return 'subtitle'
   return 'series'
 }
 
@@ -153,6 +157,7 @@ export function editCoverLine(brief: LinkCoverBrief, index: number, text: string
 function dedupeCoverLines(lines: LinkCoverLine[]): LinkCoverLine[] {
   const out: LinkCoverLine[] = []
   for (const line of lines) {
+    if ((line.role as string) === 'subtitle') continue
     const text = line.text.trim()
     const key = lineKey(text)
     if (!key || (line.role !== 'title' && isNoiseCoverLine(text))) continue
@@ -364,9 +369,11 @@ export function mergeCoverLines(
   const raw: LinkCoverLine[] = [
     ...(mainTitle ? [{ role: 'title' as const, text: mainTitle, fromSource: false }] : []),
     ...structural.map((text) => ({ role: roleOfSourceLine(text), text, fromSource: true })),
-    ...cleanEpisodeCountLines(generated.filter((line) => line !== generatedTitle && line.role !== 'title')).map(
-      (line) => ({ ...line, fromSource: line.fromSource }),
-    ),
+    ...cleanEpisodeCountLines(
+      generated.filter(
+        (line) => line !== generatedTitle && line.role !== 'title' && (line.role as string) !== 'subtitle',
+      ),
+    ).map((line) => ({ ...line, fromSource: line.fromSource })),
   ]
   const scoped = options.preserveTitleCount ? raw : scopeTitleCount(raw)
   const scopedTitleKey = lineKey(scoped.find((line) => line.role === 'title')?.text ?? mainTitle)
@@ -374,7 +381,7 @@ export function mergeCoverLines(
     if (line.role === 'title' || !scopedTitleKey) return true
     const key = lineKey(line.text)
     if (!key) return false
-    // 副标题或结构行已经把主标题的意思重复一遍时丢掉，避免图上出现重复的一行。
+    // 结构行已经把主标题的意思重复一遍时丢掉，避免图上出现重复的一行。
     return !(scopedTitleKey.includes(key) || key.includes(scopedTitleKey))
   })
   return dedupeCoverLines(cleanEpisodeCountLines(withoutTitleDuplicates))

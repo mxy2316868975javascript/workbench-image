@@ -7,7 +7,6 @@ import { SubstepTimeline } from '@/components/workflow/SubstepTimeline'
 import { WorkflowInspectorHeader } from '@/components/workflow/WorkflowInspectorHeader'
 import { WorkflowInspectorSection } from '@/components/workflow/WorkflowInspectorSection'
 import { formatDateTime } from '@/lib/date-time'
-import { visibleCoverLines } from '@/lib/link/cover-brief'
 import { coverPlanOf, isDeliverySelected, planRoleLabel } from '@/lib/link/plan-layout'
 import { isPlanComplete } from '@/lib/link/plan-state'
 import { xhsContentCardMax } from '@/lib/link/publish-spec'
@@ -58,6 +57,7 @@ import {
   type LinkNodeId,
   type LinkNodeView,
   type LinkRunMap,
+  missingSourceImageIndexes,
   previewDisabledFor,
   selectedGenerationTargets,
 } from './model'
@@ -89,7 +89,7 @@ export interface LinkInspectorProps {
   onRunCover: () => void
   onSelectCoverTitle: (index: number | null) => void
   onUpdateCoverLine: (index: number, text: string) => void
-  onAddCoverLine: (role: 'subtitle' | 'series' | 'badge') => void
+  onAddCoverLine: (role: 'series' | 'badge') => void
   onRemoveCoverLine: (index: number) => void
   onSetCoverIncludeIssue: (enabled: boolean) => void
   onResetCoverLines: () => void
@@ -99,6 +99,8 @@ export interface LinkInspectorProps {
   onSetContentLayout: (layout: LinkContentLayout) => void
   onRebuildCardPlans: () => void | Promise<void>
   onSetDeliverySelected: (index: number, selected: boolean) => void
+  onSetAllDeliverySelected: (selected: boolean) => void
+  onRerollCoverCast: () => void
   onConfirmCover: () => void
   onGenerateSample: () => void
   onConfirmSample: () => void
@@ -146,6 +148,8 @@ export const LinkInspector = memo(function LinkInspector({
   onSetContentLayout,
   onRebuildCardPlans,
   onSetDeliverySelected,
+  onSetAllDeliverySelected,
+  onRerollCoverCast,
   onConfirmCover,
   onGenerateSample,
   onConfirmSample,
@@ -452,6 +456,7 @@ export const LinkInspector = memo(function LinkInspector({
 
       case 'vision': {
         const sections = buildVisionDetails(draft)
+        const missingImages = missingSourceImageIndexes(draft, images)
         return (
           <div className="space-y-4">
             {node.status === 'running' ? (
@@ -470,7 +475,12 @@ export const LinkInspector = memo(function LinkInspector({
               size="sm"
               variant="secondary"
               leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-              disabled={running || !draft.source || images.filter(Boolean).length === 0}
+              disabled={running || !draft.source || images.filter(Boolean).length === 0 || missingImages.length > 0}
+              title={
+                missingImages.length > 0
+                  ? `还有 ${missingImages.length} 张配图未下载，先点「继续生成」补全配图`
+                  : undefined
+              }
               onClick={() => onRetry('vision')}
             >
               {draft.noteContent ? '重新解析图片' : '解析图片'}
@@ -573,17 +583,14 @@ export const LinkInspector = memo(function LinkInspector({
         const externalCover = Boolean(draft.source?.coverUrl && !draft.source.imageUrls.includes(draft.source.coverUrl))
         const lineLabels: Record<string, string> = {
           title: '主标题',
-          subtitle: '副标题',
           series: '系列',
           badge: '期数',
           other: '其他',
         }
         const showOriginalCover = mode === 'first-image-cover' || externalCover
-        const coverLineIndex = new Map((brief?.coverLines ?? []).map((line, index) => [line, index]))
-        const visibleLines = visibleCoverLines(brief).map((line) => ({
-          line,
-          originalIndex: coverLineIndex.get(line) ?? -1,
-        }))
+        const visibleLines = (brief?.coverLines ?? [])
+          .map((line, originalIndex) => ({ line, originalIndex }))
+          .filter(({ line }) => brief?.includeIssue === true || line.role !== 'badge')
         const coverUrl = showOriginalCover ? (draft.source?.coverUrl ?? '') : ''
         // 原封面走本地代理，避免远程图防盗链；data URL 直接用。
         const coverSrc = coverUrl
@@ -708,6 +715,20 @@ export const LinkInspector = memo(function LinkInspector({
                 </p>
               </div>
             )}
+            {draft.coverSpec ? (
+              <div className="rounded-lg border border-line bg-subtle/25 px-2.5 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[12px] font-medium text-ink">封面拆解</p>
+                  <Button size="sm" variant="ghost" disabled={busy || running} onClick={() => onRerollCoverCast()}>
+                    重新随机人物
+                  </Button>
+                </div>
+                <p className="mt-0.5 text-[11px] leading-5 text-ink-3">
+                  已提取 {draft.coverSpec.characters.length} 个人物、{draft.coverSpec.elements.length} 项元素、
+                  {draft.coverSpec.texts.length} 行文字；生成时全部重画，不复用原图。
+                </p>
+              </div>
+            ) : null}
             {brief ? (
               <div className="space-y-2">
                 {brief.titles.map((title, index) => (
@@ -768,14 +789,6 @@ export const LinkInspector = memo(function LinkInspector({
                       type="button"
                       disabled={busy}
                       className="text-[11px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
-                      onClick={() => onAddCoverLine('subtitle')}
-                    >
-                      +副标题
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      className="text-[11px] text-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
                       onClick={() => onAddCoverLine('series')}
                     >
                       +系列
@@ -793,7 +806,7 @@ export const LinkInspector = memo(function LinkInspector({
                   </div>
                 </div>
                 {visibleLines.map(({ line, originalIndex }) => (
-                  <div key={`${line.role}-${line.text}`} className="flex items-center gap-1.5">
+                  <div key={`${originalIndex}-${line.role}`} className="flex items-center gap-1.5">
                     <span className="w-12 shrink-0 text-[11px] text-ink-3">{lineLabels[line.role] ?? '其他'}</span>
                     <input
                       value={line.text}
@@ -1153,12 +1166,21 @@ export const LinkInspector = memo(function LinkInspector({
       case 'batch': {
         const sections = buildBatchDetails(draft)
         const selectedPages = currentPlans.filter((plan) => plan.role === 'page' && isDeliverySelected(plan))
+        const pagePlans = currentPlans.filter((plan) => plan.role === 'page')
         const selectedDeliveryCount = selectedPages.length
         const contentCardMax = xhsContentCardMax(draft.deliveryConfig?.appendOutro === true)
+        const selectableCount = Math.min(pagePlans.length, contentCardMax)
+        const allDeliverySelected = pagePlans.length > 0 && selectedDeliveryCount >= selectableCount
         const selectedDoneCount = selectedPages.filter(isPlanComplete).length
         const singleReady = canGenerateSingleImage(draft)
         const imageGenerating = currentPlans.some((plan) => plan.status === 'generating')
         const batchBusy = pipelineBusy || running || imageGenerating
+        const selectAllDisabled = busy || imageGenerating
+        const selectAllTitle = selectAllDisabled
+          ? '当前任务运行中，先停止或等待完成'
+          : pagePlans.length > contentCardMax && !allDeliverySelected
+            ? `最多勾选 ${contentCardMax} 张内容卡片，将全选前 ${contentCardMax} 张`
+            : undefined
         const generationTargets = selectedGenerationTargets(draft)
         const pendingCount = generationTargets.continuePages.length
         const failedCount = selectedPages.filter((plan) => plan.status === 'error').length
@@ -1217,15 +1239,28 @@ export const LinkInspector = memo(function LinkInspector({
             ) : null}
             {currentPlans.length > 0 ? (
               <div className="space-y-1">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <p className="text-[12px] font-medium text-ink">
                     卡片计划 · 交付已选 {selectedDeliveryCount}/{contentCardMax}
                   </p>
-                  {draft.noteContent ? (
-                    <Button size="sm" variant="ghost" disabled={busy} onClick={() => void onRebuildCardPlans()}>
-                      {(draft.planVersion ?? 1) < 4 ? '重新整理为金句卡' : '重新整理画面计划'}
-                    </Button>
-                  ) : null}
+                  <div className="flex shrink-0 items-center gap-1">
+                    {pagePlans.length > 0 ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={selectAllDisabled}
+                        title={selectAllTitle}
+                        onClick={() => onSetAllDeliverySelected(!allDeliverySelected)}
+                      >
+                        {allDeliverySelected ? '取消全选' : '全选'}
+                      </Button>
+                    ) : null}
+                    {draft.noteContent ? (
+                      <Button size="sm" variant="ghost" disabled={busy} onClick={() => void onRebuildCardPlans()}>
+                        {(draft.planVersion ?? 1) < 4 ? '重新整理为金句卡' : '重新整理画面计划'}
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
                 <p className="text-[11px] leading-5 text-ink-3">
                   封面固定参与交付；默认勾选前 3 张内容卡片，最多选 {contentCardMax}{' '}

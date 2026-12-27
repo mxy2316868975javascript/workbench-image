@@ -3,7 +3,13 @@ import test from 'node:test'
 import { AppError } from '../errors.ts'
 import { buildLinkImagePrompt, drawableImageLines } from './image-prompt.ts'
 import { formatStructureLock } from './page-structure.ts'
-import { generateWithPolicyRetry, isContentPolicyError, parseOptimizedLinkPrompt } from './policy-retry.ts'
+import {
+  buildOptimizePromptMessages,
+  generateWithPolicyRetry,
+  isContentPolicyError,
+  parseOptimizedLinkPrompt,
+  RETRY_PROMPT_LIMITS,
+} from './policy-retry.ts'
 import { VINTAGE_SCIENCE_STYLE_NOTE } from './style-presets.ts'
 
 const POLICY_MESSAGE =
@@ -110,13 +116,17 @@ test('optimizes prompt once and retries with the same reference setting', async 
   assert.deepEqual(statuses, ['触发图片内容政策限制，AI 优化提示词后重试'])
 })
 
-test('drops the reference image after optimized prompt is still rejected', async () => {
+test('drops the reference image only after a second LLM rewrite', async () => {
   const calls = []
   const statuses = []
   const optimizedOverrides = []
+  const failures = []
   const result = await generateWithPolicyRetry({
     hasReference: true,
-    optimize: async () => FALLBACK_OVERRIDES,
+    optimize: async (failure) => {
+      failures.push(failure)
+      return { ...FALLBACK_OVERRIDES, illustration: `第 ${failures.length} 次改写` }
+    },
     onOptimized: (overrides) => optimizedOverrides.push(overrides),
     onStatus: (message) => statuses.push(message),
     generate: async (overrides, useReference) => {
@@ -131,9 +141,16 @@ test('drops the reference image after optimized prompt is still rejected', async
     calls.map((call) => call.useReference),
     [true, true, false],
   )
-  assert.deepEqual(calls[2].overrides, FALLBACK_OVERRIDES)
-  assert.deepEqual(optimizedOverrides, [FALLBACK_OVERRIDES])
-  assert.deepEqual(statuses, ['触发图片内容政策限制，AI 优化提示词后重试', '提示词优化后仍被拦截，去掉参考图重试'])
+  assert.equal(calls[1].overrides.illustration, '第 1 次改写')
+  assert.equal(calls[2].overrides.illustration, '第 2 次改写')
+  assert.equal(optimizedOverrides.length, 2)
+  assert.equal(failures.length, 2)
+  assert.deepEqual(failures[0], { message: POLICY_MESSAGE, attempt: 1, droppedReference: false })
+  assert.deepEqual(failures[1], { message: POLICY_MESSAGE, attempt: 2, droppedReference: true })
+  assert.deepEqual(statuses, [
+    '触发图片内容政策限制，AI 优化提示词后重试',
+    '提示词优化后被拦截，AI 再次改写并去掉参考图重试',
+  ])
 })
 
 test('throws a clear error after limited retries without a reference image', async () => {
@@ -164,29 +181,26 @@ test('throws a clear error after limited retries without a reference image', asy
   assert.equal(calls.length, 2)
 })
 
-test('falls back to dropping the reference image when AI optimization fails', async () => {
+test('stops retrying when LLM rewrite fails instead of dropping the reference image', async () => {
   const calls = []
-  const statuses = []
   let optimizeCalls = 0
-  const result = await generateWithPolicyRetry({
-    hasReference: true,
-    optimize: async () => {
-      optimizeCalls += 1
-      throw new Error('未配置文本模型')
-    },
-    onStatus: (message) => statuses.push(message),
-    generate: async (overrides, useReference) => {
-      calls.push({ overrides, useReference })
-      if (calls.length === 1) throw policyError()
-      return 'image'
-    },
-  })
-  assert.equal(result, 'image')
+  await assert.rejects(
+    () =>
+      generateWithPolicyRetry({
+        hasReference: true,
+        optimize: async () => {
+          optimizeCalls += 1
+          throw new Error('未配置文本模型')
+        },
+        generate: async (overrides, useReference) => {
+          calls.push({ overrides, useReference })
+          throw policyError()
+        },
+      }),
+    /AI 优化提示词失败（未配置文本模型），已停止重试/,
+  )
   assert.equal(optimizeCalls, 1)
-  assert.equal(calls.length, 2)
-  assert.equal(calls[1].overrides, undefined)
-  assert.equal(calls[1].useReference, false)
-  assert.deepEqual(statuses, ['AI 优化提示词失败，去掉参考图重试'])
+  assert.equal(calls.length, 1)
 })
 
 test('reports optimizer failure when no reference fallback is available', async () => {
@@ -201,7 +215,7 @@ test('reports optimizer failure when no reference fallback is available', async 
           throw policyError()
         },
       }),
-    /AI 优化提示词失败（未配置文本模型）.*仍失败/,
+    /AI 优化提示词失败（未配置文本模型），已停止重试/,
   )
 })
 
@@ -240,24 +254,77 @@ test('propagates abort and non-policy errors without retrying', async () => {
   assert.equal(generateCalls, 1)
 })
 
-test('reuses initial overrides without calling the optimizer again', async () => {
+test('initial overrides are a baseline and policy retry still calls the optimizer', async () => {
   let optimizeCalls = 0
+  const calls = []
+  const baseline = { ...FALLBACK_OVERRIDES, illustration: '外层校验已改写' }
+  const rewritten = { ...FALLBACK_OVERRIDES, illustration: '政策失败再改写' }
   await assert.rejects(
     () =>
       generateWithPolicyRetry({
         hasReference: false,
-        initialOverrides: FALLBACK_OVERRIDES,
+        initialOverrides: baseline,
         optimize: async () => {
           optimizeCalls += 1
-          return FALLBACK_OVERRIDES
+          return rewritten
         },
-        generate: async () => {
+        generate: async (overrides) => {
+          calls.push(overrides)
           throw policyError()
         },
       }),
     /AI 优化提示词.*仍失败/,
   )
-  assert.equal(optimizeCalls, 0)
+  assert.equal(optimizeCalls, 1)
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0], baseline)
+  assert.deepEqual(calls[1], rewritten)
+})
+
+test('retry mode prompt includes failure details and cleans forbidden terms from output', () => {
+  const messages = buildOptimizePromptMessages({
+    planRole: 'page',
+    sourceTitle: '原标题',
+    topic: '原主题',
+    illustration: '原画面',
+    styleNote: '原画风',
+    textLines: ['图上文字'],
+    purpose: 'retry',
+    failure: {
+      message: '缺少角色与道具',
+      missing: ['图上文字缺失'],
+      mismatched: ['错字'],
+      extra: ['水印'],
+      signature: ['某署名'],
+    },
+    forbiddenTerms: ['某标题'],
+    previousPrompt: '旧提示词包含某标题',
+  })
+  assert.match(messages.system, /重试改写助手/)
+  assert.ok(messages.user.includes('缺少角色与道具'))
+  assert.ok(messages.user.includes('图上文字缺失'))
+  assert.ok(messages.user.includes('错字'))
+  assert.ok(messages.user.includes('水印'))
+  assert.ok(messages.user.includes('某署名'))
+  assert.ok(messages.user.includes('旧提示词'))
+  assert.ok(!messages.user.includes('某标题'))
+  assert.ok(messages.maxTokens > 1_200)
+})
+
+test('retry limits and forbiddenTerms clean optimized fields', () => {
+  const long = '画'.repeat(700)
+  const parsed = parseOptimizedLinkPrompt(
+    JSON.stringify({
+      topic: '标题词 主题',
+      illustration: `${long} 标题词 #话题`,
+      styleNote: '画风 标题词',
+    }),
+    { limits: RETRY_PROMPT_LIMITS, forbiddenTerms: ['标题词'] },
+  )
+  assert.equal(parsed.topic, '主题')
+  assert.equal(Array.from(parsed.illustration).length, 600)
+  assert.ok(!parsed.illustration.includes('标题词'))
+  assert.equal(parsed.styleNote, '画风')
 })
 
 test('parses panel illustrations and keeps optional shape for legacy prompts', () => {
@@ -454,11 +521,23 @@ test('default prompt uses explicit style note and style consistency rule', () =>
     signature: '',
   }
   const prompt = buildLinkImagePrompt(source, plan, config, '标题', [], 'cover', false)
-  assert.match(prompt, /画风：干净的手绘插画/)
-  assert.match(prompt, /不要水彩晕染/)
+  assert.match(prompt, /画风：默认封面风格要求/)
+  assert.match(prompt, /参考图风格：暖米白纸底/)
+  assert.match(prompt, /禁止水彩晕染/)
   assert.match(prompt, /画风一致性：/)
   assert.ok(prompt.includes('封面底部不预留落款带或额外空白'))
   assert.ok(!prompt.includes('底部预留约 5% 落款带'))
+  const customPrompt = buildLinkImagePrompt(
+    source,
+    plan,
+    { ...config, styleNote: '复古水彩绘本风格' },
+    '标题',
+    [],
+    'cover',
+    false,
+  )
+  assert.ok(customPrompt.includes('用户画风补充'))
+  assert.ok(customPrompt.includes('复古水彩绘本风格'))
 })
 
 test('quote-card prompts render single-page and two-panel templates with shared footer', () => {
@@ -518,9 +597,10 @@ test('quote-card prompts render single-page and two-panel templates with shared 
   assert.ok(!singlePrompt.includes('全幅浅米黄旧纸底'))
   assert.ok(singlePrompt.includes('清晰端庄的毛笔楷书/行楷题字风格'))
   assert.ok(singlePrompt.includes('避免夸张飞白、枯笔、断笔、草书连笔、粘连和重影'))
-  assert.ok(singlePrompt.includes('标题字号以成图宽度约 5%-6.5% 为上限'))
-  assert.ok(singlePrompt.includes('单行不超过约 6.5%、两行不超过约 5.5%、三行不超过约 4.5%'))
-  assert.ok(singlePrompt.includes('标题字号不得低于成图宽度的约 4.5%'))
+  assert.ok(singlePrompt.includes('标题字号以成图宽度约 4%-5.5% 为上限'))
+  assert.ok(singlePrompt.includes('单行不超过约 5.5%、两行不超过约 4.5%、三行不超过约 3.5%'))
+  assert.ok(singlePrompt.includes('标题字号不得低于成图宽度的约 3.5%'))
+  assert.ok(!singlePrompt.includes('5%-6.5%'))
   assert.ok(!singlePrompt.includes('6%-7.5%'))
   assert.ok(!singlePrompt.includes('单行不超过约 7.5%'))
   assert.ok(!singlePrompt.includes('毛笔行书'))
@@ -617,12 +697,12 @@ test('quote-card prompts render single-page and two-panel templates with shared 
     sourceIndex: null,
     sourceUrl: '',
     illustration: '封面主视觉',
-    textLines: ['主标题', '副标题'],
+    textLines: ['主标题'],
     structure: {
       layout: '封面金句双格',
       panelCount: 2,
       panels: [
-        { position: '上格', content: '标题与小场景', textLineIndexes: [0, 1] },
+        { position: '上格', content: '标题与小场景', textLineIndexes: [0] },
         { position: '下格', content: '封面主视觉', textLineIndexes: [] },
       ],
       textPlacement: '上格标题+小场景，下格主视觉',
@@ -632,12 +712,17 @@ test('quote-card prompts render single-page and two-panel templates with shared 
   }
   const coverPrompt = buildLinkImagePrompt(source, coverPlan, config, '主标题', [], 'cover', false, undefined, 0)
   assert.ok(coverPrompt.includes('封面上下双格'))
-  assert.ok(coverPrompt.includes('「主标题」\n「副标题」'))
+  assert.ok(coverPrompt.includes('「主标题」'))
+  assert.ok(!coverPrompt.includes('副标题'))
+  assert.ok(!coverPrompt.includes('第 2 行副标题'))
   assert.ok(coverPrompt.includes('下格主视觉：封面主视觉'))
   assert.ok(coverPrompt.includes('最高优先级：标题文字必须完整清晰'))
   assert.ok(coverPrompt.includes('第一行标题顶端必须距整张画布顶部至少 12% 高度'))
   assert.ok(coverPrompt.includes('封面上下双格：上格第一行标题顶端距整张画布顶部至少 12% 高度'))
-  assert.ok(coverPrompt.includes('所有标题文字统一使用同一种墨黑色'))
+  assert.ok(coverPrompt.includes('主标题以浓墨黑为主，关键词或数字可用朱红/暖红强调'))
+  assert.ok(coverPrompt.includes('厚重醒目的毛笔书法/行楷题字风格'))
+  assert.ok(!coverPrompt.includes('副标题居中黑色粗体'))
+  assert.ok(!coverPrompt.includes('所有标题文字统一使用同一种墨黑色'))
   assert.ok(coverPrompt.includes('画面中不要出现列表编号'))
   assert.ok(!coverPrompt.includes('关键词可用暗红色'))
   assert.ok(!coverPrompt.includes('墨黑色为主、关键词暗红色'))
@@ -646,8 +731,9 @@ test('quote-card prompts render single-page and two-panel templates with shared 
   assert.ok(coverPrompt.includes('标题区与插画区使用同一种纸底颜色'))
   assert.ok(!coverPrompt.includes('纯白或极浅暖白干净背景'))
   assert.ok(!coverPrompt.includes('全幅浅米黄旧纸底'))
-  assert.ok(coverPrompt.includes('标题字号以画布宽度约 5%-6.5% 为上限'))
-  assert.ok(coverPrompt.includes('标题字号不得低于画布宽度的约 4.5%'))
+  assert.ok(coverPrompt.includes('标题字号以画布宽度约 4%-5.5% 为上限'))
+  assert.ok(coverPrompt.includes('标题字号不得低于画布宽度的约 3.5%'))
+  assert.ok(!coverPrompt.includes('5%-6.5%'))
   assert.ok(coverPrompt.includes('封面不显示落款或署名'))
   assert.ok(coverPrompt.includes('元素丰富度：每格画面至少包含'))
   assert.ok(coverPrompt.includes('封面主视觉：保留并重组原封面主题的 3-6 个核心主体'))
@@ -786,4 +872,47 @@ test('cover prompt keeps an episode-prefixed original title while content lines 
   const lines = ['第4集 | 500个生活冷知识第四集。', '500 Life Trivia · Volume IV']
   assert.deepEqual(drawableImageLines(lines, { preserveFirst: true }), lines)
   assert.deepEqual(drawableImageLines(lines, { preserveFirst: false }), ['500 Life Trivia · Volume IV'])
+})
+
+test('fallback cover prompt draws only the main title and never subtitle/extra lines', () => {
+  const source = {
+    platform: 'xhs',
+    url: 'https://xhslink.com/o/1',
+    resolvedUrl: 'https://www.xiaohongshu.com/explore/1',
+    contentId: '1',
+    title: '原标题',
+    author: '作者',
+    authorId: '',
+    publishedAt: '',
+    stats: { likes: null, collects: null, comments: null, shares: null },
+    tags: [],
+    caption: '',
+    imageUrls: [],
+    coverUrl: '',
+    videoUrl: '',
+  }
+  const config = {
+    styleNote: '',
+    useReference: false,
+    coverUseReference: true,
+    size: '1080x1440',
+    signature: '@测试',
+  }
+  const plan = {
+    index: 0,
+    role: 'cover',
+    sourceIndex: null,
+    sourceUrl: '',
+    illustration: '封面主视觉',
+    textLines: ['主标题', '旧副标题', '第一期'],
+    structure: { layout: '封面自由构图（不锁定原图分格）', panelCount: 1, panels: [], textPlacement: '' },
+    imageId: null,
+    status: 'idle',
+  }
+  const prompt = buildLinkImagePrompt(source, plan, config, '主标题', [], 'cover', false, undefined, 0)
+  assert.ok(prompt.includes('「主标题」'))
+  assert.ok(!prompt.includes('旧副标题'))
+  assert.ok(!prompt.includes('第一期'))
+  assert.ok(!prompt.includes('副标题'))
+  assert.ok(prompt.includes('只绘制上面列出的主标题'))
 })

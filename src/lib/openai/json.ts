@@ -2,6 +2,7 @@
 
 import { AppError, messageOf } from '../errors.ts'
 import { type ChatRequest, type ChatResult, chatText, type OpenAIEndpoint, type StreamOptions } from './index.ts'
+import { parseChatJsonContent } from './jsonContent.ts'
 import { jsonAttemptPlans } from './jsonRetry.ts'
 
 export interface ChatJsonProgress {
@@ -116,36 +117,25 @@ export async function chatJson<T>(
     )
     last = result
 
-    const content = result.content.trim()
-    if (content) {
-      try {
-        return {
-          data: options.parse(content),
-          raw: content,
-          reasoning: result.reasoning,
-          usage: result.usage,
-          finishReason: result.finishReason,
-          attempts,
-        }
-      } catch (error) {
-        lastParseError = error
+    const parsed = parseChatJsonContent(result, options.parse)
+    if (parsed.ok) {
+      return {
+        data: parsed.data,
+        raw: parsed.raw,
+        reasoning: result.reasoning,
+        usage: result.usage,
+        finishReason: result.finishReason,
+        attempts,
       }
     }
-
-    // 正文为空或不可解析时，尝试从 reasoning_content 里捞 JSON。
-    if (result.reasoning.trim()) {
-      try {
-        return {
-          data: options.parse(result.reasoning),
-          raw: result.reasoning,
-          reasoning: result.reasoning,
-          usage: result.usage,
-          finishReason: result.finishReason,
-          attempts,
-        }
-      } catch {
-        // 继续按预算阶梯重试。
-      }
+    if (parsed.truncated) {
+      lastParseError = new AppError({
+        kind: 'validation',
+        message: '模型输出被截断（finish=length），没有返回完整 JSON',
+        detail: result.content.slice(0, 300),
+      })
+    } else if (parsed.error) {
+      lastParseError = parsed.error
     }
   }
 

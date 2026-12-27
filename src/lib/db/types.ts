@@ -66,3 +66,11 @@ export interface NailImageRecord {
   width?: number
   height?: number
 }
+
+/** 美甲款式历史账本：记录已用配方指纹，项目删除后仍保留防重。 */
+export interface NailRecipeHistoryRecord {
+  code: string
+  batchId: string
+  projectId: string
+  createdAt: number
+}

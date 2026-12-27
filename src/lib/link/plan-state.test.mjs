@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { isPlanComplete, resetPlanOutputs, selectPlanImageRecords } from './plan-state.ts'
+import { isPlanComplete, resetPlanOutputs, resetPlanOutputsForRole, selectPlanImageRecords } from './plan-state.ts'
 
 function plan(overrides = {}) {
   return {
@@ -84,4 +84,21 @@ test('resetPlanOutputs clears failure reason and stopped flag for fresh retries'
   ])
   assert.equal(reset.error, null)
   assert.equal(reset.stopped, false)
+})
+
+test('resetPlanOutputsForRole only resets the cover plan and keeps page outputs', () => {
+  const plans = [
+    plan({ index: 0, role: 'cover', status: 'sample', imageId: 'cover-image', error: 'old' }),
+    plan({ index: 1, role: 'page', status: 'done', imageId: 'page-image', error: null }),
+  ]
+  const reset = resetPlanOutputsForRole(plans, 'cover')
+  assert.deepEqual(
+    reset.map((item) => [item.index, item.status, item.imageId]),
+    [
+      [0, 'idle', null],
+      [1, 'done', 'page-image'],
+    ],
+  )
+  assert.equal(reset[0]?.error, null)
+  assert.equal(reset[1]?.error, null)
 })

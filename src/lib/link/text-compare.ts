@@ -7,6 +7,13 @@ export interface TextVerifyResult {
   mismatched: Array<{ expected: string; actual: string }>
 }
 
+/** 模型报告的字形问题：笔画残缺、粘连或写成形近字时，即使能读通也按错字处理。 */
+export interface GlyphIssue {
+  char: string
+  line?: string
+  detail?: string
+}
+
 function normalize(value: string): string {
   return value.replace(/[\s.,!?;:'"()[\]{}<>《》〈〉【】（）「」『』·…—\-—，。！？、；：""'']/g, '').toLowerCase()
 }
@@ -24,6 +31,7 @@ export function compareLines(
   expectedLines: string[],
   actualLines: string[],
   allowedLines: string[] = [],
+  glyphIssues: GlyphIssue[] = [],
 ): TextVerifyResult {
   const expected = expectedLines.map((line) => line.trim()).filter(Boolean)
   const actual = actualLines.map((line) => line.trim()).filter(Boolean)
@@ -55,6 +63,18 @@ export function compareLines(
       usedExtra.add(candidate)
       mismatched.push({ expected: line, actual: extra[candidate] ?? '' })
     }
+  }
+  for (const issue of glyphIssues) {
+    const char = issue.char.trim()
+    if (!char) continue
+    const key = normalize(char)
+    if (!key) continue
+    const expectedLine =
+      expected.find((line) => normalize(line).includes(key)) ?? issue.line?.trim() ?? expected[0] ?? ''
+    const detail = issue.detail?.trim().slice(0, 120) ?? ''
+    const actual = detail ? `${char}（${detail}）` : `${char}（字形错误）`
+    if (mismatched.some((item) => item.expected === expectedLine && item.actual === actual)) continue
+    mismatched.push({ expected: expectedLine, actual })
   }
 
   return {

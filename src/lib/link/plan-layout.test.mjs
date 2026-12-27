@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  applyAllDeliverySelection,
   coverPlanOf,
   isDeliverySelected,
   layoutCardPlans,
@@ -158,4 +159,29 @@ test('delivery selection defaults on and cover is always included', () => {
   assert.equal(isDeliverySelected(unset), true)
   assert.equal(isDeliverySelected(selected), true)
   assert.equal(isDeliverySelected(unchecked), false)
+})
+
+test('select all content cards in output order with cap and clear only pages', () => {
+  const plans = [
+    { index: 0, role: 'cover', deliverySelected: false },
+    { index: 2, role: 'page', deliverySelected: false },
+    { index: 1, role: 'page', deliverySelected: false },
+    { index: 3, role: 'page', deliverySelected: true },
+  ]
+  const selected = applyAllDeliverySelection(plans, true, 2)
+  assert.deepEqual(
+    selected.map((plan) => plan.index),
+    [0, 2, 1, 3],
+  )
+  assert.deepEqual(
+    selected.map((plan) => isDeliverySelected(plan)),
+    [true, true, true, false],
+  )
+  assert.equal(selected[0]?.deliverySelected, false)
+  const cleared = applyAllDeliverySelection(selected, false, 2)
+  assert.deepEqual(
+    cleared.map((plan) => isDeliverySelected(plan)),
+    [true, false, false, false],
+  )
+  assert.equal(cleared[0]?.deliverySelected, false)
 })

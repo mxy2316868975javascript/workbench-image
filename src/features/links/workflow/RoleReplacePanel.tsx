@@ -3,6 +3,8 @@ import { useImageViewer } from '@/components/image-viewer'
 import { Badge, Button } from '@/components/ui'
 import { seedBuiltinCharacters } from '@/features/characters/seed'
 import { type CharacterCard, getCharacterImage, listCharacters } from '@/lib/characters'
+import { isDeliverySelected } from '@/lib/link/plan-layout'
+import { XHS_PUBLISH_SPEC } from '@/lib/link/publish-spec'
 import { DEFAULT_ROLE_REPLACE_PROMPT } from '@/lib/link/role-replace-prompt'
 import type { LinkDraft, RoleReplaceConfig } from '@/lib/link/types'
 import { LinkImageGrid, type LinkImageItem } from '../components/LinkImageGrid'
@@ -74,13 +76,20 @@ export function RoleReplacePanel({
     ]
     void (async () => {
       const list: ReferenceImage[] = []
-      for (const [index, imageId] of imageIds.entries()) {
+      let referenceIndex = 0
+      for (const imageId of imageIds) {
         try {
           const record = await getCharacterImage(imageId)
           if (!record) continue
           const url = URL.createObjectURL(record.blob)
           urls.push(url)
-          list.push({ id: imageId, url, label: imageId === card.coverImageId ? '封面' : `参考 ${index}` })
+          const isCover = imageId === card.coverImageId
+          let label = '封面'
+          if (!isCover) {
+            referenceIndex += 1
+            label = `参考 ${referenceIndex}`
+          }
+          list.push({ id: imageId, url, label })
         } catch {
           /* 单张参考图读取失败时跳过 */
         }
@@ -103,6 +112,12 @@ export function RoleReplacePanel({
   const total = draft.source?.imageUrls.length ?? 0
   const done = draft.imagePlan.filter((plan) => plan.status === 'done').length
   const failed = draft.imagePlan.filter((plan) => plan.status === 'error')
+  const plannedCount = draft.imagePlan.length || total
+  const overDeliverableLimit = plannedCount > XHS_PUBLISH_SPEC.imageMax
+  const deliverableCount =
+    draft.imagePlan.length > 0
+      ? draft.imagePlan.filter(isDeliverySelected).length
+      : Math.min(total, XHS_PUBLISH_SPEC.imageMax)
   const promptValue = config.prompt || DEFAULT_ROLE_REPLACE_PROMPT
 
   const resultItems = useMemo<LinkImageItem[]>(
@@ -264,9 +279,16 @@ export function RoleReplacePanel({
               {draft.imagePlan.length > 0 ? (
                 <span className="text-[11px] text-ink-3">
                   {done}/{draft.imagePlan.length} 张完成
+                  {overDeliverableLimit ? ` · ${deliverableCount} 张参与交付` : ''}
                 </span>
               ) : null}
             </div>
+            {overDeliverableLimit ? (
+              <p className="text-[11px] leading-5 text-warn">
+                原帖共 {plannedCount} 张，小红书单篇最多 {XHS_PUBLISH_SPEC.imageMax} 张，仅前{' '}
+                {XHS_PUBLISH_SPEC.imageMax} 张参与交付与导出。
+              </p>
+            ) : null}
             <div className="flex flex-wrap gap-1.5">
               <Button
                 size="sm"

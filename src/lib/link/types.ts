@@ -1,5 +1,6 @@
 /** 链接拆解的数据契约：服务端只返回标准化数据，客户端负责展示、分析和预览复制。 */
 import type { ParsedNoteContent } from '../noteContent.ts'
+import type { CoverSpec } from './cover-spec.ts'
 import type { TextVerifyResult } from './text-compare.ts'
 
 export type LinkPlatform = 'xhs' | 'douyin'
@@ -165,7 +166,7 @@ export interface LinkImagePlan {
   stopped?: boolean
 }
 
-export type LinkCoverLineRole = 'title' | 'subtitle' | 'series' | 'badge' | 'other'
+export type LinkCoverLineRole = 'title' | 'series' | 'badge' | 'other'
 
 /** 封面实际绘制的一行文字；顺序就是从上到下的版式顺序。 */
 export interface LinkCoverLine {
@@ -242,6 +243,10 @@ export interface LinkDraft {
   contentLayout?: LinkContentLayout
   /** 封面生图提示词版本；升级后仅让旧封面样图失效并按需重置封面计划 */
   coverPromptRevision?: string
+  /** 通用封面拆解规格：有原图时提取的版式/文字/人物/元素/画风清单，封面按它重绘 */
+  coverSpec?: CoverSpec | null
+  /** 封面人物随机种子；同 seed 复现同一组新人，换 seed 整组重排 */
+  coverCastSeed?: number
   /** 计划格式版本：1=旧版一原图一页，2=旧版上下双格事实卡，3=旧版金句卡，4=清洗后一格一标题金句卡 */
   planVersion?: number
   /** 逐图生成计划，按输出槽位排序，封面固定 index 0 */

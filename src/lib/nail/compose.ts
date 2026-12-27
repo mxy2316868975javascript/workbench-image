@@ -10,13 +10,19 @@ import {
   NAIL_CARD_COLORS,
   type NailCardRect,
 } from './layout.ts'
-import { nailLengthLabel, nailShapeLabel, nailSizeSystemLabel } from './presets.ts'
+import { nailLengthEnLabel, nailShapeEnLabel, nailSizeSystemEnLabel } from './presets.ts'
 import type { NailDraft, NailSlot } from './types.ts'
 
-export type NailCompositeSlot = 'size-guide' | 'apply-guide' | 'brand-card' | 'spec-card'
+export type NailCompositeSlot = 'size-guide' | 'apply-guide' | 'whats-included' | 'brand-card' | 'spec-card'
 
 export function isNailCompositeSlot(slot: NailSlot): slot is NailCompositeSlot {
-  return slot === 'size-guide' || slot === 'apply-guide' || slot === 'brand-card' || slot === 'spec-card'
+  return (
+    slot === 'size-guide' ||
+    slot === 'apply-guide' ||
+    slot === 'whats-included' ||
+    slot === 'brand-card' ||
+    slot === 'spec-card'
+  )
 }
 
 const FONT_FAMILY = '"Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
@@ -208,19 +214,11 @@ export function parseNailSizes(value: string): string[] {
     .slice(0, 5)
 }
 
-function fingerLabels(language: NailDraft['language']): string[] {
-  return language === 'zh' ? ['拇指', '食指', '中指', '无名指', '小指'] : ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']
+export function fingerLabels(): string[] {
+  return ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']
 }
 
-function applySteps(language: NailDraft['language']): Array<{ title: string; body: string }> {
-  if (language === 'zh') {
-    return [
-      { title: '清洁指甲', body: '洗手并擦干，推起死皮，去除油脂和水分。' },
-      { title: '选择尺码', body: '按五指宽度匹配甲片，宁大勿小，必要时轻微打磨边缘。' },
-      { title: '粘贴固定', body: '背胶款撕开保护膜，果冻胶款贴在甲面，从指根向指尖按压 10-15 秒。' },
-      { title: '完成与卸除', body: '避免立刻碰水，卸除时用温水浸软后轻轻取下，不要硬掰。' },
-    ]
-  }
+export function applySteps(): Array<{ title: string; body: string }> {
   return [
     { title: 'Clean & dry', body: 'Wash hands, push back cuticles, and remove oil and moisture.' },
     {
@@ -273,43 +271,64 @@ function drawCardFooter(ctx: CanvasRenderingContext2D, width: number, footer: Na
   })
 }
 
-function sizeGuideText(draft: NailDraft): {
+export function sizeGuideText(draft: NailDraft): {
   title: string
   subtitle: string
   meta: Array<{ label: string; value: string }>
   rows: Array<{ label: string; value: string }>
   footer: string
 } {
-  const zh = draft.language === 'zh'
   const parsed = parseNailSizes(draft.spec.sizes)
   return {
-    title: zh ? '尺寸与甲型指南' : 'SIZE & SHAPE GUIDE',
-    subtitle:
-      [draft.brand, draft.sku].filter(Boolean).join(' · ') ||
-      (zh ? '穿戴甲尺寸参考' : 'Press-on nail sizing reference'),
+    title: 'SIZE & SHAPE GUIDE',
+    subtitle: [draft.brand, draft.sku].filter(Boolean).join(' · ') || 'Press-on nail sizing reference',
     meta: [
-      { label: zh ? '甲型' : 'SHAPE', value: nailShapeLabel(draft.spec.shape) },
-      { label: zh ? '长度' : 'LENGTH', value: nailLengthLabel(draft.spec.length) },
-      { label: zh ? '尺码' : 'SIZE', value: nailSizeSystemLabel(draft.spec.sizeSystem) },
+      { label: 'SHAPE', value: nailShapeEnLabel(draft.spec.shape) },
+      { label: 'LENGTH', value: nailLengthEnLabel(draft.spec.length) },
+      { label: 'SIZE', value: nailSizeSystemEnLabel(draft.spec.sizeSystem) },
     ],
-    rows: fingerLabels(draft.language).map((label, index) => ({
+    rows: fingerLabels().map((label, index) => ({
       label,
       value: parsed[index] ?? '—',
     })),
-    footer: zh
-      ? '测量指甲最宽处，对照五指宽度选择尺码。'
-      : 'Measure the widest part of each nail and match the five sizes.',
+    footer: 'Measure the widest part of each nail and match the five sizes.',
   }
 }
 
-function drawSizeGuide(
+export interface NailInfoCardText {
+  title: string
+  subtitle: string
+  meta: Array<{ label: string; value: string }>
+  rows: Array<{ label: string; value: string }>
+  footer: string
+}
+
+export function whatsIncludedText(draft: NailDraft): NailInfoCardText {
+  return {
+    title: "WHAT'S INCLUDED",
+    subtitle: [draft.brand, draft.sku].filter(Boolean).join(' · ') || 'Your complete press-on nail kit',
+    meta: [
+      { label: 'KIT', value: '5 items' },
+      { label: 'NAILS', value: '10 pcs' },
+    ],
+    rows: [
+      { label: 'Press-on nails', value: '10 pcs' },
+      { label: 'Adhesive tabs', value: '24 pcs' },
+      { label: 'Mini nail file', value: '1 pc' },
+      { label: 'Cuticle stick', value: '1 pc' },
+      { label: 'Storage box', value: '1 pc' },
+    ],
+    footer: 'Everything you need for a salon-quality manicure at home.',
+  }
+}
+
+function drawInfoCard(
   ctx: CanvasRenderingContext2D,
-  draft: NailDraft,
   width: number,
   height: number,
   image: HTMLImageElement | null,
+  content: NailInfoCardText,
 ): void {
-  const content = sizeGuideText(draft)
   const layout = buildNailSizeGuideLayout({
     width,
     height,
@@ -363,15 +382,34 @@ function drawSizeGuide(
   drawCardFooter(ctx, width, layout.footer, layout.footerText)
 }
 
-function drawApplyGuide(ctx: CanvasRenderingContext2D, draft: NailDraft, width: number, height: number): void {
-  const zh = draft.language === 'zh'
+function drawSizeGuide(
+  ctx: CanvasRenderingContext2D,
+  draft: NailDraft,
+  width: number,
+  height: number,
+  image: HTMLImageElement | null,
+): void {
+  drawInfoCard(ctx, width, height, image, sizeGuideText(draft))
+}
+
+function drawWhatsIncluded(
+  ctx: CanvasRenderingContext2D,
+  draft: NailDraft,
+  width: number,
+  height: number,
+  image: HTMLImageElement | null,
+): void {
+  drawInfoCard(ctx, width, height, image, whatsIncludedText(draft))
+}
+
+function drawApplyGuide(ctx: CanvasRenderingContext2D, _draft: NailDraft, width: number, height: number): void {
   const layout = buildNailApplyGuideLayout({
     width,
     height,
-    title: zh ? '穿戴甲粘贴步骤' : 'HOW TO APPLY',
-    subtitle: zh ? '简单 4 步，牢固又自然' : '4 easy steps for a secure, natural fit',
-    steps: applySteps(draft.language),
-    footer: zh ? '小贴士：首次佩戴建议先用果冻胶测试贴合度。' : 'Tip: use adhesive tabs first to test the fit.',
+    title: 'HOW TO APPLY',
+    subtitle: '4 easy steps for a secure, natural fit',
+    steps: applySteps(),
+    footer: 'Tip: use adhesive tabs first to test the fit.',
   })
   drawCardHeader(ctx, layout)
   for (const step of layout.steps) {
@@ -416,18 +454,17 @@ function drawApplyGuide(ctx: CanvasRenderingContext2D, draft: NailDraft, width: 
   drawCardFooter(ctx, width, layout.footer, layout.footerText)
 }
 
-function draftSpecRows(draft: NailDraft): Array<{ label: string; value: string }> {
-  const zh = draft.language === 'zh'
+export function draftSpecRows(draft: NailDraft): Array<{ label: string; value: string }> {
   const rows = [
-    { label: zh ? '甲型' : 'Shape', value: nailShapeLabel(draft.spec.shape) },
-    { label: zh ? '长度' : 'Length', value: nailLengthLabel(draft.spec.length) },
+    { label: 'Shape', value: nailShapeEnLabel(draft.spec.shape) },
+    { label: 'Length', value: nailLengthEnLabel(draft.spec.length) },
     {
-      label: zh ? '尺码' : 'Size',
-      value: `${nailSizeSystemLabel(draft.spec.sizeSystem)}${draft.spec.sizes.trim() ? ` · ${draft.spec.sizes.trim()}` : ''}`,
+      label: 'Size',
+      value: `${nailSizeSystemEnLabel(draft.spec.sizeSystem)}${draft.spec.sizes.trim() ? ` · ${draft.spec.sizes.trim()}` : ''}`,
     },
-    { label: zh ? '配色' : 'Palette', value: draft.spec.palette.trim() || '—' },
-    { label: zh ? '风格' : 'Style', value: draft.spec.style.trim() || '—' },
-    { label: zh ? '装饰' : 'Decor', value: draft.spec.decorations.trim() || '—' },
+    { label: 'Palette', value: draft.spec.palette.trim() || '—' },
+    { label: 'Style', value: draft.spec.style.trim() || '—' },
+    { label: 'Decor', value: draft.spec.decorations.trim() || '—' },
   ]
   return rows.map((row) => ({ label: row.label, value: row.value || '—' }))
 }
@@ -439,18 +476,15 @@ function drawSpecCard(
   height: number,
   image: HTMLImageElement | null,
 ): void {
-  const zh = draft.language === 'zh'
   const notes = [draft.spec.notes.trim(), draft.designPrompt.trim()].filter(Boolean).join('\n')
   const layout = buildNailSpecCardLayout({
     width,
     height,
-    title: zh ? '定制穿戴甲规格' : 'CUSTOM NAIL SPEC',
-    subtitle:
-      [draft.brand, draft.sku].filter(Boolean).join(' · ') ||
-      (zh ? '制作前确认款式与尺码' : 'Confirm design and sizing before production'),
+    title: 'CUSTOM NAIL SPEC',
+    subtitle: [draft.brand, draft.sku].filter(Boolean).join(' · ') || 'Confirm design and sizing before production',
     rows: draftSpecRows(draft),
-    notes: notes || (zh ? '无附加说明' : 'No extra notes'),
-    footer: zh ? '请确认以上信息后再开始制作。' : 'Please confirm these details before production.',
+    notes: notes || 'No extra notes',
+    footer: 'Please confirm these details before production.',
   })
   drawCardHeader(ctx, layout)
   drawImageContain(ctx, image, layout.product, Math.round(width * 0.025))
@@ -475,18 +509,12 @@ function drawSpecCard(
 
   const notesRadius = Math.round(width * 0.015)
   fillRoundRect(ctx, layout.notes, NAIL_CARD_COLORS.accentSoft, notesRadius)
-  drawText(
-    ctx,
-    zh ? '款式说明' : 'NOTES',
-    layout.notes.x + layout.notes.height * 0.22,
-    layout.notes.y + layout.notes.height * 0.32,
-    {
-      size: Math.round(width * 0.015),
-      color: NAIL_CARD_COLORS.muted,
-      weight: 600,
-      maxWidth: layout.notes.width - layout.notes.height * 0.44,
-    },
-  )
+  drawText(ctx, 'NOTES', layout.notes.x + layout.notes.height * 0.22, layout.notes.y + layout.notes.height * 0.32, {
+    size: Math.round(width * 0.015),
+    color: NAIL_CARD_COLORS.muted,
+    weight: 600,
+    maxWidth: layout.notes.width - layout.notes.height * 0.44,
+  })
   drawWrappedText(
     ctx,
     layout.notesText,
@@ -514,17 +542,12 @@ function drawBrandCard(
   height: number,
   image: HTMLImageElement | null,
 ): void {
-  const zh = draft.language === 'zh'
   const layout = buildNailBrandCardLayout({
     width,
     height,
     brand: draft.brand.trim() || draft.name.trim() || 'PRESS-ON NAILS',
-    tagline: draft.sku.trim()
-      ? `${zh ? '款号' : 'SKU'} ${draft.sku.trim()}`
-      : zh
-        ? '手工穿戴甲'
-        : 'Handmade press-on nails',
-    footer: zh ? '感谢选择，愿每一次佩戴都开心。' : 'Thank you for choosing handmade press-on nails.',
+    tagline: draft.sku.trim() ? `SKU ${draft.sku.trim()}` : 'Handmade press-on nails',
+    footer: 'Thank you for choosing handmade press-on nails.',
   })
   drawText(
     ctx,
@@ -581,6 +604,9 @@ export async function composeNailCard(input: {
       break
     case 'apply-guide':
       drawApplyGuide(ctx, input.draft, width, height)
+      break
+    case 'whats-included':
+      drawWhatsIncluded(ctx, input.draft, width, height, image)
       break
     case 'brand-card':
       drawBrandCard(ctx, input.draft, width, height, image)

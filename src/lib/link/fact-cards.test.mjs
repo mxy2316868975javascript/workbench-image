@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { collectFactCandidates, parseFactCards, wrapFactLines } from './fact-cards.ts'
+import { collectFactCandidates, limitFactCandidates, parseFactCards, wrapFactLines } from './fact-cards.ts'
 
 function noteContent(overrides = {}) {
   return {
@@ -807,4 +807,21 @@ test('allows more than 34 facts and leaves delivery selection to the user', () =
   assert.equal(cards[0]?.structure.layout, '金句整页')
   assert.ok(cards.some((card, index) => index > 0 && index < cards.length - 1 && card.structure.layout === '金句整页'))
   assert.equal(cards.flatMap((card) => card.textLines).length, facts.flatMap((fact) => fact.lines).length)
+})
+
+test('limits huge infographic fact candidates while keeping every source image represented', () => {
+  const all = Array.from({ length: 120 }, (_, index) => ({
+    id: `fact-${index + 1}`,
+    text: `第${index + 1}条事实`,
+    lines: [`第${index + 1}条事实`],
+    sourceImageIndexes: [index % 12],
+    sourceSegmentIds: [],
+  }))
+  const limited = limitFactCandidates(all)
+  assert.equal(limited.length, 32)
+  assert.deepEqual(
+    limited.map((fact) => fact.id),
+    Array.from({ length: 32 }, (_, index) => `fact-${index + 1}`),
+  )
+  assert.equal(new Set(limited.map((fact) => fact.sourceImageIndexes[0])).size, 12)
 })

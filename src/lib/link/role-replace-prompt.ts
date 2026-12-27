@@ -1,4 +1,5 @@
 /** 角色替换纯逻辑：默认提示词、计划构建和请求尺寸，不依赖生图客户端。 */
+import { xhsContentCardMax } from './publish-spec.ts'
 import { DEFAULT_ROLE_REPLACE_CONFIG, type LinkImagePlan, type LinkSource, type RoleReplaceConfig } from './types.ts'
 
 export const DEFAULT_ROLE_REPLACE_PROMPT = `你是一名图片编辑。请把第 1 张参考图（原帖底图）里的人物替换成第 2 张起参考图中的角色 IP，其余内容保持原样。
@@ -28,8 +29,9 @@ export function buildRoleReplacePrompt(input: {
   ].join('\n')
 }
 
-/** 原帖每张图生成一个替换计划：第一张作封面，其余作内容页。 */
-export function buildRoleReplacePlans(source: LinkSource): LinkImagePlan[] {
+/** 原帖每张图生成一个替换计划：第一张作封面，其余作内容页；按是否开启收尾图限制交付上限。 */
+export function buildRoleReplacePlans(source: LinkSource, appendOutro = false): LinkImagePlan[] {
+  const maxImages = 1 + xhsContentCardMax(appendOutro)
   return source.imageUrls.map((url, index) => ({
     index,
     role: index === 0 ? 'cover' : 'page',
@@ -37,7 +39,7 @@ export function buildRoleReplacePlans(source: LinkSource): LinkImagePlan[] {
     sourceUrl: url,
     illustration: '',
     textLines: [],
-    deliverySelected: true,
+    deliverySelected: index < maxImages,
     imageId: null,
     status: 'idle',
   }))

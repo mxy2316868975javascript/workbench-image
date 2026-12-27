@@ -1,12 +1,11 @@
 /** 用视觉模型读取穿戴甲设计图，提取可编辑的款式规格和标题建议。 */
 
-import { ENDPOINTS, isEndpointConfigured } from '../endpoints.ts'
 import { AppError } from '../errors.ts'
 import type { ChatContentPart } from '../openai'
 import { extractJson } from '../openai/extract-json.ts'
-import { chatJson } from '../openai/json.ts'
+import { syncNailPlans } from './plan.ts'
 import { NAIL_LENGTHS, NAIL_SHAPES } from './presets.ts'
-import type { NailSpec } from './types.ts'
+import type { NailCopy, NailDraft, NailSpec } from './types.ts'
 
 export interface NailAnalysis {
   shape: string
@@ -15,30 +14,34 @@ export interface NailAnalysis {
   style: string
   decorations: string
   notes: string
+  designPrompt: string
   title: string
+  description: string
   tags: string[]
 }
 
 const SHAPE_VALUES = new Set(NAIL_SHAPES.map((item) => item.value))
 const LENGTH_VALUES = new Set(NAIL_LENGTHS.map((item) => item.value))
 
-const ANALYSIS_SYSTEM_PROMPT = `你是穿戴甲款式分析助手。用户会给你 1-3 张穿戴甲设计图或商品图，请只描述图片中可见的信息，不要猜品牌、IP 或价格。
-只输出 JSON：
+const ANALYSIS_SYSTEM_PROMPT = `You are a press-on nail design analyst. The user provides 1-3 press-on nail design or product images. Describe only what is visible; do not guess brands, IP or prices.
+Every field value MUST be in English. Return ONLY one JSON object:
 {
   "shape": "square|squoval|oval|almond|coffin|stiletto",
   "length": "short|medium|long|extra-long",
-  "palette": "主要颜色，用简短中文或英文描述",
-  "style": "风格标签，如法式/猫眼/渐变/复古等",
-  "decorations": "可见的装饰，如钻饰/珍珠/金属线/立体花等",
-  "notes": "一句话款式摘要，方便后续生图",
-  "title": "一条不超过 60 个字符的英文商品标题",
-  "tags": ["3-6 个英文或中文标签，不要带 #"]
+  "palette": "main colors in English, with color names and hex codes when clear",
+  "style": "English style and finish tags, e.g. French, cat-eye, ombre, retro",
+  "decorations": "visible decorations in English, e.g. rhinestones, pearls, metal lines, 3D charms",
+  "notes": "one English sentence summarizing the design",
+  "designPrompt": "2-3 detailed English sentences covering base colors, finish, technique, motif, decorations with placement, and focal fingers",
+  "title": "an English product title under 60 characters",
+  "description": "2-3 English sentences about the look, finish and wear occasions",
+  "tags": ["3-6 lowercase English tags without #"]
 }
-规则：
-- 看不清的字段填空字符串；不要编造。
-- shape/length 只能从给定枚举里选一个；无法判断时填 "almond" 和 "medium"。
-- title 只基于可见颜色、工艺和场景，不写品牌、不写虚假材质、不写 "best" 等夸张词。
-- tags 去重，去掉开头的 #。`
+Rules:
+- If a field is not visible, use an empty string; do not invent.
+- shape/length must be one value from the allowed enums; use "almond" and "medium" when unclear.
+- Base title, description and tags only on visible colors, technique and scene. No brands, false materials, prices or exaggerated words such as "best".
+- Deduplicate tags and remove leading #.`
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
@@ -76,7 +79,9 @@ export function parseNailAnalysis(raw: string): NailAnalysis {
     style: readString(record.style, 120),
     decorations: readString(record.decorations, 160),
     notes: readString(record.notes, 300),
+    designPrompt: readString(record.designPrompt, 600),
     title: readString(record.title, 120),
+    description: readString(record.description, 600),
     tags: parseTags(record.tags),
   }
 }
@@ -93,11 +98,72 @@ export function applyNailAnalysis(spec: NailSpec, analysis: NailAnalysis): NailS
   }
 }
 
+export interface NailAnalysisSnapshot {
+  id: string
+  mode: NailDraft['mode']
+  designImageIds: string[]
+  spec: NailSpec
+}
+
+const SPEC_KEYS: Array<keyof NailSpec> = [
+  'shape',
+  'length',
+  'sizeSystem',
+  'sizes',
+  'palette',
+  'style',
+  'decorations',
+  'notes',
+]
+
+export function analysisSnapshot(draft: NailDraft): NailAnalysisSnapshot {
+  return {
+    id: draft.id,
+    mode: draft.mode,
+    designImageIds: [...draft.designImageIds],
+    spec: { ...draft.spec },
+  }
+}
+
+export function sameAnalysisSnapshot(left: NailAnalysisSnapshot, right: NailAnalysisSnapshot): boolean {
+  return (
+    left.id === right.id &&
+    left.mode === right.mode &&
+    left.designImageIds.length === right.designImageIds.length &&
+    left.designImageIds.every((id, index) => id === right.designImageIds[index]) &&
+    SPEC_KEYS.every((key) => left.spec[key] === right.spec[key])
+  )
+}
+
+/** 只有设计图、模式和规格都没变时才应用旧分析结果，避免覆盖请求期间的新编辑。 */
+export function applyNailAnalysisIfCurrent(
+  draft: NailDraft,
+  snapshot: NailAnalysisSnapshot,
+  analysis: NailAnalysis,
+): NailDraft | null {
+  if (!sameAnalysisSnapshot(analysisSnapshot(draft), snapshot)) return null
+  const spec = applyNailAnalysis(draft.spec, analysis)
+  const copy: NailCopy = {
+    ...draft.copy,
+    title: draft.copy.title.trim() || analysis.title,
+    description: draft.copy.description.trim() || analysis.description,
+    tags: draft.copy.tags.length > 0 ? draft.copy.tags : analysis.tags,
+  }
+  return syncNailPlans({
+    ...draft,
+    spec,
+    copy,
+    designPrompt: draft.designPrompt.trim() || analysis.designPrompt || analysis.notes,
+    updatedAt: new Date().toISOString(),
+  })
+}
+
 export async function analyzeNailDesign(input: {
   images: string[]
   notes?: string
   signal?: AbortSignal
 }): Promise<NailAnalysis> {
+  const { ENDPOINTS, isEndpointConfigured } = await import('../endpoints.ts')
   if (!isEndpointConfigured(ENDPOINTS.text)) {
     throw new AppError({ kind: 'validation', message: '未配置文本模型，无法读取款式' })
   }
@@ -105,10 +171,14 @@ export async function analyzeNailDesign(input: {
   if (images.length === 0) {
     throw new AppError({ kind: 'validation', message: '请先上传至少一张设计图' })
   }
+  const { chatJson } = await import('../openai/json.ts')
   const content: ChatContentPart[] = [
     {
       type: 'text',
-      text: [`用户备注：${input.notes?.trim() || '无'}`, '请分析下面的穿戴甲设计图，并输出指定 JSON。'].join('\n'),
+      text: [
+        `User notes: ${input.notes?.trim() || 'none'}`,
+        'Analyze the press-on nail design images below and output the requested JSON in English.',
+      ].join('\n'),
     },
     ...images.map((url) => ({
       type: 'image_url' as const,
@@ -132,7 +202,7 @@ export async function analyzeNailDesign(input: {
       baseMaxTokens: 1_500,
       maxMaxTokens: 3_000,
       retryPrompt:
-        '上次输出无法解析。请只输出一个 JSON 对象，包含 shape、length、palette、style、decorations、notes、title、tags 字段；不要 Markdown 代码块或解释。',
+        'The previous output could not be parsed. Return ONLY a JSON object with shape, length, palette, style, decorations, notes, designPrompt, title, description and tags in English; no markdown fences or commentary.',
       signal: input.signal,
       connectTimeoutMs: 60_000,
       idleTimeoutMs: 180_000,

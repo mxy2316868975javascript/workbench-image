@@ -1,0 +1,59 @@
+import { Check, Copy, Workflow } from 'lucide-react'
+import { useState } from 'react'
+import { Badge, Button, PageHeader } from '@/components/ui'
+import { RedrawWorkbench } from '@/features/redraw'
+import { copyText } from '@/lib/clipboard'
+import { WorkflowGuide } from './workflow/WorkflowGuide'
+import { PROMPT_TEMPLATE, WORKFLOW_STEPS } from './workflow/workflowData'
+
+export function WorkflowPage() {
+  const [copied, setCopied] = useState(false)
+
+  async function copyPrompt() {
+    const ok = await copyText(PROMPT_TEMPLATE)
+    if (!ok) return
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1600)
+  }
+
+  return (
+    <div className="flex min-h-full flex-col">
+      <PageHeader
+        icon={<Workflow className="h-4 w-4" />}
+        title="双格图文工作流"
+        badges={
+          <>
+            <Badge tone="accent">复古图鉴版</Badge>
+            <Badge tone="info">操作台</Badge>
+            <Badge tone="muted">{WORKFLOW_STEPS.length} 步</Badge>
+            <Badge tone="muted">gpt-image-2.6</Badge>
+          </>
+        }
+        description="贴链接 → 解析两格文案 → 选形象 → 生成单格 → 固定模板合成 → 质检 → 导出全流程交付包。"
+        actions={
+          <Button
+            size="sm"
+            variant="secondary"
+            leftIcon={copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            onClick={() => void copyPrompt()}
+          >
+            {copied ? '已复制提示词' : '复制提示词模板'}
+          </Button>
+        }
+      />
+
+      <RedrawWorkbench />
+
+      <section className="mx-auto w-full max-w-[1120px] px-6 pb-12 pt-8">
+        <details className="overflow-hidden rounded-2xl border border-line bg-panel">
+          <summary className="cursor-pointer select-none px-4 py-3 text-xs font-medium text-ink-2 hover:text-ink">
+            流程手册（静态说明 · {WORKFLOW_STEPS.length} 步 · 参数总表 · 提示词模板 · 常见坑）
+          </summary>
+          <div className="border-t border-line">
+            <WorkflowGuide />
+          </div>
+        </details>
+      </section>
+    </div>
+  )
+}

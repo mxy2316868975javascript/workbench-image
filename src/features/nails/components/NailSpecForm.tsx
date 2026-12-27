@@ -1,4 +1,4 @@
-import { Badge, Field, Input, Select, Textarea } from '@/components/ui'
+import { Badge, Button, Field, Input, Select, Textarea } from '@/components/ui'
 import { NAIL_LENGTHS, NAIL_PLATFORMS, NAIL_SHAPES, NAIL_SIZE_SYSTEMS } from '@/lib/nail/presets'
 import { useNailWorkflow } from '../useNailWorkflow'
 
@@ -8,6 +8,9 @@ export function NailSpecForm() {
   const updateDraft = useNailWorkflow((state) => state.updateDraft)
   const updateSpec = useNailWorkflow((state) => state.updateSpec)
   const updateCopy = useNailWorkflow((state) => state.updateCopy)
+  const clearConcept = useNailWorkflow((state) => state.clearConcept)
+  const concept = draft.concept
+  const conceptLocked = concept !== null
   const tagsText = draft.copy.tags.join(', ')
 
   const commitTags = (value: string) => {
@@ -36,13 +39,50 @@ export function NailSpecForm() {
         </Badge>
       </div>
 
+      {concept ? (
+        <div className="mt-3 rounded-xl border border-accent/35 bg-accent-soft/35 px-3.5 py-2.5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-ink">
+                AI 构思概念（英文产出）
+                <span className="font-mono text-[11px] text-ink-3">{concept.code}</span>
+                <Badge tone="accent">{concept.name}</Badge>
+              </p>
+              <p className="mt-1 text-[11px] leading-4 text-ink-2">
+                {concept.style}
+                。以下甲型、尺码、配色、风格、装饰、款式描述与备注由概念只读提供；点「转为手动编辑」后可自由修改。
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={running}
+              onClick={clearConcept}
+              title="清空构思概念并改为自由文本描述"
+            >
+              转为手动编辑
+            </Button>
+          </div>
+          <details className="mt-2 text-[10px] text-ink-2">
+            <summary className="cursor-pointer select-none">查看逐指设计（英文）</summary>
+            <ul className="mt-1.5 space-y-1 rounded-lg bg-bg/50 p-2 leading-4">
+              {concept.fingers.map((finger) => (
+                <li key={finger.finger}>
+                  <span className="font-medium text-ink">{finger.finger}</span>：{finger.detail}
+                </li>
+              ))}
+            </ul>
+          </details>
+        </div>
+      ) : null}
+
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <Field label="项目名" htmlFor="nail-name">
           <Input
             id="nail-name"
             value={draft.name}
             disabled={running}
-            placeholder="例如：春季法式穿戴甲"
+            placeholder="e.g. Spring French Press-On Nails"
             onChange={(event) => updateDraft({ name: event.target.value })}
           />
         </Field>
@@ -51,7 +91,7 @@ export function NailSpecForm() {
             id="nail-brand"
             value={draft.brand}
             disabled={running}
-            placeholder="展示在卡片和包装卡上，可留空"
+            placeholder="Shown on cards and packaging, optional"
             onChange={(event) => updateDraft({ brand: event.target.value })}
           />
         </Field>
@@ -60,37 +100,24 @@ export function NailSpecForm() {
             id="nail-sku"
             value={draft.sku}
             disabled={running}
-            placeholder="例如：PA-2401"
+            placeholder="e.g. PA-2401"
             onChange={(event) => updateDraft({ sku: event.target.value })}
           />
         </Field>
-        <div className="grid grid-cols-2 gap-2">
-          <Field label="目标平台" htmlFor="nail-platform">
-            <Select
-              id="nail-platform"
-              value={draft.platform}
-              disabled={running}
-              onChange={(event) => updateDraft({ platform: event.target.value as typeof draft.platform })}
-            >
-              {NAIL_PLATFORMS.map((platform) => (
-                <option key={platform.id} value={platform.id}>
-                  {platform.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="图片文字语言" htmlFor="nail-language">
-            <Select
-              id="nail-language"
-              value={draft.language}
-              disabled={running}
-              onChange={(event) => updateDraft({ language: event.target.value === 'zh' ? 'zh' : 'en' })}
-            >
-              <option value="en">English</option>
-              <option value="zh">中文</option>
-            </Select>
-          </Field>
-        </div>
+        <Field label="目标平台" htmlFor="nail-platform">
+          <Select
+            id="nail-platform"
+            value={draft.platform}
+            disabled={running}
+            onChange={(event) => updateDraft({ platform: event.target.value as typeof draft.platform })}
+          >
+            {NAIL_PLATFORMS.map((platform) => (
+              <option key={platform.id} value={platform.id}>
+                {platform.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
       </div>
 
       <div className="mt-4 border-t border-line pt-4">
@@ -100,7 +127,7 @@ export function NailSpecForm() {
             <Select
               id="nail-shape"
               value={draft.spec.shape}
-              disabled={running}
+              disabled={running || conceptLocked}
               onChange={(event) => updateSpec({ shape: event.target.value })}
             >
               {NAIL_SHAPES.map((option) => (
@@ -114,7 +141,7 @@ export function NailSpecForm() {
             <Select
               id="nail-length"
               value={draft.spec.length}
-              disabled={running}
+              disabled={running || conceptLocked}
               onChange={(event) => updateSpec({ length: event.target.value })}
             >
               {NAIL_LENGTHS.map((option) => (
@@ -128,7 +155,7 @@ export function NailSpecForm() {
             <Select
               id="nail-size-system"
               value={draft.spec.sizeSystem}
-              disabled={running}
+              disabled={running || conceptLocked}
               onChange={(event) => updateSpec({ sizeSystem: event.target.value })}
             >
               {NAIL_SIZE_SYSTEMS.map((option) => (
@@ -153,8 +180,8 @@ export function NailSpecForm() {
             <Input
               id="nail-palette"
               value={draft.spec.palette}
-              disabled={running}
-              placeholder="例如：奶油白、香槟金、豆沙粉"
+              disabled={running || conceptLocked}
+              placeholder="e.g. Milky white, champagne gold, dusty rose"
               onChange={(event) => updateSpec({ palette: event.target.value })}
             />
           </Field>
@@ -162,8 +189,8 @@ export function NailSpecForm() {
             <Input
               id="nail-style"
               value={draft.spec.style}
-              disabled={running}
-              placeholder="例如：法式、猫眼、复古、新娘"
+              disabled={running || conceptLocked}
+              placeholder="e.g. French, cat-eye, retro, bridal"
               onChange={(event) => updateSpec({ style: event.target.value })}
             />
           </Field>
@@ -173,8 +200,8 @@ export function NailSpecForm() {
             <Input
               id="nail-decorations"
               value={draft.spec.decorations}
-              disabled={running}
-              placeholder="例如：珍珠、金属线、立体花、碎钻"
+              disabled={running || conceptLocked}
+              placeholder="e.g. pearls, gold lines, 3D florals, rhinestones"
               onChange={(event) => updateSpec({ decorations: event.target.value })}
             />
           </Field>
@@ -182,8 +209,8 @@ export function NailSpecForm() {
             <Input
               id="nail-design-prompt"
               value={draft.designPrompt}
-              disabled={running}
-              placeholder="可点击上方 AI 读取款式自动填入"
+              disabled={running || conceptLocked}
+              placeholder="Detailed English design brief, or click AI 读取款式 above"
               onChange={(event) => updateDraft({ designPrompt: event.target.value })}
             />
           </Field>
@@ -193,8 +220,8 @@ export function NailSpecForm() {
             <Textarea
               id="nail-notes"
               value={draft.spec.notes}
-              disabled={running}
-              placeholder="例如：只做手部佩戴展示，不出现人脸；主色不要偏色。"
+              disabled={running || conceptLocked}
+              placeholder="e.g. Hand-only wearing shot, no face; keep colors accurate."
               onChange={(event) => updateSpec({ notes: event.target.value })}
             />
           </Field>
@@ -222,7 +249,7 @@ export function NailSpecForm() {
                 id="nail-copy-title"
                 value={draft.copy.title}
                 disabled={running}
-                placeholder="会写入 listing.md"
+                placeholder="English product title, written to listing.md"
                 onChange={(event) => updateCopy({ title: event.target.value })}
               />
             </Field>
@@ -231,7 +258,7 @@ export function NailSpecForm() {
                 id="nail-copy-description"
                 value={draft.copy.description}
                 disabled={running}
-                placeholder="卖点、材质、适用场景"
+                placeholder="English selling points, materials and wear occasions"
                 onChange={(event) => updateCopy({ description: event.target.value })}
               />
             </Field>

@@ -17,6 +17,7 @@ import {
   canContinueGeneration,
   canRegenerateSelection,
   deriveLinkNodes,
+  errorNodeId,
   isRoleReplaceMode,
   nextAutoLinkStep,
   previewDisabledFor,
@@ -67,6 +68,8 @@ export function LinksPage() {
   const setCoverLayout = useLinkWorkflow((state) => state.setCoverLayout)
   const setContentLayout = useLinkWorkflow((state) => state.setContentLayout)
   const setCardDeliverySelected = useLinkWorkflow((state) => state.setCardDeliverySelected)
+  const setAllCardDeliverySelected = useLinkWorkflow((state) => state.setAllCardDeliverySelected)
+  const rerollCoverCast = useLinkWorkflow((state) => state.rerollCoverCast)
   const confirmCover = useLinkWorkflow((state) => state.confirmCover)
   const confirmSample = useLinkWorkflow((state) => state.confirmSample)
   const updateGenerationConfig = useLinkWorkflow((state) => state.updateGenerationConfig)
@@ -201,10 +204,12 @@ export function LinksPage() {
   const submitUrl = () => {
     if (running || !draft.url) return
     if (!resumable) void start(parsedInput.url || draft.url)
-    else if (canContinue) void continueRun()
+    else void continueRun()
   }
 
-  const errorTarget = parsedInput.error ? 'link' : nextStep.kind !== 'done' ? nextStep.node : null
+  const errorTarget = parsedInput.error
+    ? 'link'
+    : (errorNodeId(nodes) ?? (nextStep.kind !== 'done' ? nextStep.node : null))
 
   const healthLabel = health === null ? '检查环境…' : health.ego ? 'ego-browser 可用' : 'ego-browser 未安装'
 
@@ -291,18 +296,18 @@ export function LinksPage() {
                 onClick={() => void continueRun()}
                 className="h-7 px-2.5"
               >
-                {nextIsPreview ? '打开预览' : '继续'}
+                {nextIsPreview ? '打开预览' : '继续生成'}
               </Button>
               <Button
                 size="sm"
-                variant={!canContinue ? 'primary' : 'secondary'}
+                variant={!canContinue && canRegenerate ? 'primary' : 'secondary'}
                 leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
                 disabled={running || !draft.url || !canRegenerate}
                 title={regenerateTitle}
                 onClick={() => void regenerateSelected()}
                 className="h-7 px-2.5"
               >
-                运行
+                重新生成
               </Button>
               <Button
                 size="sm"
@@ -317,7 +322,7 @@ export function LinksPage() {
                 onClick={armRestart}
                 className="h-7 px-2.5"
               >
-                {restartArmed ? '确认重新开始' : '运行'}
+                {restartArmed ? '确认重新开始' : '重新开始'}
               </Button>
             </>
           ) : (
@@ -434,6 +439,8 @@ export function LinksPage() {
             onSetContentLayout={(layout) => setContentLayout(layout)}
             onRebuildCardPlans={() => void rebuildCardPlans()}
             onSetDeliverySelected={(index, selected) => setCardDeliverySelected(index, selected)}
+            onSetAllDeliverySelected={(selected) => setAllCardDeliverySelected(selected)}
+            onRerollCoverCast={() => rerollCoverCast()}
             onConfirmCover={() => confirmCover()}
             onGenerateSample={() => void generateSample()}
             onConfirmSample={() => confirmSample()}

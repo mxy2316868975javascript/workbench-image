@@ -44,6 +44,7 @@ import {
   validateDraft,
   withDefaultShots,
 } from '@/lib/characters'
+import { createPendingWritesTracker } from '@/lib/characters/pendingWrites'
 import { cn } from '@/lib/cn'
 import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
 import { messageOf } from '@/lib/errors'
@@ -137,6 +138,7 @@ export function CharacterEditor(props: CharacterEditorProps) {
   const [closeRequested, setCloseRequested] = useState(false)
   const alive = useRef(true)
   const savingRef = useRef(false)
+  const [pendingWrites] = useState(createPendingWritesTracker)
   const stopGeneration = useRef<(() => void) | null>(null)
   const assetOwnedIds = useRef<Set<string>>(new Set())
   const viewerOpen = useRef(false)
@@ -251,11 +253,14 @@ export function CharacterEditor(props: CharacterEditorProps) {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setCloseRequested(true)
   }
-  const discard = () => {
+  const discard = async () => {
     if (savingRef.current) return
+    savingRef.current = true
+    setSaving(true)
     alive.current = false
     stopGeneration.current?.()
-    void deleteGeneratedImages(card?.id ?? sessionId, sessionId).catch((cause) =>
+    await pendingWrites.wait()
+    await deleteGeneratedImages(card?.id ?? sessionId, sessionId).catch((cause) =>
       console.warn('[角色卡] 清理未保存生成图失败', cause),
     )
     if (blocker.state === 'blocked') blocker.proceed()
@@ -599,8 +604,10 @@ export function CharacterEditor(props: CharacterEditorProps) {
     setImageError(null)
 
     const ownerId = card?.id ?? sessionId
-    void saveGeneratedImage(ownerId, result.prepared, shot.id, shot.purpose, sessionId).catch((cause) =>
-      console.warn('[角色卡] 生成图落库失败', cause),
+    pendingWrites.track(
+      saveGeneratedImage(ownerId, result.prepared, shot.id, shot.purpose, sessionId).catch((cause) =>
+        console.warn('[角色卡] 生成图落库失败', cause),
+      ),
     )
 
     if (shot.role === 'cover') {
@@ -687,6 +694,7 @@ export function CharacterEditor(props: CharacterEditorProps) {
     savingRef.current = true
     setSaving(true)
     try {
+      await pendingWrites.wait()
       const saved = await onSave({
         id: card?.id ?? null,
         draft: saveDraft,

@@ -10,6 +10,7 @@ import {
 import { localDateIso } from '@/lib/date-time'
 import { getDB } from '@/lib/db/core'
 import { buildZip, downloadBlob, type ZipEntry } from '@/lib/zip'
+import { uniqueImportName } from './import-name.ts'
 
 const FORMAT = 'workbench-characters'
 const VERSION = 1
@@ -97,12 +98,7 @@ export async function importCharacterLibrary(file: Blob): Promise<number> {
     const card = sanitizeCard(JSON.parse(strFromU8(data)))
     if (!card) continue
     const nextId = crypto.randomUUID()
-    let name = card.name
-    let suffix = 2
-    while (names.has(name)) {
-      name = `${card.name} 副本 ${suffix}`.slice(0, 40)
-      suffix += 1
-    }
+    const name = uniqueImportName(card.name, names)
     names.add(name)
 
     const imageIdMap = new Map<string, string>()

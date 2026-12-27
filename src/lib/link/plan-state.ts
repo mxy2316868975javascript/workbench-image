@@ -6,9 +6,18 @@ export interface PlanImageRecordLike {
   kind: string
 }
 
+function resetPlanOutput(plan: LinkImagePlan): LinkImagePlan {
+  return { ...plan, status: 'idle', imageId: null, error: null, stopped: false }
+}
+
 /** 清掉生成结果，保留已经整理好的画面描述和文字行。 */
 export function resetPlanOutputs(plans: LinkImagePlan[]): LinkImagePlan[] {
-  return plans.map((plan) => ({ ...plan, status: 'idle', imageId: null, error: null, stopped: false }))
+  return plans.map(resetPlanOutput)
+}
+
+/** 只重置指定角色的计划，保留其它角色已经生成的图片状态。 */
+export function resetPlanOutputsForRole(plans: LinkImagePlan[], role: LinkImagePlan['role']): LinkImagePlan[] {
+  return plans.map((plan) => (plan.role === role ? resetPlanOutput(plan) : plan))
 }
 
 /** sample 和 done 都表示这一页已经有可用图；批量生成不应再重做样图。 */

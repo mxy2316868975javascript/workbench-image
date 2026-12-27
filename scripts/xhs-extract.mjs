@@ -4,6 +4,15 @@
  * 不走第三方服务，不把 Cookie 或 Key 带进前端。
  */
 import { execFile } from 'node:child_process'
+import {
+  assertImageUrl,
+  fetchImage,
+  localRequestError,
+  readLimited,
+  readLimitedText,
+} from './request-guard.mjs'
+
+export { assertImageUrl }
 
 const MOBILE_UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
@@ -12,9 +21,11 @@ const MAX_IMAGE_BYTES = 8_000_000
 const MAX_IMAGES = 18
 const CACHE_TTL = 10 * 60 * 1000
 const CACHE_LIMIT = 8
+const MAX_CACHE_BYTES = 32 * 1024 * 1024
 const ALLOWED_HOSTS = ['xhslink.cn', 'xhslink.com', 'xiaohongshu.com']
 
 const cache = new Map()
+let cacheBytes = 0
 const inflight = new Map()
 
 function isAllowedHost(hostname) {
@@ -35,15 +46,6 @@ function assertAllowedUrl(value) {
   }
   if (!isAllowedHost(parsed.hostname)) {
     throw new Error('只支持小红书分享链接')
-  }
-  return parsed
-}
-
-export function assertImageUrl(value) {
-  const parsed = new URL(value)
-  const host = parsed.hostname.toLowerCase()
-  if (!host.endsWith('xhscdn.com') && !host.endsWith('douyinpic.com') && !host.endsWith('douyin.com')) {
-    throw new Error('配图域名不在允许范围')
   }
   return parsed
 }
@@ -227,8 +229,7 @@ export async function fetchHtml(startUrl) {
     }
 
     if (!response.ok) throw new Error(`小红书返回 HTTP ${response.status}`)
-    const html = await response.text()
-    if (html.length > MAX_HTML_BYTES) throw new Error('分享页内容过大')
+    const html = await readLimitedText(response, MAX_HTML_BYTES, '分享页内容过大')
 
     return { html, finalUrl: current }
   }
@@ -286,9 +287,7 @@ export async function downloadImages(urls) {
   const results = await Promise.allSettled(
     urls.map(async (rawUrl) => {
       const url = rawUrl.replace(/^http:/, 'https:')
-      assertImageUrl(url)
-
-      const response = await fetch(url, {
+      const response = await fetchImage(url, {
         headers: {
           'user-agent': MOBILE_UA,
           referer:
@@ -301,8 +300,7 @@ export async function downloadImages(urls) {
       })
 
       if (!response.ok) throw new Error(`配图 HTTP ${response.status}`)
-      const buffer = Buffer.from(await response.arrayBuffer())
-      if (buffer.length > MAX_IMAGE_BYTES) throw new Error('配图过大')
+      const buffer = await readLimited(response, MAX_IMAGE_BYTES, '配图过大')
 
       const headerType = (response.headers.get('content-type') ?? '').split(';')[0]
       const mime = headerType.startsWith('image/') ? headerType : 'image/jpeg'
@@ -320,17 +318,29 @@ function readCache(key) {
   if (!hit) return null
   if (Date.now() > hit.expires) {
     cache.delete(key)
+    cacheBytes -= hit.bytes
     return null
   }
   return hit.value
 }
 
 function writeCache(key, value) {
-  if (cache.size >= CACHE_LIMIT) {
-    const oldest = cache.keys().next().value
-    if (oldest) cache.delete(oldest)
+  const bytes = Buffer.byteLength(JSON.stringify(value), 'utf8')
+  if (bytes > MAX_CACHE_BYTES) return
+  if (cache.has(key)) {
+    const previous = cache.get(key)
+    cache.delete(key)
+    if (previous) cacheBytes -= previous.bytes
   }
-  cache.set(key, { expires: Date.now() + CACHE_TTL, value })
+  while ((cache.size >= CACHE_LIMIT || cacheBytes + bytes > MAX_CACHE_BYTES) && cache.size > 0) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    const entry = cache.get(oldest)
+    cache.delete(oldest)
+    if (entry) cacheBytes -= entry.bytes
+  }
+  cache.set(key, { expires: Date.now() + CACHE_TTL, value, bytes })
+  cacheBytes += bytes
 }
 
 export async function extractXhsNote(inputUrl) {
@@ -403,6 +413,12 @@ export function xhsMiddleware(req, res, next) {
 
   if (req.method !== 'POST') {
     sendJson(res, 405, { error: '只支持 POST' })
+    return
+  }
+
+  const denied = localRequestError(req, { requireJson: true })
+  if (denied) {
+    sendJson(res, denied.status, { error: denied.error })
     return
   }
 

@@ -8,7 +8,8 @@
 
 - Vite 7 + React 19 + TypeScript 6 + Tailwind CSS 4
 - Zustand：弹窗、toast、模型调用活动
-- Hash 路由：`/` 首页、`/characters` 角色卡、`/links` 链接拆解、`*` 404；旧 `/image`、`/lab` 重定向到首页
+- Hash 路由：`/` 首页、`/characters` 角色卡、`/links` 链接拆解、`/nails` 美甲、`/workflow` 工作流、`*` 404；旧 `/image`、`/lab` 重定向到首页
+- 工作流：`/workflow` 是可操作的双格图文工作台：贴小红书/抖音链接 → 解析原图与两格文案 → 选形象（角色卡 / 上传参考图 / 文字描述生成）→ gpt-image-2.6 生成单格 → 1080×1408 固定模板合成 → 统一 66px 标题 → 自动 QA → 导出全流程交付包（成图、预览、来源分析、QA 报告、提示词、版式参数、manifest）；页底折叠保留 9 步静态手册、参数总表、提示词模板和常见坑
 - React Flow：`/links` 用固定节点图展示链接解析、一键生成、批量生图与导出的 10 个节点
 - env 端点：图片、文本的 baseUrl / model 来自 `.env`，页面只读
 - OpenAI 兼容客户端：`/chat/completions`、`/images/generations` 与 `/images/edits` 流式、非 SSE 兜底、取消与超时；支持参考图、seed、负向词
@@ -70,7 +71,7 @@ macOS 上如果 `node` 指向 ChatGPT.app 等自带 Node 的宿主应用，构�
 | `pnpm test:workflows` | Node 内置测试；覆盖角色卡、链接拆解和通用 `lib` 的既有测试 |
 | `pnpm check` | Biome 检查 |
 | `pnpm check:fix` | Biome 检查并自动修复 |
-| `pnpm check:text-endpoint` | 打印文本 upstream、模型列表，并发一次最小 chat 请求 |
+| `pnpm check:text-endpoint` | 打印文本 upstream、模型列表，并发一次最小 chat 请求；`--vision` 或 `--vision-url <链接>` 才额外运行视觉预算矩阵 |
 | `pnpm check:secrets` | 扫描源码、脚本和构建产物中的密钥特征 |
 
 `dev`、`build`、`preview` 先运行 `scripts/vite-runner.mjs`：它会跳过无法加载 Rollup 的 Node（例如 ChatGPT.app 自带的 Node），优先使用 fnm / nvm / Homebrew 的版本。

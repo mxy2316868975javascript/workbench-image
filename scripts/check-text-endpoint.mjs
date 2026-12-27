@@ -199,5 +199,9 @@ async function visionMatrix() {
   }
 }
 
-await visionMatrix()
+if (process.argv.includes('--vision') || urlIndex >= 0) {
+  await visionMatrix()
+} else {
+  console.log('\n跳过视觉预算矩阵：需要时加 --vision 或 --vision-url <链接>')
+}
 

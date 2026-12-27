@@ -1,0 +1,70 @@
+/** 双格重绘的提示词拼装：固定复古图鉴风格 + 角色片段 + 单格插画简述。 */
+
+import { REDRAW_GENERATION } from './template.ts'
+
+export const DEFAULT_STYLE_PROMPT = `做旧羊皮纸背景：米黄偏赭，带纸张纤维、细小黑点、淡淡污渍和轻微磨损；画面四周是棕黑色手绘双线古典边框（两道细线，方角，带轻微手绘抖动）。
+所有物件用 18–19 世纪自然史铜版画 / 老百科全书插画方式绘制：精细棕黑色墨线勾勒、密集交叉排线和点刻阴影、低饱和水彩 / 水粉淡彩上色（赭石、芥末黄、灰蓝、薰衣草紫、鼠尾草绿、砖红、旧金），有轻微立体感和投影，彼此错落叠放。
+不要扁平矢量、不要光泽 3D、不要明亮饱和色、不要现代极简。`
+
+export interface PanelPromptInput {
+  characterPrompt: string
+  /** 角色参考图数量，风格参考图排在它们后面 */
+  characterRefCount: number
+  brief: string
+  stylePrompt: string
+  topBlankRatio?: number
+  illustrationTopRatio?: number
+}
+
+/** 单格提示词：参考图编号、固定版式、留白比例、插画简述和禁止项。 */
+export function buildPanelPrompt(input: PanelPromptInput): string {
+  const refs = input.characterRefCount > 1 ? `参考图 1–${input.characterRefCount}` : '参考图 1'
+  const styleIndex = Math.max(1, input.characterRefCount) + 1
+  const topBlank = Math.round((input.topBlankRatio ?? REDRAW_GENERATION.shortTopBlankRatio) * 100)
+  const illustrationTop = Math.round((input.illustrationTopRatio ?? REDRAW_GENERATION.shortIllustrationTopRatio) * 100)
+  const character = input.characterPrompt.trim() || '参考角色参考图'
+  const brief = input.brief.trim() || '角色做出与文案相呼应的动作，周围错落摆放 3–5 个象征性复古图鉴物件'
+
+  return [
+    `${refs} 中的角色：${character}`,
+    `参考图 ${styleIndex} 是复古博物图鉴风格参考：只借鉴它的墨线排线、水彩淡彩、低饱和土色配色和做旧羊皮纸质感，绝对不要画出参考图 ${styleIndex} 里的任何物件。`,
+    '重新绘制一张横版单格插画，约 3:2 构图。',
+    input.stylePrompt.trim() || DEFAULT_STYLE_PROMPT,
+    `画面上方约 ${topBlank}% 的区域完全留空，只保留做旧羊皮纸底和边框，用于后期排版标题，不要写任何标题、文字、字母或数字；插画主体从画面高度约 ${illustrationTop}% 以下开始。`,
+    `插画：${brief}`,
+    '角色保留参考角色的比例与辨识特征，但用复古图鉴的墨线淡彩方式重绘。',
+    '画面中不要出现任何可读文字、书页文字、标签文字、字母、数字、印章或水印。',
+  ].join('\n')
+}
+
+/** 文字描述生成形象参考图时用。 */
+export function buildCharacterReferencePrompt(input: { name: string; description: string }): string {
+  const name = input.name.trim() || '原创角色'
+  const description = input.description.trim()
+  return [
+    '根据下面的角色描述，设计一张角色参考图，用于后续双格插画保持角色一致。',
+    `角色：${name}`,
+    `描述：${description}`,
+    '画法：复古博物图鉴墨线淡彩，做旧羊皮纸背景，角色半身或全身正面居中，纯色浅背景。',
+    '保留描述里的配色、服装、标志物和比例；不要出现任何文字、字母、数字、水印或印章。',
+  ].join('\n')
+}
+
+/** 角色来源统一成一段可写进提示词的文字。 */
+export function buildCharacterPromptText(input: {
+  mode: 'card' | 'upload' | 'text'
+  name: string
+  description: string
+  cardText?: string
+}): string {
+  const name = input.name.trim()
+  const description = input.description.trim()
+  if (input.mode === 'card') {
+    const cardText = (input.cardText ?? '').trim()
+    return [name, cardText].filter(Boolean).join('\n')
+  }
+  if (input.mode === 'upload') {
+    return [name || '参考图角色', description || '外貌、配色、服装、标志物以参考图为准。'].join('\n')
+  }
+  return [name || '原创角色', description].filter(Boolean).join('\n')
+}

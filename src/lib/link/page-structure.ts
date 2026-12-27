@@ -318,7 +318,7 @@ export function coverStructureOf(
         panels: [
           {
             position: '上格',
-            content: '封面标题与系列文字区，保持标题和副标题清晰可读',
+            content: '封面标题与系列文字区，保持标题和系列文字清晰可读',
             textLineIndexes: indexes,
           },
           {
@@ -340,7 +340,7 @@ export function coverStructureOf(
           textLineIndexes: indexes,
         },
       ],
-      textPlacement: '标题与副标题位于画面上方，按顺序从上到下排列',
+      textPlacement: '主标题位于画面上方，按从上到下顺序排列',
     }
   }
   if (layout === 'two-panel') {

@@ -52,6 +52,23 @@ test('role replace plans use first source image as cover and keep order', () => 
   assert.equal(plans[0]?.sourceUrl, 'https://example.com/1.webp')
 })
 
+test('role replace plans only deliver the first 18 images', () => {
+  const imageUrls = Array.from({ length: 20 }, (_, index) => `https://example.com/${index + 1}.webp`)
+  const plans = buildRoleReplacePlans({ ...source, imageUrls })
+  assert.equal(plans.length, 20)
+  assert.equal(plans.filter((plan) => plan.deliverySelected).length, 18)
+  assert.equal(plans[17]?.deliverySelected, true)
+  assert.equal(plans[18]?.deliverySelected, false)
+})
+
+test('role replace plans reserve one slot when the fixed outro is enabled', () => {
+  const imageUrls = Array.from({ length: 20 }, (_, index) => `https://example.com/${index + 1}.webp`)
+  const plans = buildRoleReplacePlans({ ...source, imageUrls }, true)
+  assert.equal(plans.filter((plan) => plan.deliverySelected).length, 17)
+  assert.equal(plans[16]?.deliverySelected, true)
+  assert.equal(plans[17]?.deliverySelected, false)
+})
+
 test('role replace request size keeps aspect ratio with max edge 1536', () => {
   assert.equal(roleReplaceRequestSize(1080, 1440), '1152x1536')
   assert.equal(roleReplaceRequestSize(1600, 900), '1536x864')

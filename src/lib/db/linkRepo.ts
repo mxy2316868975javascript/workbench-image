@@ -6,6 +6,7 @@ import {
   preferredOriginalCoverTitle,
   stripEpisodeCountLabel,
 } from '../link/cover-brief.ts'
+import { sanitizeCoverSpec } from '../link/cover-spec.ts'
 import { coverStructureOf } from '../link/page-structure.ts'
 import {
   cleanLinkSource,
@@ -284,10 +285,14 @@ function sanitizeDeliveryConfig(value: unknown): LinkDeliveryConfig {
 
 function sanitizeCoverLines(value: unknown, tagsOut: string[] = []): LinkCoverLine[] {
   if (!Array.isArray(value)) return []
-  const roles: LinkCoverLineRole[] = ['title', 'subtitle', 'series', 'badge', 'other']
+  const roles: LinkCoverLineRole[] = ['title', 'series', 'badge', 'other']
   const lines: LinkCoverLine[] = []
   for (const item of value) {
     if (!isRecord(item)) continue
+    const rawRole = String(item.role ?? '')
+      .trim()
+      .toLowerCase()
+    if (rawRole === 'subtitle' || rawRole === '副标题') continue
     const raw = readString(item.text).trim()
     tagsOut.push(...extractHashtags(raw))
     const text = stripEpisodeCountLabel(stripHashtags(raw).slice(0, 40))
@@ -391,6 +396,13 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
   const hadCoverBriefCount = /本期\s*\d+\s*[条个]/.test(
     JSON.stringify([rawCoverBrief?.coverLines ?? [], rawCoverBrief?.coverLine ?? '']),
   )
+  const hadCoverSubtitle = (Array.isArray(rawCoverBrief?.coverLines) ? rawCoverBrief.coverLines : []).some((item) => {
+    if (!isRecord(item)) return false
+    const role = String(item.role ?? '')
+      .trim()
+      .toLowerCase()
+    return role === 'subtitle' || role === '副标题'
+  })
   let coverBrief = sanitizeCoverBrief(value.coverBrief)
   let coverMigrated = false
   if (coverBrief && coverSource && coverBrief.selectedTitle === null) {
@@ -422,9 +434,13 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
     }
   }
   let coverPlanCountCleaned = false
+  let coverExtraLinesCleaned = false
   const countCleanedPlans = rawImagePlan.map((plan) => {
     if (plan.role !== 'cover') return plan
-    const textLines = plan.textLines.map(stripEpisodeCountLabel).filter(Boolean)
+    const cleanedAll = plan.textLines.map(stripEpisodeCountLabel).filter(Boolean)
+    // 封面视觉只保留主标题：旧计划里排在后面的副标题/系列/期数等行在读库时清掉。
+    const textLines = cleanedAll.slice(0, 1)
+    if (cleanedAll.length > 1) coverExtraLinesCleaned = true
     if (
       textLines.length === plan.textLines.length &&
       textLines.every((line, index) => line === plan.textLines[index])
@@ -456,12 +472,22 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
   if (coverCountCleaned) {
     warnings.unshift('已移除封面「本期 N 条」文案，请重新确认封面并生成样图')
   }
-  const resetCoverOutput = coverMigrated || needsCoverRefresh || coverCountCleaned
+  const coverExtraCleaned = coverExtraLinesCleaned || hadCoverSubtitle
+  if (coverExtraCleaned) {
+    warnings.unshift('已移除封面副标题或附加文字行，请重新确认封面并生成样图')
+  }
+  const coverCleaned = coverCountCleaned || coverExtraCleaned
+  const resetCoverOutput = coverMigrated || needsCoverRefresh || coverCleaned
   const imagePlan =
     resetCoverOutput && preparedPlans.some((plan) => plan.role === 'cover')
       ? preparedPlans.map((plan) => {
           if (plan.role !== 'cover') return plan
-          const lines = coverMigrated && coverBrief ? coverBrief.coverLines.map((line) => line.text) : plan.textLines
+          const migratedTitle = coverBrief
+            ? (coverBrief.coverLines.find((line) => line.role === 'title')?.text ??
+              coverBrief.coverLines[0]?.text ??
+              '')
+            : ''
+          const lines = coverMigrated && coverBrief ? [migratedTitle].filter(Boolean) : plan.textLines
           return {
             ...plan,
             ...(coverMigrated && coverBrief
@@ -503,13 +529,19 @@ function sanitizeDraft(value: unknown): LinkDraft | null {
     authorTerms: readStringArray(value.authorTerms).slice(0, 20),
     coverBrief,
     coverVersion:
-      coverMigrated && coverBrief ? coverVersionOf(coverBrief, coverLayout) : readString(value.coverVersion),
-    confirmedCoverVersion: coverMigrated ? '' : readString(value.confirmedCoverVersion),
+      (coverMigrated || coverCleaned) && coverBrief
+        ? coverVersionOf(coverBrief, coverLayout)
+        : readString(value.coverVersion),
+    confirmedCoverVersion: coverMigrated || coverCleaned ? '' : readString(value.confirmedCoverVersion),
     coverSource,
     coverDetection: sanitizeCoverDetection(value.coverDetection),
     coverLayout,
     contentLayout,
     coverPromptRevision: COVER_PROMPT_REVISION,
+    coverSpec: sanitizeCoverSpec(value.coverSpec),
+    ...(Number.isFinite(Number(value.coverCastSeed)) && Number(value.coverCastSeed) > 0
+      ? { coverCastSeed: Math.trunc(Number(value.coverCastSeed)) }
+      : {}),
     planVersion,
     noteVisionVersion: readString(value.noteVisionVersion),
     imagePlan: cappedPlan,

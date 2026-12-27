@@ -24,6 +24,7 @@ export function NailPlanGrid() {
   const allDone = plans.length > 0 && plans.every((plan) => plan.status === 'done')
   const allSelected = plans.length > 0 && plans.every((plan) => plan.selected)
   const doneCount = plans.filter((plan) => plan.status === 'done').length
+  const failedCount = plans.filter((plan) => plan.status === 'error').length
 
   return (
     <section className="rounded-2xl border border-line bg-panel/70 p-4">
@@ -36,11 +37,22 @@ export function NailPlanGrid() {
             </Badge>
           </div>
           <p className="mt-0.5 text-[11px] text-ink-3">
-            AI 负责照片类画面；尺寸卡、步骤卡、规格卡由 Canvas
+            AI 负责照片类画面；尺寸卡、步骤卡、清单卡、规格卡由 Canvas
             合成，文字不会交给图片模型。素材全部可选，不传时按规格文字生成概念款。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {failedCount > 0 && !running ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+              disabled={running}
+              onClick={() => void runBatch({ onlyFailed: true })}
+            >
+              一键重试失败项 ({failedCount})
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="primary"

@@ -1,5 +1,7 @@
 /** 美甲垂直工作台：项目、计划、槽位与导出类型。 */
 
+import type { NailConcept } from './concept.ts'
+
 export type NailMode = 'listing' | 'preview'
 
 export type NailPlatform = 'tiktok' | 'etsy' | 'shopify'
@@ -8,11 +10,14 @@ export type NailLanguage = 'en' | 'zh'
 
 export type NailSlot =
   | 'hero'
+  | 'full-set'
   | 'hand'
   | 'lifestyle'
   | 'detail'
+  | 'light-change'
   | 'size-guide'
   | 'apply-guide'
+  | 'whats-included'
   | 'brand-card'
   | 'preview-full'
   | 'preview-close'
@@ -72,6 +77,15 @@ export interface NailSourceSize {
   height: number
 }
 
+/** 批次归属：一款独立子项目在批次里的序号与批次名。 */
+export interface NailBatchInfo {
+  id: string
+  name: string
+  index: number
+  size: number
+  createdAt: string
+}
+
 export interface NailDraft {
   id: string
   mode: NailMode
@@ -89,6 +103,9 @@ export interface NailDraft {
   /** 按图片 id 记录源图尺寸，用于 preview 模式按手部照片比例出图 */
   sourceSizes: Record<string, NailSourceSize>
   includeBrandCard: boolean
+  /** LLM 构思的设计概念；锁款出图，空表示自由文本或参考图模式 */
+  concept: NailConcept | null
+  batch: NailBatchInfo | null
   plans: NailPlan[]
   createdAt: string
   updatedAt: string

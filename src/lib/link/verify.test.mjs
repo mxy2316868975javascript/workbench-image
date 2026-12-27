@@ -26,6 +26,19 @@ test('reports extra lines', () => {
   assert.deepEqual(result.extra, ['多出来的一行'])
 })
 
+test('treats malformed glyph reports as mismatched even when OCR reads the expected line', () => {
+  const result = compareLines(
+    ['异宠：一只稀有球蟒'],
+    ['异宠：一只稀有球蟒'],
+    [],
+    [{ char: '蟒', line: '异宠：一只稀有球蟒', detail: '右半部分少一点' }],
+  )
+  assert.equal(result.matched, false)
+  assert.equal(result.mismatched.length, 1)
+  assert.equal(result.mismatched[0]?.expected, '异宠：一只稀有球蟒')
+  assert.equal(result.mismatched[0]?.actual, '蟒（右半部分少一点）')
+})
+
 test('pairs near-length lines as mismatched characters', () => {
   const result = compareLines(['忘忧草其实是黄花菜'], ['忘忧草其实是黄花莱'])
   assert.equal(result.matched, false)

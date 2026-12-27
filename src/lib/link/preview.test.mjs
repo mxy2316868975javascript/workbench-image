@@ -98,6 +98,18 @@ function draft() {
   }
 }
 
+test('role replace delivery falls back to source copy when cover brief was cleared', () => {
+  const base = draft()
+  const { coverBrief: _removed, ...rest } = base
+  const delivery = buildDelivery({
+    ...rest,
+    roleReplace: { enabled: true, characterId: 'char-1', referenceImageIds: ['ref-1'], prompt: '' },
+  })
+  assert.equal(delivery.title, '一代人有一代人的笑点')
+  assert.deepEqual(delivery.tags, ['谐音梗'])
+  assert.match(delivery.publish.bodyWithTags, /第一段正文/)
+})
+
 test('delivery includes title, selected segments, tags and images', () => {
   const delivery = buildDelivery(draft())
   assert.equal(delivery.title, '一代人有一代人的笑点')

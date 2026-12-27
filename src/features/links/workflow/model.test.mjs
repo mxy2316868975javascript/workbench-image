@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { computeSampleVersion, roleReplaceVersionOf } from '../../../lib/link/version.ts'
 import {
+  applyDeliveryFactSelection,
   batchReadiness,
   canConfirmSampleFromNode,
   canContinueGeneration,
@@ -11,6 +12,7 @@ import {
   deliveryExportState,
   deliveryProgress,
   deriveLinkNodes,
+  errorNodeId,
   generationProgress,
   hasSampleImage,
   hasValidSampleConfirmation,
@@ -19,10 +21,12 @@ import {
   isRoleReplaceComplete,
   LINK_EDGES,
   LINK_NODE_IDS,
+  missingSourceImageIndexes,
   needsCoverOcr,
   nextAutoLinkStep,
   nextLinkStep,
   previewDisabledFor,
+  selectedFactIdsOf,
   selectedGenerationTargets,
   unfinishedDeliveryTargets,
 } from './model.ts'
@@ -1092,4 +1096,135 @@ test('sample node quick confirm requires a current unconfirmed sample', () => {
     imagePlan: ready.imagePlan.map((plan, index) => (index === 0 ? { ...plan, status: 'error' } : plan)),
   }
   assert.equal(canConfirmSampleFromNode(noSample), false)
+})
+
+test('single image generation rejects empty versions without confirmed analysis', () => {
+  const ready = {
+    source: source(),
+    noteContent: noteContent(),
+    analysis: null,
+    contentVersion: 'v1',
+    analysisVersion: '',
+    confirmedVersion: '',
+    coverBrief: {
+      titles: ['标题'],
+      coverLine: '封面',
+      coverLines: [{ role: 'title', text: '封面', fromSource: false }],
+      coverVisual: '',
+      hook: '',
+      caption: [],
+      cta: '',
+      tags: [],
+      selectedTitle: null,
+    },
+    coverVersion: 'c1',
+    confirmedCoverVersion: 'c1',
+  }
+  assert.equal(canGenerateSingleImage(draft(ready)), false)
+})
+
+test('delivery export blocks deliverable images beyond the 18-image cap', () => {
+  const ready = resumableDraft()
+  const cover = { ...ready.imagePlan[0], status: 'done', imageId: 'cover' }
+  const pages = Array.from({ length: 18 }, (_, index) => ({
+    ...ready.imagePlan[1],
+    index: index + 1,
+    role: 'page',
+    sourceIndex: index,
+    status: 'done',
+    imageId: `page-${index}`,
+    deliverySelected: true,
+  }))
+  const state = deliveryExportState({
+    ...ready,
+    imagePlan: [cover, ...pages],
+    deliveryConfig: { appendOutro: false },
+  })
+  assert.equal(state.ready, false)
+  assert.match(state.reason ?? '', /18|取消/)
+})
+
+test('missing source images reports empty slots only', () => {
+  const draftWithUrls = draft({ source: { ...source(), imageUrls: ['a', 'b', 'c'] } })
+  assert.deepEqual(missingSourceImageIndexes(draftWithUrls, ['data:a', '', 'data:c']), [1])
+  assert.deepEqual(missingSourceImageIndexes(draftWithUrls, ['data:a', 'data:b', 'data:c']), [])
+  assert.deepEqual(missingSourceImageIndexes(draft(), []), [])
+})
+
+test('error node id locates the node whose status is error', () => {
+  const nodes = [
+    { id: 'link', status: 'success' },
+    { id: 'content', status: 'error' },
+    { id: 'clean', status: 'ready' },
+  ]
+  assert.equal(errorNodeId(nodes), 'content')
+  assert.equal(errorNodeId([{ id: 'link', status: 'ready' }]), null)
+})
+
+test('delivery fact selection restores checked pages after replanning', () => {
+  const card = (index, factId, deliverySelected) => ({
+    index,
+    role: 'page',
+    sourceIndex: index,
+    sourceUrl: '',
+    illustration: '',
+    textLines: [],
+    deliverySelected,
+    structure: {
+      layout: 'single',
+      panelCount: 1,
+      textPlacement: 'top',
+      panels: [
+        {
+          position: '整页',
+          content: '画面',
+          textLineIndexes: [0],
+          source: { imageIndexes: [index], factId },
+        },
+      ],
+    },
+  })
+  const current = [card(1, 'fact-1', true), card(2, 'fact-2', false), card(3, 'fact-3', true)]
+  const selectedIds = selectedFactIdsOf(current)
+  assert.deepEqual([...selectedIds], ['fact-1', 'fact-3'])
+  const rebuilt = applyDeliveryFactSelection(
+    [card(1, 'fact-1', false), card(2, 'fact-2', true), card(3, 'fact-3', false)],
+    selectedIds,
+  )
+  assert.deepEqual(
+    rebuilt.map((plan) => plan.deliverySelected),
+    [true, false, true],
+  )
+  assert.deepEqual(applyDeliveryFactSelection([card(1, 'fact-x', true)], selectedIds)[0].deliverySelected, true)
+})
+
+test('delivery fact selection caps restored cards to the configured limit', () => {
+  const card = (index, factId) => ({
+    index,
+    role: 'page',
+    sourceIndex: index,
+    sourceUrl: '',
+    illustration: '',
+    textLines: [],
+    deliverySelected: false,
+    structure: {
+      layout: 'single',
+      panelCount: 1,
+      textPlacement: 'top',
+      panels: [
+        {
+          position: '整页',
+          content: '画面',
+          textLineIndexes: [0],
+          source: { imageIndexes: [index], factId },
+        },
+      ],
+    },
+  })
+  const plans = Array.from({ length: 18 }, (_, index) => card(index + 1, `fact-${index + 1}`))
+  const selectedIds = new Set(plans.map((plan) => `fact-${plan.index}`))
+  const capped = applyDeliveryFactSelection(plans, selectedIds, 16)
+  assert.equal(capped.filter((plan) => plan.deliverySelected).length, 16)
+  assert.equal(capped[15]?.deliverySelected, true)
+  assert.equal(capped[16]?.deliverySelected, false)
 })

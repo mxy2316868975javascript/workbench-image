@@ -5,7 +5,14 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { assertImageUrl } from './xhs-extract.mjs'
+import {
+  assertImageUrl,
+  fetchImage,
+  hostMatches,
+  localRequestError,
+  readLimited,
+  sniffRasterMime,
+} from './request-guard.mjs'
 
 const MAX_BODY_BYTES = 8_192
 const MAX_RESULT_BYTES = 16 * 1024 * 1024
@@ -994,24 +1001,20 @@ const IMAGE_PROXY_UA =
 async function proxyImage(target) {
   if (!target) throw new Error('缺少图片地址')
   const parsed = assertImageUrl(target)
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('只支持 http(s) 图片')
-  const response = await fetch(parsed, {
+  const response = await fetchImage(parsed, {
     headers: {
       'user-agent': IMAGE_PROXY_UA,
-      referer: parsed.hostname.endsWith('xhscdn.com') ? 'https://www.xiaohongshu.com/' : 'https://www.douyin.com/',
+      referer: hostMatches(parsed.hostname, ['xhscdn.com'])
+        ? 'https://www.xiaohongshu.com/'
+        : 'https://www.douyin.com/',
       accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
     },
     signal: AbortSignal.timeout(IMAGE_PROXY_TIMEOUT_MS),
   })
   if (!response.ok) throw new Error(`图片 HTTP ${response.status}`)
-  // 跟随重定向后必须仍落在白名单内，避免被引到任意地址。
-  assertImageUrl(response.url || parsed.toString())
-  const declared = Number(response.headers.get('content-length') ?? 0)
-  if (declared > MAX_IMAGE_BYTES) throw new Error('图片过大')
-  const buffer = Buffer.from(await response.arrayBuffer())
-  if (buffer.length > MAX_IMAGE_BYTES) throw new Error('图片过大')
+  const buffer = await readLimited(response, MAX_IMAGE_BYTES, '图片过大')
   const headerType = (response.headers.get('content-type') ?? '').split(';')[0]
-  return { buffer, mime: headerType.startsWith('image/') ? headerType : 'image/jpeg' }
+  return { buffer, mime: sniffRasterMime(buffer, headerType) }
 }
 
 export function linkHealth() {
@@ -1057,6 +1060,11 @@ export async function linkMiddleware(req, res, next) {
       sendJson(res, 405, { error: '只支持 GET' })
       return
     }
+    const denied = localRequestError(req)
+    if (denied) {
+      sendJson(res, denied.status, { error: denied.error })
+      return
+    }
     sendJson(res, 200, await linkHealth())
     return
   }
@@ -1066,12 +1074,19 @@ export async function linkMiddleware(req, res, next) {
       sendJson(res, 405, { error: '只支持 GET' })
       return
     }
+    const denied = localRequestError(req)
+    if (denied) {
+      sendJson(res, denied.status, { error: denied.error })
+      return
+    }
     try {
       const image = await proxyImage(parsed.searchParams.get('url') ?? '')
       res.statusCode = 200
       res.setHeader('content-type', image.mime)
       res.setHeader('content-length', String(image.buffer.length))
       res.setHeader('cache-control', 'private, max-age=3600')
+      res.setHeader('x-content-type-options', 'nosniff')
+      res.setHeader('content-security-policy', "default-src 'none'; sandbox")
       res.end(image.buffer)
     } catch (error) {
       sendJson(res, 403, { error: error instanceof Error ? error.message : String(error) })
@@ -1082,6 +1097,11 @@ export async function linkMiddleware(req, res, next) {
   if (path === '/api/link/jobs') {
     if (req.method !== 'POST') {
       sendJson(res, 405, { error: '只支持 POST' })
+      return
+    }
+    const denied = localRequestError(req, { requireJson: true })
+    if (denied) {
+      sendJson(res, denied.status, { error: denied.error })
       return
     }
     try {
@@ -1105,6 +1125,15 @@ export async function linkMiddleware(req, res, next) {
       sendJson(res, 404, { error: '任务不存在或已过期' })
       return
     }
+    if (req.method !== 'GET' && req.method !== 'DELETE') {
+      sendJson(res, 405, { error: '只支持 GET / DELETE' })
+      return
+    }
+    const denied = localRequestError(req)
+    if (denied) {
+      sendJson(res, denied.status, { error: denied.error })
+      return
+    }
     if (req.method === 'GET') {
       const payload = snapshot(job)
       const body = JSON.stringify(payload)
@@ -1115,12 +1144,8 @@ export async function linkMiddleware(req, res, next) {
       sendJson(res, 200, payload)
       return
     }
-    if (req.method === 'DELETE') {
-      cancelJob(job.id)
-      sendJson(res, 200, { ok: true })
-      return
-    }
-    sendJson(res, 405, { error: '只支持 GET / DELETE' })
+    cancelJob(job.id)
+    sendJson(res, 200, { ok: true })
     return
   }
 

@@ -78,7 +78,7 @@ test('visibleCoverLines hides badge by default and keeps stored coverLines', () 
   assert.deepEqual(visibleCoverLines(null), [])
 })
 
-test('keeps series and volume lines but never trusts the model count', () => {
+test('keeps one series/volume line but never trusts the model count or subtitle role', () => {
   const lines = mergeCoverLines(
     [{ role: 'title', text: '50个反常识冷知识', fromSource: false }],
     ['500个生活冷知识（第一集）', '500 Life Facts · Volume 1', '原创作者：@图解万物', '第 22 条我赌你不知道'],
@@ -87,7 +87,9 @@ test('keeps series and volume lines but never trusts the model count', () => {
   const texts = lines.map((line) => line.text)
   assert.equal(texts[0], '反常识冷知识')
   assert.ok(texts.includes('500个生活冷知识（第一集）'))
-  assert.ok(texts.includes('500 Life Facts · Volume 1'))
+  // 中英文结构行同属系列角色，只留一条；不再产生 subtitle 行。
+  assert.ok(!texts.includes('500 Life Facts · Volume 1'))
+  assert.ok(!lines.some((line) => line.role === 'subtitle'))
   // 没有从正文数出条数时，不显示「本期 N 条」。
   assert.ok(!texts.some((text) => text.includes('本期')))
   assert.ok(!texts.some((text) => text.includes('图解万物')))
@@ -132,12 +134,7 @@ test('strips an invented episode count and keeps one series line', () => {
     '风油精能口服？这些冷知识太反常识',
   )
   const texts = lines.map((line) => line.text)
-  assert.deepEqual(texts, [
-    '风油精能口服？这些冷知识太反常识',
-    '500个生活冷知识(第二集)',
-    '500 Life Facts Vol.2',
-    '第二集',
-  ])
+  assert.deepEqual(texts, ['风油精能口服？这些冷知识太反常识', '500个生活冷知识(第二集)', '第二集'])
   assert.equal(lines.filter((line) => line.role === 'series').length, 1)
 })
 
@@ -297,7 +294,7 @@ test('drops hashtag metadata lines and repeated title lines from cover text', ()
   )
   assert.deepEqual(
     parsed.coverLines.map((line) => line.text),
-    ['生活冷知识(第三集)', '500 Life Curiosities · Volume III'],
+    ['生活冷知识(第三集)'],
   )
   assert.equal(parsed.coverLine, '生活冷知识(第三集)')
 
@@ -424,7 +421,7 @@ test('selected title wins over the model cover title and stays synced after edit
   assert.equal(coverLineTitleOf(null, '原标题就是这条'), '原标题就是这条')
 })
 
-test('keeps the original episode-prefixed title and original cover subtitle when used as main title', () => {
+test('keeps the original episode-prefixed title and drops subtitle lines when used as main title', () => {
   const merged = mergeCoverLines(
     [
       { role: 'series', text: '500个生活冷知识(第四集)', fromSource: true },
@@ -436,8 +433,9 @@ test('keeps the original episode-prefixed title and original cover subtitle when
   )
   assert.deepEqual(
     merged.map((line) => `${line.role}:${line.text}`),
-    ['title:第4集 | 500个生活冷知识第四集。', 'subtitle:500 Life Trivia · Volume IV'],
+    ['title:第4集 | 500个生活冷知识第四集。', 'series:500 Life Trivia · Volume IV'],
   )
+  assert.ok(!merged.some((line) => line.role === 'subtitle'))
 })
 
 test('rejects publish body over 100 chars and allows empty cta', () => {

@@ -1,5 +1,6 @@
 /** 美甲工作台项目仓储：草稿整条存，读取时清洗并补齐槽位计划。 */
 
+import { sanitizeNailConcept } from '../nail/concept.ts'
 import { buildNailPlans, createNailDraft, mergeNailPlans } from '../nail/plan.ts'
 import {
   DEFAULT_NAIL_SPEC,
@@ -10,9 +11,9 @@ import {
   NAIL_SLOT_META,
 } from '../nail/presets.ts'
 import type {
+  NailBatchInfo,
   NailCopy,
   NailDraft,
-  NailLanguage,
   NailMode,
   NailPlan,
   NailPlanStatus,
@@ -126,15 +127,32 @@ function sanitizePlan(value: unknown, index: number): NailPlan | null {
   }
 }
 
+function sanitizeBatch(value: unknown): NailBatchInfo | null {
+  if (!isRecord(value)) return null
+  const id = readString(value.id, '', 200)
+  const name = readString(value.name, '', 200)
+  const index = readNumber(value.index, -1)
+  const size = readNumber(value.size, 0)
+  if (!id || index < 0 || size <= 0) return null
+  return {
+    id,
+    name: name || 'Nail Collection',
+    index: Math.floor(index),
+    size: Math.max(1, Math.floor(size)),
+    createdAt: readString(value.createdAt, '', 80) || new Date().toISOString(),
+  }
+}
+
 function sanitizeDraft(value: unknown, fallbackId: string): NailDraft {
   const record = isRecord(value) ? value : {}
   const mode: NailMode = record.mode === 'preview' ? 'preview' : 'listing'
   const base = createNailDraft(mode)
   const platform = readString(record.platform, base.platform) as NailPlatform
-  const language: NailLanguage = record.language === 'zh' ? 'zh' : 'en'
   const sourceSizes = sanitizeSourceSizes(record.sourceSizes)
   const handImageId = readNullableString(record.handImageId)
   const designImageIds = readStringArray(record.designImageIds, 3).filter((id) => id !== handImageId)
+  const concept = designImageIds.length > 0 ? null : sanitizeNailConcept(record.concept)
+  const batch = sanitizeBatch(record.batch)
   const rawPlans = Array.isArray(record.plans)
     ? record.plans.map((item, index) => sanitizePlan(item, index)).filter((item): item is NailPlan => item !== null)
     : []
@@ -146,7 +164,7 @@ function sanitizeDraft(value: unknown, fallbackId: string): NailDraft {
     brand: readString(record.brand, '', 200),
     sku: readString(record.sku, '', 120),
     platform: PLATFORM_VALUES.has(platform) ? platform : base.platform,
-    language,
+    language: 'en',
     spec: sanitizeSpec(record.spec),
     designPrompt: readString(record.designPrompt, '', 2_000),
     copy: sanitizeCopy(record.copy),
@@ -154,6 +172,8 @@ function sanitizeDraft(value: unknown, fallbackId: string): NailDraft {
     handImageId,
     sourceSizes,
     includeBrandCard: record.includeBrandCard === true,
+    concept,
+    batch,
     plans: [],
     createdAt: readString(record.createdAt, base.createdAt, 80),
     updatedAt: readString(record.updatedAt, base.updatedAt, 80),
@@ -175,7 +195,7 @@ export function sanitizeNailProject(value: unknown): NailProjectRecord | null {
   return {
     id,
     mode: draft.mode,
-    name: draft.name || draft.brand || draft.sku || '未命名美甲项目',
+    name: draft.name || draft.brand || draft.sku || 'Untitled Nail Project',
     createdAt: readNumber(value.createdAt, now),
     updatedAt: readNumber(value.updatedAt, now),
     schemaVersion: readNumber(value.schemaVersion, NAIL_SCHEMA_VERSION),
@@ -197,20 +217,44 @@ export async function getNailProject(id: string): Promise<NailProjectRecord | nu
   return sanitizeNailProject(await db.get('nailProjects', id))
 }
 
-export async function saveNailProject(draft: NailDraft): Promise<NailProjectRecord> {
-  const now = Date.now()
-  const record: NailProjectRecord = {
+export function toNailProjectRecord(draft: NailDraft, now = Date.now()): NailProjectRecord {
+  return {
     id: draft.id,
     mode: draft.mode,
-    name: draft.name || draft.brand || draft.sku || '未命名美甲项目',
+    name: draft.name || draft.brand || draft.sku || 'Untitled Nail Project',
     createdAt: Date.parse(draft.createdAt) || now,
     updatedAt: now,
     schemaVersion: NAIL_SCHEMA_VERSION,
     draft: { ...draft, updatedAt: new Date(now).toISOString() },
   }
+}
+
+export async function saveNailProject(draft: NailDraft): Promise<NailProjectRecord> {
+  const record = toNailProjectRecord(draft)
   const db = await getDB()
   await db.put('nailProjects', record)
   return record
+}
+
+export interface NailRecipeEntry {
+  code: string
+  batchId: string
+  projectId: string
+}
+
+/** 批量创建项目与配方历史放在同一事务里，避免只写入半批。 */
+export async function saveNailBatchProjects(
+  drafts: NailDraft[],
+  entries: NailRecipeEntry[],
+): Promise<NailProjectRecord[]> {
+  const now = Date.now()
+  const records = drafts.map((draft) => toNailProjectRecord(draft, now))
+  const db = await getDB()
+  const tx = db.transaction(['nailProjects', 'nailRecipeHistory'], 'readwrite')
+  for (const record of records) await tx.objectStore('nailProjects').put(record)
+  for (const entry of entries) await tx.objectStore('nailRecipeHistory').put({ ...entry, createdAt: now })
+  await tx.done
+  return records
 }
 
 export async function renameNailProject(id: string, name: string): Promise<void> {

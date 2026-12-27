@@ -1,8 +1,10 @@
-import { Plus, Sparkles, X } from 'lucide-react'
-import { useEffect } from 'react'
+import { Layers, Plus, Sparkles, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { Badge, Button, PageHeader, Spinner } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import type { NailMode } from '@/lib/nail/types'
+import { NailBatchBar } from './components/NailBatchBar'
+import { NailBatchDialog } from './components/NailBatchDialog'
 import { NailExportPanel } from './components/NailExportPanel'
 import { NailPlanGrid } from './components/NailPlanGrid'
 import { NailProjectList } from './components/NailProjectList'
@@ -15,7 +17,8 @@ const MODES: Array<{ id: NailMode; label: string; description: string }> = [
   {
     id: 'listing',
     label: '穿戴甲上新图包',
-    description: '白底/手模/场景/细节 + 尺寸卡/步骤卡 + 可选品牌卡；素材可选，不传按规格生成概念款',
+    description:
+      '白底/全套平铺/手模/场景/细节/光变 + 尺寸卡/步骤卡/清单卡 + 可选品牌卡；素材可选，不传按规格生成概念款',
   },
   {
     id: 'preview',
@@ -28,13 +31,17 @@ export function NailsPage() {
   const draft = useNailWorkflow((state) => state.draft)
   const booted = useNailWorkflow((state) => state.booted)
   const running = useNailWorkflow((state) => state.running)
+  const creating = useNailWorkflow((state) => state.creating)
   const error = useNailWorkflow((state) => state.error)
+  const retryAction = useNailWorkflow((state) => state.retryAction)
+  const retryLast = useNailWorkflow((state) => state.retryLast)
   const statusMessage = useNailWorkflow((state) => state.statusMessage)
   const boot = useNailWorkflow((state) => state.boot)
   const saveCurrent = useNailWorkflow((state) => state.saveCurrent)
-  const newProject = useNailWorkflow((state) => state.newProject)
+  const newProjectWithDefaults = useNailWorkflow((state) => state.newProjectWithDefaults)
   const setMode = useNailWorkflow((state) => state.setMode)
   const clearError = useNailWorkflow((state) => state.clearError)
+  const [batchOpen, setBatchOpen] = useState(false)
 
   useEffect(() => {
     void boot()
@@ -58,17 +65,32 @@ export function NailsPage() {
             {draft.mode === 'listing' ? '上新图包' : '定制预览'}
           </Badge>
         }
-        description="穿戴甲上新图包与定制预览；项目保存在本机 IndexedDB，不上传云端。"
+        description="穿戴甲上新图包与定制预览；新建项目/批次由 AI 构思英文设计默认值，项目保存在本机 IndexedDB，不上传云端。"
         actions={
-          <Button
-            size="sm"
-            variant="secondary"
-            leftIcon={<Plus className="h-3.5 w-3.5" />}
-            disabled={running}
-            onClick={() => void newProject()}
-          >
-            新建项目
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="primary"
+              leftIcon={<Layers className="h-3.5 w-3.5" />}
+              disabled={running || creating}
+              onClick={() => {
+                clearError()
+                setBatchOpen(true)
+              }}
+            >
+              新建批次
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={<Plus className="h-3.5 w-3.5" />}
+              loading={creating}
+              disabled={running || creating}
+              onClick={() => void newProjectWithDefaults()}
+            >
+              {creating ? 'AI 构思中' : '新建项目'}
+            </Button>
+          </div>
         }
       />
 
@@ -76,7 +98,7 @@ export function NailsPage() {
         <div className="shrink-0 space-y-1 border-b border-line bg-panel/60 px-4 py-1.5">
           {statusMessage ? (
             <p className="flex items-center gap-1.5 text-[10px] text-ink-3">
-              {running ? <Spinner className="h-3 w-3" /> : null}
+              {running || creating ? <Spinner className="h-3 w-3" /> : null}
               {statusMessage}
             </p>
           ) : null}
@@ -86,6 +108,17 @@ export function NailsPage() {
               className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger-soft/60 px-2.5 py-1.5 text-[10px] text-danger"
             >
               <span className="flex-1">{error}</span>
+              {retryAction ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-5 shrink-0 px-2 text-[9px]"
+                  disabled={running || creating}
+                  onClick={() => void retryLast()}
+                >
+                  一键重试
+                </Button>
+              ) : null}
               <Button
                 size="sm"
                 variant="ghost"
@@ -136,6 +169,7 @@ export function NailsPage() {
                 })}
               </div>
 
+              <NailBatchBar />
               <NailUploadPanel />
               <NailSpecForm />
               <NailPlanGrid />
@@ -149,6 +183,8 @@ export function NailsPage() {
       <footer className="shrink-0 border-t border-line bg-panel/80 px-4 py-1.5 text-[9px] text-ink-3">
         仅用于本人素材与商品图制作；商用前请确认上传素材版权、肖像授权和平台规则。
       </footer>
+
+      {batchOpen ? <NailBatchDialog onClose={() => setBatchOpen(false)} /> : null}
     </div>
   )
 }

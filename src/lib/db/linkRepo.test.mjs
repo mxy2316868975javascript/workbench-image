@@ -460,10 +460,8 @@ test('封面标题带集数前缀时读库清洗仍保留标题行', () => {
   assert.ok(record)
   assert.equal(record.draft.coverBrief?.coverLines[0]?.role, 'title')
   assert.equal(record.draft.coverBrief?.coverLines[0]?.text, '第4集 | 500个生活冷知识第四集。')
-  assert.deepEqual(record.draft.imagePlan[0]?.textLines, [
-    '第4集 | 500个生活冷知识第四集。',
-    '500 Life Trivia · Volume IV',
-  ])
+  assert.deepEqual(record.draft.imagePlan[0]?.textLines, ['第4集 | 500个生活冷知识第四集。'])
+  assert.deepEqual(record.draft.imagePlan[0]?.structure?.panels[0]?.textLineIndexes, [0])
 })
 
 test('旧封面把平台原标题放首行时读库迁移为原封面标题并重置封面样图', () => {
@@ -531,11 +529,12 @@ test('旧封面把平台原标题放首行时读库迁移为原封面标题并�
     record.draft.coverBrief?.coverLines.map((line) => line.text),
     ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV'],
   )
+  assert.ok(!record.draft.coverBrief?.coverLines.some((line) => line.role === 'subtitle'))
   assert.ok(!record.draft.coverBrief?.coverLines.some((line) => /本期/.test(line.text)))
   assert.equal(record.draft.confirmedCoverVersion, '')
   assert.notEqual(record.draft.coverVersion, 'c-old')
-  assert.deepEqual(record.draft.imagePlan[0]?.textLines, ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV'])
-  assert.deepEqual(record.draft.imagePlan[0]?.structure?.panels[0]?.textLineIndexes, [0, 1])
+  assert.deepEqual(record.draft.imagePlan[0]?.textLines, ['500个生活冷知识(第四集)'])
+  assert.deepEqual(record.draft.imagePlan[0]?.structure?.panels[0]?.textLineIndexes, [0])
   assert.equal(record.draft.imagePlan[0]?.status, 'idle')
   assert.equal(record.draft.imagePlan[0]?.imageId, null)
   assert.ok(record.draft.warnings.includes('已移除封面「本期 N 条」文案，请重新确认封面并生成样图'))
@@ -615,8 +614,8 @@ test('封面提示词版本升级时只重置封面样图并保留内容卡', ()
   assert.equal(record.draft.coverPromptRevision, 'cover-title-v5')
   assert.equal(record.draft.imagePlan[0]?.status, 'idle')
   assert.equal(record.draft.imagePlan[0]?.imageId, null)
-  assert.deepEqual(record.draft.imagePlan[0]?.textLines, ['500个生活冷知识(第四集)', '500 Life Trivia · Volume IV'])
-  assert.deepEqual(record.draft.imagePlan[0]?.structure?.panels[0]?.textLineIndexes, [0, 1])
+  assert.deepEqual(record.draft.imagePlan[0]?.textLines, ['500个生活冷知识(第四集)'])
+  assert.deepEqual(record.draft.imagePlan[0]?.structure?.panels[0]?.textLineIndexes, [0])
   assert.ok(!record.draft.coverBrief?.coverLines.some((line) => /本期/.test(line.text)))
   assert.equal(record.draft.imagePlan[1]?.status, 'done')
   assert.equal(record.draft.imagePlan[1]?.imageId, 'page-image-1')
@@ -626,6 +625,54 @@ test('封面提示词版本升级时只重置封面样图并保留内容卡', ()
   assert.equal(record.draft.previewedAt, '')
   assert.ok(record.draft.warnings.includes('封面提示词已更新，请重新生成样图'))
   assert.ok(record.draft.warnings.includes('已移除封面「本期 N 条」文案，请重新确认封面并生成样图'))
+  assert.notEqual(record.draft.coverVersion, 'c1')
+  assert.equal(record.draft.confirmedCoverVersion, '')
+})
+
+test('旧封面包含副标题或附加行时清洗后清空封面确认状态', () => {
+  const record = sanitizeLinkProject({
+    id: 'p45',
+    schemaVersion: 3,
+    draft: {
+      id: 'p45',
+      planVersion: 4,
+      coverPromptRevision: 'cover-title-v5',
+      coverBrief: {
+        titles: ['新标题'],
+        coverLine: '新标题',
+        coverLines: [
+          { role: 'title', text: '新标题', fromSource: false },
+          { role: 'subtitle', text: '旧副标题', fromSource: true },
+        ],
+        coverVisual: '画面',
+        hook: '开头',
+        caption: ['正文'],
+        cta: '',
+        tags: ['冷知识'],
+        selectedTitle: null,
+      },
+      coverVersion: 'c-old',
+      confirmedCoverVersion: 'c-old',
+      imagePlan: [
+        {
+          index: 0,
+          role: 'cover',
+          sourceIndex: 0,
+          sourceUrl: '',
+          illustration: '封面画面',
+          textLines: ['新标题', '旧副标题'],
+          imageId: 'old-cover',
+          status: 'sample',
+        },
+      ],
+    },
+  })
+  assert.ok(record)
+  assert.notEqual(record.draft.coverVersion, 'c-old')
+  assert.equal(record.draft.confirmedCoverVersion, '')
+  assert.deepEqual(record.draft.imagePlan[0]?.textLines, ['新标题'])
+  assert.ok(record.draft.warnings.some((warning) => warning.includes('已移除封面副标题或附加文字行')))
+  assert.ok(!record.draft.warnings.includes('封面提示词已更新，请重新生成样图'))
 })
 test('清洗保留内容卡版式并在非法值时回退跟随解析', () => {
   const base = { id: 'p9', schemaVersion: 3, draft: { id: 'p9', planVersion: 4 } }

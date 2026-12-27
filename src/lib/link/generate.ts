@@ -11,7 +11,14 @@ import { parseCoverBrief, stripEpisodeCountLabel } from './cover-brief.ts'
 import { buildCoverRetryPrompt, buildCoverSystemPrompt } from './cover-prompt.ts'
 import { buildLinkImagePrompt, surfaceVariationHint } from './image-prompt.ts'
 import { parsePageContent, quoteCardPanelCount } from './page-structure.ts'
-import { type LinkPromptOverrides, type OptimizedLinkPrompt, parseOptimizedLinkPrompt } from './policy-retry.ts'
+import {
+  buildOptimizePromptMessages,
+  type LinkPromptOverrides,
+  type OptimizedLinkPrompt,
+  type OptimizeLinkImagePromptInput,
+  parseOptimizedLinkPrompt,
+  RETRY_PROMPT_LIMITS,
+} from './policy-retry.ts'
 import { cleanLinkSource, stripHashtags, XHS_PUBLISH_SPEC } from './publish-spec.ts'
 import { applyQuoteCardFrame } from './quote-card-frame.ts'
 import type { GenerationConfig, LinkCoverBrief, LinkImagePlan, LinkPageStructure, LinkSource } from './types'
@@ -230,89 +237,36 @@ export async function buildCoverBrief(input: {
   return result.data
 }
 
-const OPTIMIZE_IMAGE_PROMPT_SYSTEM = `你是小红书图文生图提示词的安全改写助手。
-输入是当前生图模板中可能触发上游图片内容审核的字段。请在不改变原意、主体、构图、画风和语言的前提下，把措辞改成中性、客观、非血腥、非暴露、非惊悚、非医疗暗示的表达。
-硬性规则：
-- 只改写提供的内容字段，字段名和 JSON 结构见用户消息；不要输出解释。
-- 保持输入语言，不要翻译成别的语言。
-- 不新增事实、人物、数字、品牌、平台名或作者名，不写 # 或 ＃ 话题标签。
-- 不要重写或输出图上必须出现的文字行；这些文字只用于理解题材，生成时仍会由程序逐字保留。
-- 按输入给出的分格数量和顺序分别改写每格画面描述，不要增删分格或改变顺序。
-- 如果内容本身明确违规、无法在不改变事实的前提下安全改写，就把对应字段清空。
-- 只输出 JSON，不要 Markdown 代码块或解释。`
-
-/** 让文本模型改写可能触发图片内容审核的主题、画面和画风描述。 */
-export async function optimizeLinkImagePrompt(input: {
-  planRole: LinkImagePlan['role']
-  sourceTitle?: string
-  topic: string
-  illustration: string
-  styleNote: string
-  /** 卡片每格当前画面描述；position 用于提示词标签，输出按同顺序数组 */
-  panels?: Array<{ position?: string; illustration: string }>
-  textLines: string[]
-  signal?: AbortSignal
-}): Promise<OptimizedLinkPrompt> {
+/** 让文本模型改写主题、画面和画风描述；重试模式会结合失败原因重写并丰富画面。 */
+export async function optimizeLinkImagePrompt(input: OptimizeLinkImagePromptInput): Promise<OptimizedLinkPrompt> {
   if (!ENDPOINTS.text.baseUrl || !ENDPOINTS.text.model) {
     throw new AppError({ kind: 'validation', message: '未配置文本模型，无法 AI 优化提示词' })
   }
-  const panelSpecs = input.panels ?? []
-  const panels = panelSpecs.map((panel) => panel.illustration.trim()).filter(Boolean)
-  const hasPanels = panels.length > 0
-  const outputShape = hasPanels
-    ? `{"topic":"...","illustration":"...","styleNote":"...","panelIllustrations":[${panelSpecs
-        .map((_, index) => `"第 ${index + 1} 格画面描述"`)
-        .join(',')}]}`
-    : '{"topic":"...","illustration":"...","styleNote":"..."}'
-  const content: ChatContentPart[] = [
-    {
-      type: 'text',
-      text: [
-        `图片类型：${input.planRole === 'cover' ? '封面' : '内容卡片'}`,
-        '语言：简体中文',
-        `原标题：${input.sourceTitle?.trim() || '无'}`,
-        `当前主题：${input.topic.trim() || '无'}`,
-        `当前画面描述：${input.illustration.trim() || '无'}`,
-        `当前画风说明：${input.styleNote.trim() || '无'}`,
-        ...(hasPanels
-          ? [
-              '当前分格画面（请按相同顺序输出 panelIllustrations）：',
-              ...panelSpecs.map(
-                (panel, index) => `- ${panel.position?.trim() || `第 ${index + 1} 格`}：${panel.illustration.trim()}`,
-              ),
-            ]
-          : []),
-        `请输出 JSON 结构：${outputShape}`,
-        '图上必须出现的文字（只用于理解题材，不要改写也不要回显）：',
-        input.textLines.length > 0
-          ? input.textLines
-              .filter((line) => line.trim())
-              .slice(0, 20)
-              .map((line) => `- ${line}`)
-              .join('\n')
-          : '无',
-      ].join('\n'),
-    },
-  ]
+  const messages = buildOptimizePromptMessages(input)
+  const content: ChatContentPart[] = [{ type: 'text', text: messages.user }]
   const result = await chatJson(
     { baseUrl: ENDPOINTS.text.baseUrl },
     {
       model: ENDPOINTS.text.model,
       messages: [
-        { role: 'system', content: OPTIMIZE_IMAGE_PROMPT_SYSTEM },
+        { role: 'system', content: messages.system },
         { role: 'user', content },
       ],
-      temperature: 0.3,
-      maxTokens: hasPanels ? 2_000 : 1_200,
+      temperature: input.purpose === 'retry' ? 0.4 : 0.3,
+      maxTokens: messages.maxTokens,
     },
     {
-      baseMaxTokens: hasPanels ? 2_000 : 1_200,
-      maxMaxTokens: hasPanels ? 4_000 : 2_400,
-      parse: parseOptimizedLinkPrompt,
+      baseMaxTokens: messages.maxTokens,
+      maxMaxTokens: messages.maxMaxTokens,
+      parse: (raw) =>
+        parseOptimizedLinkPrompt(raw, {
+          limits: input.purpose === 'retry' ? RETRY_PROMPT_LIMITS : undefined,
+          forbiddenTerms: input.forbiddenTerms,
+        }),
       signal: input.signal,
       connectTimeoutMs: 60_000,
       idleTimeoutMs: 120_000,
-      logLabel: '链接拆解·AI 优化提示词',
+      logLabel: input.purpose === 'retry' ? '链接拆解·重试改写提示词' : '链接拆解·AI 优化提示词',
     },
   )
   return result.data

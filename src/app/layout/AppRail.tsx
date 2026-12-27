@@ -1,4 +1,4 @@
-import { Activity, BookUser, Home, Info, Link2, type LucideIcon, Sparkles } from 'lucide-react'
+import { Activity, BookUser, Home, Info, Link2, type LucideIcon, Sparkles, Workflow } from 'lucide-react'
 import { Link, NavLink } from 'react-router-dom'
 import { cn } from '@/lib/cn'
 import { APP_NAME } from '@/lib/env'
@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { to: '/links', label: '链接拆解', icon: Link2, end: true },
   { to: '/nails', label: '美甲', icon: Sparkles, end: true },
   { to: '/characters', label: '角色卡', icon: BookUser, end: false },
+  { to: '/workflow', label: '工作流', icon: Workflow, end: true },
 ] as const
 
 /** 品牌砖：底色与侧栏一致，细描边加冷色微光托住粉紫到青的渐变字标 */

@@ -4,6 +4,7 @@ import {
   assertLinkUrl,
   detectPlatform,
   extractUrlFromText,
+  linkMiddleware,
   normalizeDouyinSource,
   normalizeXhsSource,
   parseCount,
@@ -158,4 +159,93 @@ test('douyin accepts script-extracted urlList image arrays and keeps long signed
   assert.equal(source.imageUrls[1].length > 400, true)
   assert.equal(source.stats.likes, null)
   assert.equal(source.stats.collects, null)
+})
+
+function invokeLinkMiddleware(input) {
+  return new Promise((resolve, reject) => {
+    const res = {
+      statusCode: 200,
+      headers: {},
+      setHeader(key, value) {
+        this.headers[key.toLowerCase()] = String(value)
+      },
+      end(payload) {
+        resolve({ status: this.statusCode, headers: this.headers, body: payload })
+      },
+    }
+    const req = { method: input.method, url: input.url, headers: input.headers }
+    Promise.resolve(linkMiddleware(req, res, () => resolve({ next: true }))).catch(reject)
+  })
+}
+
+test('link image proxy rejects spoofed host and SVG, and adds safe headers for raster images', async () => {
+  const originalFetch = globalThis.fetch
+  try {
+    const blocked = await invokeLinkMiddleware({
+      method: 'GET',
+      url: '/api/link/image?url=https://evilxhscdn.com/a.png',
+      headers: { host: '127.0.0.1:5173' },
+    })
+    assert.equal(blocked.status, 403)
+
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    globalThis.fetch = async () =>
+      new Response(png, { status: 200, headers: { 'content-type': 'image/png' } })
+    const ok = await invokeLinkMiddleware({
+      method: 'GET',
+      url: '/api/link/image?url=https://img.xhscdn.com/a.png',
+      headers: { host: '127.0.0.1:5173' },
+    })
+    assert.equal(ok.status, 200)
+    assert.equal(ok.headers['content-type'], 'image/png')
+    assert.equal(ok.headers['x-content-type-options'], 'nosniff')
+    assert.match(ok.headers['content-security-policy'], /sandbox/)
+
+    globalThis.fetch = async () =>
+      new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
+        status: 200,
+        headers: { 'content-type': 'image/svg+xml' },
+      })
+    const svg = await invokeLinkMiddleware({
+      method: 'GET',
+      url: '/api/link/image?url=https://img.xhscdn.com/a.svg',
+      headers: { host: '127.0.0.1:5173' },
+    })
+    assert.equal(svg.status, 403)
+
+    const calls = []
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), redirect: init?.redirect })
+      return new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/a.png' } })
+    }
+    const redirect = await invokeLinkMiddleware({
+      method: 'GET',
+      url: '/api/link/image?url=https://img.xhscdn.com/a.png',
+      headers: { host: '127.0.0.1:5173' },
+    })
+    assert.equal(redirect.status, 403)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].redirect, 'manual')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('link jobs middleware rejects cross-site requests and non-JSON posts', async () => {
+  const crossSite = await invokeLinkMiddleware({
+    method: 'POST',
+    url: '/api/link/jobs',
+    headers: {
+      host: '127.0.0.1:5173',
+      origin: 'https://evil.example',
+      'content-type': 'application/json',
+    },
+  })
+  assert.equal(crossSite.status, 403)
+  const textPlain = await invokeLinkMiddleware({
+    method: 'POST',
+    url: '/api/link/jobs',
+    headers: { host: '127.0.0.1:5173', 'content-type': 'text/plain' },
+  })
+  assert.equal(textPlain.status, 415)
 })

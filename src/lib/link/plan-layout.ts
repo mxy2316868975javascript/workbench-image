@@ -38,6 +38,27 @@ export function isDeliverySelected(plan: Pick<LinkImagePlan, 'role' | 'deliveryS
   return plan.role === 'cover' || plan.deliverySelected !== false
 }
 
+/** 全选/取消全选内容卡片：全选按输出顺序最多勾选 max 张，封面保持原状。 */
+export function applyAllDeliverySelection<T extends Pick<LinkImagePlan, 'index' | 'role' | 'deliverySelected'>>(
+  plans: T[],
+  selected: boolean,
+  max: number,
+): T[] {
+  const limit = Math.max(0, max)
+  const selectedPageIndexes = new Set(
+    selected
+      ? sortPlansByOutputOrder(pagePlansOf(plans))
+          .slice(0, limit)
+          .map((plan) => plan.index)
+      : [],
+  )
+  return plans.map((plan) =>
+    plan.role === 'page'
+      ? ({ ...plan, deliverySelected: selected ? selectedPageIndexes.has(plan.index) : false } as T)
+      : plan,
+  )
+}
+
 export function sortPlansByOutputOrder<T extends { index: number }>(plans: T[]): T[] {
   return plans.slice().sort((left, right) => left.index - right.index)
 }

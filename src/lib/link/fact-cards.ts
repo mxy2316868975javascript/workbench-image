@@ -556,6 +556,38 @@ export function collectFactCandidates(
   return factsFromLines(captionLines, author, terms)
 }
 
+/** 大型图文信息图 OCR 会切出几百条碎片；最多保留代表性事实，避免规划输出被截断。 */
+export const MAX_FACT_CANDIDATES = 32
+
+export function limitFactCandidates(candidates: FactCandidate[], maxCount = MAX_FACT_CANDIDATES): FactCandidate[] {
+  if (candidates.length <= maxCount) return candidates
+  const groups = new Map<string, FactCandidate[]>()
+  for (const candidate of candidates) {
+    const key = candidate.sourceImageIndexes.length > 0 ? candidate.sourceImageIndexes.join(',') : 'none'
+    const list = groups.get(key) ?? []
+    list.push(candidate)
+    groups.set(key, list)
+  }
+  const groupLists = [...groups.values()]
+  const selected = new Set<FactCandidate>()
+  let round = 0
+  let progressed = true
+  while (selected.size < maxCount && progressed) {
+    progressed = false
+    for (const list of groupLists) {
+      if (selected.size >= maxCount) break
+      const candidate = list[round]
+      if (!candidate) continue
+      selected.add(candidate)
+      progressed = true
+    }
+    round += 1
+  }
+  return candidates
+    .filter((candidate) => selected.has(candidate))
+    .map((candidate, index) => ({ ...candidate, id: `fact-${index + 1}` }))
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -863,11 +895,13 @@ export async function buildFactCards(input: {
   signal?: AbortSignal
   onProgress?: (progress: import('../openai/json.ts').ChatJsonProgress) => void
 }): Promise<FactCardDraft[]> {
-  const candidates = collectFactCandidates(input.noteContent, {
-    excludeImageIndexes: input.excludeImageIndexes,
-    author: input.source.author,
-    authorTerms: input.authorTerms,
-  })
+  const candidates = limitFactCandidates(
+    collectFactCandidates(input.noteContent, {
+      excludeImageIndexes: input.excludeImageIndexes,
+      author: input.source.author,
+      authorTerms: input.authorTerms,
+    }),
+  )
   if (candidates.length === 0) {
     throw new AppError({ kind: 'validation', message: '没有读到可用的原文金句，无法生成金句卡' })
   }
@@ -958,7 +992,7 @@ ${examplePages}`
       )
       .join('\n'),
   ].join('\n')
-  const outputBudget = Math.min(12_000, Math.max(4_000, candidates.length * 180))
+  const outputBudget = Math.min(16_000, Math.max(4_000, candidates.length * 240))
   const result = await chatJson(
     { baseUrl: ENDPOINTS.text.baseUrl },
     {
@@ -973,7 +1007,7 @@ ${examplePages}`
     },
     {
       baseMaxTokens: outputBudget,
-      maxMaxTokens: Math.min(24_000, outputBudget * 2),
+      maxMaxTokens: Math.min(32_000, outputBudget * 2),
       retryPrompt: `上次输出无法解析、漏项或分格不符合规则。请只输出完整 JSON：${
         contentLayout === 'single'
           ? 'pages 中每页 layout 必须为 single(1 格)'

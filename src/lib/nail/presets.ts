@@ -42,30 +42,31 @@ export function nailPlatformPreset(id: NailPlatform): NailPlatformPreset {
 export interface NailOption {
   value: string
   label: string
+  enLabel: string
 }
 
 export const NAIL_SHAPES: NailOption[] = [
-  { value: 'square', label: '方形' },
-  { value: 'squoval', label: '方圆' },
-  { value: 'oval', label: '椭圆' },
-  { value: 'almond', label: '杏仁' },
-  { value: 'coffin', label: '梯形' },
-  { value: 'stiletto', label: '尖形' },
+  { value: 'square', label: '方形', enLabel: 'Square' },
+  { value: 'squoval', label: '方圆', enLabel: 'Squoval' },
+  { value: 'oval', label: '椭圆', enLabel: 'Oval' },
+  { value: 'almond', label: '杏仁', enLabel: 'Almond' },
+  { value: 'coffin', label: '梯形', enLabel: 'Coffin' },
+  { value: 'stiletto', label: '尖形', enLabel: 'Stiletto' },
 ]
 
 export const NAIL_LENGTHS: NailOption[] = [
-  { value: 'short', label: '短款' },
-  { value: 'medium', label: '中长' },
-  { value: 'long', label: '长款' },
-  { value: 'extra-long', label: '超长' },
+  { value: 'short', label: '短款', enLabel: 'Short' },
+  { value: 'medium', label: '中长', enLabel: 'Medium' },
+  { value: 'long', label: '长款', enLabel: 'Long' },
+  { value: 'extra-long', label: '超长', enLabel: 'Extra Long' },
 ]
 
 export const NAIL_SIZE_SYSTEMS: NailOption[] = [
-  { value: 'XS', label: 'XS' },
-  { value: 'S', label: 'S' },
-  { value: 'M', label: 'M' },
-  { value: 'L', label: 'L' },
-  { value: 'custom', label: '定制尺寸' },
+  { value: 'XS', label: 'XS', enLabel: 'XS' },
+  { value: 'S', label: 'S', enLabel: 'S' },
+  { value: 'M', label: 'M', enLabel: 'M' },
+  { value: 'L', label: 'L', enLabel: 'L' },
+  { value: 'custom', label: '定制尺寸', enLabel: 'Custom' },
 ]
 
 export const DEFAULT_NAIL_SPEC: NailSpec = {
@@ -79,7 +80,17 @@ export const DEFAULT_NAIL_SPEC: NailSpec = {
   notes: '',
 }
 
-export const LISTING_BASE_SLOTS: NailSlot[] = ['hero', 'hand', 'lifestyle', 'detail', 'size-guide', 'apply-guide']
+export const LISTING_BASE_SLOTS: NailSlot[] = [
+  'hero',
+  'full-set',
+  'hand',
+  'lifestyle',
+  'detail',
+  'light-change',
+  'size-guide',
+  'apply-guide',
+  'whats-included',
+]
 
 export const PREVIEW_SLOTS: NailSlot[] = ['preview-full', 'preview-close', 'spec-card']
 
@@ -93,11 +104,14 @@ export interface NailSlotMeta {
 
 export const NAIL_SLOT_META: Record<NailSlot, NailSlotMeta> = {
   hero: { title: '白底主图', kind: 'ai', defaultWidth: 1080, defaultHeight: 1080 },
+  'full-set': { title: '全套平铺图', kind: 'ai', defaultWidth: 1080, defaultHeight: 1080 },
   hand: { title: '手模佩戴图', kind: 'ai', defaultWidth: 1080, defaultHeight: 1080 },
   lifestyle: { title: '生活场景图', kind: 'ai', defaultWidth: 1080, defaultHeight: 1080 },
   detail: { title: '细节特写图', kind: 'ai', defaultWidth: 1080, defaultHeight: 1080 },
+  'light-change': { title: '双光线对比图', kind: 'ai', defaultWidth: 1080, defaultHeight: 1080 },
   'size-guide': { title: '尺寸/甲型卡', kind: 'composite', defaultWidth: 1080, defaultHeight: 1080 },
   'apply-guide': { title: '粘贴步骤卡', kind: 'composite', defaultWidth: 1080, defaultHeight: 1080 },
+  'whats-included': { title: '包装配件清单卡', kind: 'composite', defaultWidth: 1080, defaultHeight: 1080 },
   'brand-card': { title: '品牌包装卡', kind: 'composite', defaultWidth: 1080, defaultHeight: 1080 },
   'preview-full': { title: '整手佩戴预览', kind: 'ai', defaultWidth: 1080, defaultHeight: 1350 },
   'preview-close': { title: '局部特写预览', kind: 'ai', defaultWidth: 1080, defaultHeight: 1350 },
@@ -113,6 +127,10 @@ export function optionLabel(options: NailOption[], value: string): string {
   return options.find((item) => item.value === value)?.label ?? value
 }
 
+export function optionEnLabel(options: NailOption[], value: string): string {
+  return options.find((item) => item.value === value)?.enLabel ?? value
+}
+
 export function nailShapeLabel(value: string): string {
   return optionLabel(NAIL_SHAPES, value)
 }
@@ -123,6 +141,18 @@ export function nailLengthLabel(value: string): string {
 
 export function nailSizeSystemLabel(value: string): string {
   return optionLabel(NAIL_SIZE_SYSTEMS, value)
+}
+
+export function nailShapeEnLabel(value: string): string {
+  return optionEnLabel(NAIL_SHAPES, value)
+}
+
+export function nailLengthEnLabel(value: string): string {
+  return optionEnLabel(NAIL_LENGTHS, value)
+}
+
+export function nailSizeSystemEnLabel(value: string): string {
+  return optionEnLabel(NAIL_SIZE_SYSTEMS, value)
 }
 
 export function nailLanguageTag(language: NailLanguage): 'EN' | '中文' {

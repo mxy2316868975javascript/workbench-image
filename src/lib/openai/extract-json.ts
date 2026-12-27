@@ -142,3 +142,19 @@ export function extractJson(raw: string, label = '模型'): unknown {
     detail: raw.slice(0, 800),
   })
 }
+
+/** 判断输出里是否已经有完整闭合的 JSON；用于识别 finish=length 时被截断的半截输出。 */
+export function hasCompleteJson(raw: string): boolean {
+  const text = raw.trim()
+  if (!text) return false
+  for (const candidate of [text, ...fenceCandidates(text)]) {
+    const trimmed = candidate.trim()
+    if (!trimmed) continue
+    if (tryParse(trimmed).ok) return true
+    const start = trimmed.search(/[{[]/)
+    if (start < 0) continue
+    const segment = scanBalanced(trimmed, start)
+    if (segment && tryParse(segment).ok) return true
+  }
+  return false
+}

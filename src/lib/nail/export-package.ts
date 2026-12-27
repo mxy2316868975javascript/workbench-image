@@ -13,16 +13,28 @@ export interface NailExportImage {
 
 export function nailSlugify(value: string): string {
   const slug = value
-    .replace(/[\\/:*?"<>|#＃\s]+/g, '-')
+    .replace(/[\\/:*?"<>|#＃·\s]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 40)
   return slug || 'press-on-nails'
 }
 
 export function nailPackageFilename(name: string, date = new Date()): string {
+  return `nail-${nailSlugify(name)}-${filenameStamp(date)}.zip`
+}
+
+function filenameStamp(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, '0')
-  const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`
-  return `nail-${nailSlugify(name)}-${stamp}.zip`
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`
+}
+
+export function nailBatchPackageFilename(name: string, date = new Date()): string {
+  return `nail-batch-${nailSlugify(name)}-${filenameStamp(date)}.zip`
+}
+
+export function nailBatchDesignDir(index: number, name: string): string {
+  const order = String(index + 1).padStart(2, '0')
+  return `${order}-${nailSlugify(name)}`
 }
 
 export function nailExtensionFor(mime: string): string {
@@ -54,7 +66,7 @@ export function buildNailManifest(input: {
     sku: input.draft.sku,
     platform: input.draft.platform,
     platformLabel: platform.label,
-    language: input.draft.language,
+    language: 'en',
     spec: { ...input.draft.spec },
     copy: {
       title: input.draft.copy.title,
@@ -73,7 +85,7 @@ export function buildNailSpecJson(draft: NailDraft, images: NailExportImage[]): 
     brand: draft.brand,
     sku: draft.sku,
     platform: draft.platform,
-    language: draft.language,
+    language: 'en',
     spec: { ...draft.spec },
     designPrompt: draft.designPrompt,
     copy: {
@@ -100,4 +112,36 @@ export function buildNailListingMarkdown(draft: NailDraft): string {
   if (draft.copy.description.trim()) sections.push(draft.copy.description.trim())
   if (tags) sections.push(tags)
   return sections.join('\n\n')
+}
+
+export interface NailBatchDesignManifest {
+  index: number
+  name: string
+  sku: string
+  directory: string
+  conceptCode: string | null
+  conceptName: string | null
+  images: NailExportImage[]
+}
+
+export function buildNailBatchManifest(input: {
+  batch: { id: string; name: string; size: number; createdAt: string }
+  designs: NailBatchDesignManifest[]
+  exportedAt: number
+}): Record<string, unknown> {
+  return {
+    format: 'workbench-nail-batch-package',
+    version: 1,
+    exportedAt: new Date(input.exportedAt).toISOString(),
+    batch: {
+      id: input.batch.id,
+      name: input.batch.name,
+      size: input.batch.size,
+      createdAt: input.batch.createdAt,
+    },
+    designs: input.designs.map((design) => ({
+      ...design,
+      images: design.images.map((image) => ({ ...image })),
+    })),
+  }
 }

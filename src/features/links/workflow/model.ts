@@ -320,14 +320,54 @@ export function needsCoverOcr(draft: LinkDraft): boolean {
   return draft.coverSource?.ocrVersion !== draft.contentVersion
 }
 
+/** 源图槽位中仍为空的索引，用于下载中断后的续传判定。 */
+export function missingSourceImageIndexes(draft: Pick<LinkDraft, 'source'>, images: string[]): number[] {
+  const urls = draft.source?.imageUrls ?? []
+  const missing: number[] = []
+  for (let index = 0; index < urls.length; index += 1) {
+    if (!images[index]) missing.push(index)
+  }
+  return missing
+}
+
 /** 单张看效果：内容已确认且封面已确认，不要求样图已确认。 */
 export function canGenerateSingleImage(draft: LinkDraft): boolean {
-  return Boolean(
-    draft.noteContent &&
-      draft.confirmedVersion === draft.analysisVersion &&
-      isCoverConfirmed(draft) &&
-      !hasStaleAnalysis(draft),
+  return Boolean(draft.noteContent && isConfirmed(draft) && isCoverConfirmed(draft) && !hasStaleAnalysis(draft))
+}
+
+/** 当前已勾选内容卡片引用的事实 id，用于重建卡片计划后恢复交付勾选。 */
+export function selectedFactIdsOf(plans: LinkImagePlan[]): Set<string> {
+  return new Set(
+    plans
+      .filter((plan) => plan.role === 'page' && isDeliverySelected(plan))
+      .flatMap(
+        (plan) => plan.structure?.panels.flatMap((panel) => (panel.source?.factId ? [panel.source.factId] : [])) ?? [],
+      ),
   )
+}
+
+/** 有可匹配事实时严格按旧勾选恢复，并截断到交付上限；全部对不上时保留传入计划的默认勾选。 */
+export function applyDeliveryFactSelection(
+  plans: LinkImagePlan[],
+  selectedFactIds: Set<string>,
+  contentCardMax = xhsContentCardMax(false),
+): LinkImagePlan[] {
+  if (selectedFactIds.size === 0) return plans
+  const matched = plans.some(
+    (plan) =>
+      plan.role === 'page' &&
+      plan.structure?.panels.some((panel) => panel.source?.factId && selectedFactIds.has(panel.source.factId)),
+  )
+  if (!matched) return plans
+  let selectedPages = 0
+  return plans.map((plan) => {
+    if (plan.role !== 'page') return plan
+    const selectedByFact =
+      plan.structure?.panels.some((panel) => panel.source?.factId && selectedFactIds.has(panel.source.factId)) ?? false
+    if (!selectedByFact || selectedPages >= contentCardMax) return { ...plan, deliverySelected: false }
+    selectedPages += 1
+    return { ...plan, deliverySelected: true }
+  })
 }
 
 export function hasSampleImage(draft: LinkDraft): boolean {
@@ -406,13 +446,16 @@ export interface DeliveryExportState extends DeliveryProgress {
 /** 预览/导出门禁：已选交付全部生成完成且没有进行中的任务才可导出。 */
 export function deliveryExportState(draft: LinkDraft): DeliveryExportState {
   const progress = deliveryProgress(draft)
+  const withOutro = outroEnabled(draft)
   let reason: string | null = null
   if (progress.total === 0) reason = '还没有生成计划'
   else if (progress.generating > 0) reason = `还有 ${progress.generating} 张正在生成`
   else if (progress.failed > 0) reason = `有 ${progress.failed} 张生成失败`
   else if (!progress.complete) reason = `还有 ${progress.missing} 张未生成`
-  else if (outroEnabled(draft) && progress.total + 1 > XHS_PUBLISH_SPEC.imageMax) {
-    reason = `小红书单篇最多 ${XHS_PUBLISH_SPEC.imageMax} 张图片，附加收尾图后请取消 1 张内容卡片`
+  else if (progress.total + (withOutro ? 1 : 0) > XHS_PUBLISH_SPEC.imageMax) {
+    reason = withOutro
+      ? `小红书单篇最多 ${XHS_PUBLISH_SPEC.imageMax} 张图片，附加收尾图后请取消 1 张内容卡片`
+      : `小红书单篇最多 ${XHS_PUBLISH_SPEC.imageMax} 张图片，当前已选 ${progress.total} 张，请取消多余卡片`
   }
   return { ...progress, ready: reason === null, reason }
 }
@@ -793,6 +836,11 @@ export function defaultSelectedNodeId(nodes: LinkNodeView[]): LinkNodeId {
     nodes.find((node) => node.status === 'ready') ??
     nodes[0]
   return target?.id ?? 'link'
+}
+
+/** 错误条「去处理」优先定位到实际处于 error 状态的节点。 */
+export function errorNodeId(nodes: LinkNodeView[]): LinkNodeId | null {
+  return nodes.find((node) => node.status === 'error')?.id ?? null
 }
 
 /** 预览按钮是否应禁用，供 LinksPage 和 inspector preview 节点共享。 */

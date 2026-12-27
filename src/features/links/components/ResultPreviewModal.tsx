@@ -10,7 +10,7 @@ import { messageOf } from '@/lib/errors'
 import { OUTRO_IMAGE_LABEL, outroEnabled, outroImageUrl } from '@/lib/link/outro'
 import { isDeliverySelected } from '@/lib/link/plan-layout'
 import { buildDelivery, buildJsonFromDelivery, buildMarkdownFromDelivery } from '@/lib/link/preview'
-import { LINK_COPY_MAX_CHARS, LINK_CORE_TAG_COUNT, XHS_PUBLISH_SPEC } from '@/lib/link/publish-spec'
+import { LINK_COPY_MAX_CHARS, LINK_CORE_TAG_COUNT, XHS_PUBLISH_SPEC, xhsContentCardMax } from '@/lib/link/publish-spec'
 import type { LinkDeliveryConfig, LinkDraft } from '@/lib/link/types'
 import { useAppStore } from '@/store/appStore'
 import { downloadLinkPackage } from '../exportPackage'
@@ -88,6 +88,15 @@ export function ResultPreviewModal({
   const appendOutro = outroEnabled(draft)
   const outroSrc = outroImageUrl(import.meta.env.BASE_URL)
   const exportState = deliveryExportState(draft)
+  const selectedPageCount = useMemo(
+    () => draft.imagePlan.filter((plan) => plan.role === 'page' && isDeliverySelected(plan)).length,
+    [draft.imagePlan],
+  )
+  const outroLimit = xhsContentCardMax(true)
+  const outroLimitReason =
+    selectedPageCount > outroLimit
+      ? `附加收尾图后最多交付 ${outroLimit} 张内容卡片，当前已选 ${selectedPageCount} 张，请先取消 ${selectedPageCount - outroLimit} 张`
+      : null
   const selectedGeneratedCount = currentPlans.filter((plan) => Boolean(currentGenerated[plan.index])).length
   const delivery = useMemo(() => buildDelivery(draft, { generatedIndexes }), [draft, generatedIndexes])
   const markdown = useMemo(() => buildMarkdownFromDelivery(delivery), [delivery])
@@ -280,11 +289,11 @@ export function ResultPreviewModal({
           >
             导出 ZIP
           </Button>
-          <label className="flex items-center gap-1.5 text-[10px] text-ink-2">
+          <label className="flex items-center gap-1.5 text-[10px] text-ink-2" title={outroLimitReason ?? undefined}>
             <input
               type="checkbox"
               checked={appendOutro}
-              disabled={exporting}
+              disabled={exporting || Boolean(outroLimitReason)}
               onChange={(event) => onUpdateDeliveryConfig({ appendOutro: event.target.checked })}
             />
             附加收尾图
@@ -295,6 +304,7 @@ export function ResultPreviewModal({
             {LINK_CORE_TAG_COUNT} · 图片 {delivery.publish.counts.images}/{XHS_PUBLISH_SPEC.imageMax}
           </span>
         </div>
+        {outroLimitReason ? <p className="text-[10px] leading-4 text-warn">{outroLimitReason}</p> : null}
 
         <div className="flex flex-wrap gap-1 rounded-lg border border-line bg-subtle/40 p-0.5">
           {TABS.map((item) => (

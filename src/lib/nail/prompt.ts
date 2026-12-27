@@ -1,20 +1,39 @@
-/** 美甲生图提示词：参考图可全部省略，按角色动态拼接衣服款式与槽位约束。 */
+/** 美甲生图提示词：全英文模板，按设计概念逐指锁定款式，参考图可全部省略。 */
 
-import { nailLengthLabel, nailShapeLabel, nailSizeSystemLabel } from './presets.ts'
-import type { NailDraft, NailLanguage, NailReferenceRole, NailSlot } from './types.ts'
+import type { NailConcept } from './concept.ts'
+import { nailLengthEnLabel, nailShapeEnLabel, nailSizeSystemEnLabel } from './presets.ts'
+import type { NailDraft, NailReferenceRole, NailSlot } from './types.ts'
+
+function conceptSpecLines(concept: NailConcept): string[] {
+  return [
+    `[Design Concept] ${concept.name}`,
+    `Palette: ${concept.palette}`,
+    `Style: ${concept.style}`,
+    `Decorations: ${concept.decorations}`,
+    `Notes: ${concept.notes}`,
+    `Design brief: ${concept.designPrompt}`,
+    'Per-finger design (follow exactly for all five fingers; do not add, remove, or recolor any element):',
+    ...concept.fingers.map((finger) => `- ${finger.finger}: ${finger.detail}`),
+    'Keep the exact same design across every image; do not redesign.',
+  ]
+}
 
 function specLines(draft: NailDraft): string[] {
   const spec = draft.spec
   const lines = [
-    `甲型：${nailShapeLabel(spec.shape)}（${spec.shape || '按款式描述'}）`,
-    `长度：${nailLengthLabel(spec.length)}（${spec.length || '按款式描述'}）`,
-    `尺码：${nailSizeSystemLabel(spec.sizeSystem)}${spec.sizes.trim() ? `，${spec.sizes.trim()}` : ''}`,
+    `Shape: ${nailShapeEnLabel(spec.shape)} (${spec.shape || 'follow design description'})`,
+    `Length: ${nailLengthEnLabel(spec.length)} (${spec.length || 'follow design description'})`,
+    `Size system: ${nailSizeSystemEnLabel(spec.sizeSystem)}${spec.sizes.trim() ? `, ${spec.sizes.trim()}` : ''}`,
   ]
-  if (spec.palette.trim()) lines.push(`配色：${spec.palette.trim()}`)
-  if (spec.style.trim()) lines.push(`风格：${spec.style.trim()}`)
-  if (spec.decorations.trim()) lines.push(`装饰：${spec.decorations.trim()}`)
-  if (spec.notes.trim()) lines.push(`备注：${spec.notes.trim()}`)
-  if (draft.designPrompt.trim()) lines.push(`款式描述：${draft.designPrompt.trim()}`)
+  if (draft.concept) {
+    lines.push(...conceptSpecLines(draft.concept))
+    return lines
+  }
+  if (spec.palette.trim()) lines.push(`Palette: ${spec.palette.trim()}`)
+  if (spec.style.trim()) lines.push(`Style: ${spec.style.trim()}`)
+  if (spec.decorations.trim()) lines.push(`Decorations: ${spec.decorations.trim()}`)
+  if (spec.notes.trim()) lines.push(`Notes: ${spec.notes.trim()}`)
+  if (draft.designPrompt.trim()) lines.push(`Design brief: ${draft.designPrompt.trim()}`)
   return lines
 }
 
@@ -26,6 +45,7 @@ export function nailReferenceRoles(input: {
   hasHand?: boolean
 }): NailReferenceRole[] {
   if (
+    input.slot === 'whats-included' ||
     input.slot === 'size-guide' ||
     input.slot === 'apply-guide' ||
     input.slot === 'brand-card' ||
@@ -56,43 +76,41 @@ function referenceDescription(roles: NailReferenceRole[], preview: boolean): str
   const hasHand = handIndex > 0
   if (preview) {
     if (hasHand && hasDesign) {
-      return `【参考图说明】参考图 ${handIndex} = 需要编辑的手部照片；参考图 ${designIndex} = 穿戴甲设计图，是唯一设计来源。`
+      return `[Reference Images] Reference image ${handIndex} = hand photo to edit; reference image ${designIndex} = press-on nail design, the only design source.`
     }
     if (hasHand) {
-      return `【参考图说明】参考图 ${handIndex} = 需要编辑的手部照片；本次没有设计参考图，请按【款式规格】在指甲区域生成穿戴甲。`
+      return `[Reference Images] Reference image ${handIndex} = hand photo to edit; no design reference image for this request, follow [Design Spec] for the nail area.`
     }
     if (hasDesign) {
-      return `【参考图说明】参考图 ${designIndex} = 穿戴甲设计图，是唯一设计来源；本次没有手部照片，请生成一只自然的手佩戴该设计。`
+      return `[Reference Images] Reference image ${designIndex} = press-on nail design, the only design source; no hand photo for this request, generate a natural hand wearing the design.`
     }
-    return '【参考图说明】本次没有参考图；请严格按【款式规格】生成自然的手部佩戴穿戴甲效果。'
+    return '[Reference Images] No reference images for this request; follow [Design Spec] strictly to generate natural hands wearing the press-on nails.'
   }
   if (hasDesign && hasHand) {
-    return `【参考图说明】参考图 ${designIndex} = 穿戴甲设计图，是唯一设计来源；参考图 ${handIndex} = 手部/手模参考，只参考手型、肤色、姿势和光线，不要复制参考图 ${handIndex} 的指甲款式。`
+    return `[Reference Images] Reference image ${designIndex} = press-on nail design, the only design source; reference image ${handIndex} = hand/model reference, use only hand shape, skin tone, pose and lighting, do not copy its nail design.`
   }
-  if (hasDesign) return `【参考图说明】参考图 ${designIndex} = 穿戴甲设计图，是唯一设计来源。`
+  if (hasDesign)
+    return `[Reference Images] Reference image ${designIndex} = press-on nail design, the only design source.`
   if (hasHand) {
-    return `【参考图说明】参考图 ${handIndex} = 手部/手模参考，只参考手型、肤色、姿势和光线；指甲款式按【款式规格】生成，不要复制参考图原有指甲。`
+    return `[Reference Images] Reference image ${handIndex} = hand/model reference, use only hand shape, skin tone, pose and lighting; follow [Design Spec] for the nails and do not copy the original nails in the reference.`
   }
-  return '【参考图说明】本次没有参考图；请严格按【款式规格】和槽位要求生成，不要添加规格外的品牌、文字或道具。'
+  return '[Reference Images] No reference images for this request; follow [Design Spec] and the slot requirements strictly, and do not add brands, text, or props beyond the spec.'
 }
 
-function commonConstraints(language: NailLanguage, roles: NailReferenceRole[]): string {
+function commonConstraints(roles: NailReferenceRole[]): string {
   const designIndex = roles.indexOf('design') + 1
   const hasDesign = designIndex > 0
-  const textRule =
-    language === 'zh'
-      ? '画面内不要出现任何文字、字母、数字、水印、签名、品牌 logo、价格标签、平台 UI 或边框。'
-      : 'No text, letters, numbers, watermark, signature, brand logo, price tag, platform UI, or borders anywhere in the image.'
   return [
-    '硬性约束：',
+    'Hard constraints:',
     hasDesign
-      ? `1. 参考图 ${designIndex} 的穿戴甲设计是唯一设计来源，严格保持甲片颜色、图案、渐变、钻饰、金属件、手绘细节、光泽和整体风格，不重新设计、不改色、不增删装饰。`
-      : '1. 严格按【款式规格】生成甲片颜色、图案、渐变、钻饰、金属件、手绘细节、光泽和整体风格，不加入规格外的元素。',
-    `2. 甲型、长度和尺码以用户规格为准；若规格不明确，按${hasDesign ? '参考图设计' : '款式描述'}保持。`,
-    '3. 手部必须自然真实：一只手最多 5 根手指，5 个指甲数量正确，关节、皮肤、指甲边缘自然；禁止多余手指、断指、融合手指、错位指甲或重复甲片。',
-    '4. 画面干净、真实摄影质感，柔和自然光，主体清晰；不要塑料玩具感、不要卡通、不要 3D 渲染、不要插画。',
-    '5. 不要把参考图里的背景、包装、手、工具或道具原样复制进新画面，除非槽位明确要求。',
-    `6. ${textRule}`,
+      ? `1. Reference image ${designIndex} is the only design source. Keep the exact nail colors, patterns, gradients, rhinestones, metal hardware, hand-painted details, finish and overall style; do not redesign, recolor, add or remove decorations.`
+      : '1. Follow [Design Spec] strictly for nail colors, patterns, gradients, rhinestones, metal hardware, hand-painted details, finish and overall style; do not add elements outside the spec.',
+    '2. Nail shape, length and sizing follow the user spec; if the spec is unclear, keep the reference design or design description.',
+    '3. Hands must look realistic: one hand has at most five fingers and exactly five nails; joints, skin and nail edges look natural; no extra fingers, broken fingers, fused fingers, misaligned nails or duplicate nail tips.',
+    '4. Clean realistic photography look, soft natural lighting, sharp subject; no plastic toy look, no cartoon, no 3D render, no illustration.',
+    '5. Do not copy backgrounds, packaging, hands, tools or props from reference images into the new image, unless the slot explicitly asks for them.',
+    '6. No text, letters, numbers, watermark, signature, brand logo, price tag, platform UI, or borders anywhere in the image.',
+    '7. When [Design Concept] is present, follow the per-finger list exactly and do not add, remove, recolor, or restyle any decoration.',
   ].join('\n')
 }
 
@@ -101,31 +119,43 @@ function listingSlotPrompt(slot: NailSlot, roles: NailReferenceRole[]): string {
   const handIndex = roles.indexOf('hand') + 1
   const hasDesign = designIndex > 0
   const hasHand = handIndex > 0
-  const designPhrase = hasDesign ? `参考图 ${designIndex} 的穿戴甲设计` : '【款式规格】描述的穿戴甲'
+  const designPhrase = hasDesign
+    ? `the press-on nail design in reference image ${designIndex}`
+    : 'the press-on nails described in [Design Spec]'
   switch (slot) {
     case 'hero':
-      return `【本张槽位：白底产品主图】纯白无缝背景，柔光棚拍，10 片穿戴甲整齐排列（扇形或两排），展示${designPhrase}，产品占画面主体，边缘、纹理和钻饰细节清晰；不出现手、人物、包装、道具或文字。`
+      return `[Slot: white-background product hero] Pure seamless white background, soft studio lighting, 10 press-on nails neatly arranged (fan or two rows), showcasing ${designPhrase}; product fills the main frame, edges, textures and rhinestone details are crisp; no hands, people, packaging, props, or text.`
+    case 'full-set':
+      return `[Slot: full 10-piece set flat lay] Overhead flat lay of the complete 10-piece press-on nail set, showcasing ${designPhrase}: exactly 10 nails arranged in two neat rows of 5 as 5 matched pairs from thumb to pinky; each nail shows its correct size, shape, length, base color, pattern, decorations and finish with crisp edges and texture; soft even studio lighting, clean light neutral background, all 10 nails fully visible and in focus; no hands, people, packaging, props, or text.`
+    case 'light-change':
+      return `[Slot: dual-lighting finish comparison] One single square image split into two equal side-by-side panels by a thin clean vertical divider with no text labels; both panels showcase the exact same press-on nail design (${designPhrase}) at the same angle and framing: the left panel under soft diffused light, the right panel under directional warm light to reveal the finish shift such as a magnetic cat-eye band, chrome or aurora reflections, or fine glitter sparkle. Keep colors, shape, length, patterns and decorations identical in both panels; clean neutral background, nails fill the frame, crisp macro detail; no hands, people, or text.`
     case 'hand': {
       const lines = [
-        '【本张槽位：手模佩戴图】',
-        `画面中只出现一只自然的手，手指舒展、手背或侧手朝向镜头，完整展示 5 个指甲佩戴${designPhrase}的效果。`,
+        '[Slot: hand model wearing shot]',
+        `Only one natural hand appears, fingers relaxed with back or side of hand facing the camera, fully showing 5 nails wearing ${designPhrase}.`,
       ]
       if (hasDesign && hasHand) {
         lines.push(
-          `手型、肤色、姿势和光线尽量参考参考图 ${handIndex}，但指甲必须是参考图 ${designIndex} 的款式，不是参考图 ${handIndex} 的指甲。`,
+          `Follow reference image ${handIndex} for hand shape, skin tone, pose and lighting, but the nails must be the design from reference image ${designIndex}, not the nails in reference image ${handIndex}.`,
         )
       } else if (hasHand) {
-        lines.push(`手型、肤色、姿势和光线参考参考图 ${handIndex}，但指甲按【款式规格】生成，不复制参考图原有指甲。`)
+        lines.push(
+          `Follow reference image ${handIndex} for hand shape, skin tone, pose and lighting, but generate nails from [Design Spec] and do not copy the original nails in the reference.`,
+        )
       } else {
-        lines.push('使用自然、干净、真实的女性或中性手模手部，不要夸张美甲或额外饰品。')
+        lines.push(
+          'Use a natural, clean, realistic female or neutral hand model; no exaggerated manicure or extra jewelry.',
+        )
       }
-      lines.push('浅中性色干净背景，柔光，手部占画面主体，指甲清晰可辨；不要出现人脸、衣袖、其他手、工具或文字。')
+      lines.push(
+        'Clean light neutral background, soft lighting, hand fills the main frame, nails clear and readable; no face, sleeves, other hands, tools, or text.',
+      )
       return lines.join('\n')
     }
     case 'lifestyle':
-      return `【本张槽位：生活场景图】手部自然佩戴${designPhrase}，在干净明亮的日常场景中拿咖啡杯、放在桌面、翻书或轻搭在包上；浅景深，背景柔和虚化，穿戴甲保持清晰、颜色准确，不出现人脸和文字。`
+      return `[Slot: lifestyle scene] A natural hand wearing ${designPhrase} in a clean bright everyday scene, holding a coffee cup, resting on a table, turning a book page, or lightly resting on a bag; shallow depth of field with soft blurred background, press-on nails stay sharp and color-accurate; no face or text.`
     case 'detail':
-      return `【本张槽位：细节特写图】微距特写 1-2 片穿戴甲产品，展示${designPhrase}的材质、渐变、猫眼、手绘线条、钻饰和金属装饰细节；干净中性背景，柔光，浅景深，不出现手、人物和文字。`
+      return `[Slot: detail close-up] Macro close-up of 1-2 press-on nail tips showcasing the material, gradient, cat-eye shimmer, hand-painted lines, rhinestones and metal decorations of ${designPhrase}; clean neutral background, soft lighting, shallow depth of field; no hands, people, or text.`
     default:
       return ''
   }
@@ -139,46 +169,114 @@ function previewPrompt(slot: NailSlot, roles: NailReferenceRole[]): string {
   const lines: string[] = []
   if (hasHand && hasDesign) {
     lines.push(
-      '【编辑要求】',
-      `1. 只修改参考图 ${handIndex} 中指甲区域：把参考图 ${designIndex} 的穿戴甲款式准确应用到所有可见指甲上，保持甲片颜色、图案、装饰、光泽、甲型和长度。`,
-      `2. 保持参考图 ${handIndex} 的手部姿势、手指数量与形状、肤色、手腕、背景、光线、饰品、袖口和构图不变；不要把参考图 ${designIndex} 的手、背景或道具带进画面。`,
-      '3. 指甲与手指连接自然，甲片透视、比例和边缘真实；不要出现多余手指、断指、融合手指、重复甲片或漂浮甲片。',
-      '4. 真实照片质感，保留参考图 1 的清晰度和光线；不要塑料感、不要卡通、不要 3D 渲染。',
+      '[Editing requirements]',
+      `1. Edit only the nail area in reference image ${handIndex}: apply the press-on nail design from reference image ${designIndex} accurately to every visible nail, keeping tip colors, patterns, decorations, gloss, shape and length.`,
+      `2. Keep the hand pose, finger count and shape, skin tone, wrist, background, lighting, jewelry, cuffs and framing of reference image ${handIndex} unchanged; do not bring the hand, background or props from reference image ${designIndex} into the image.`,
+      '3. Nails must connect naturally to the fingers with realistic perspective, proportions and edges; no extra fingers, broken fingers, fused fingers, duplicate or floating nail tips.',
+      '4. Realistic photographic texture, keep the clarity and lighting of the reference photo; no plastic look, no cartoon, no 3D render.',
     )
   } else if (hasHand) {
     lines.push(
-      '【编辑要求】',
-      `1. 只修改参考图 ${handIndex} 中指甲区域：按【款式规格】生成一套统一的穿戴甲并应用到所有可见指甲上。`,
-      `2. 保持参考图 ${handIndex} 的手部姿势、手指数量与形状、肤色、手腕、背景、光线、饰品、袖口和构图不变；不要保留参考图原有指甲款式。`,
-      '3. 指甲与手指连接自然，甲片透视、比例和边缘真实；不要出现多余手指、断指、融合手指、重复甲片或漂浮甲片。',
-      '4. 真实照片质感，保留参考图的清晰度和光线；不要塑料感、不要卡通、不要 3D 渲染。',
+      '[Editing requirements]',
+      `1. Edit only the nail area in reference image ${handIndex}: generate one cohesive set of press-on nails from [Design Spec] and apply it to every visible nail.`,
+      `2. Keep the hand pose, finger count and shape, skin tone, wrist, background, lighting, jewelry, cuffs and framing of reference image ${handIndex} unchanged; do not keep the original nail design of the reference.`,
+      '3. Nails must connect naturally to the fingers with realistic perspective, proportions and edges; no extra fingers, broken fingers, fused fingers, duplicate or floating nail tips.',
+      '4. Realistic photographic texture, keep the clarity and lighting of the reference photo; no plastic look, no cartoon, no 3D render.',
     )
   } else if (hasDesign) {
     lines.push(
-      '【生成要求】',
-      `1. 参考图 ${designIndex} 是穿戴甲设计图，请生成一只自然的手佩戴该设计；5 个指甲清晰可见，甲片颜色、图案、装饰、甲型和长度与参考图一致。`,
-      '2. 使用自然、干净、真实的女性或中性手模手部，手部结构自然；不要出现人脸、衣袖、工具或包装。',
-      '3. 浅中性色干净背景，柔光，手部占画面主体，指甲清晰可辨；不要塑料感、不要卡通、不要 3D 渲染。',
+      '[Generation requirements]',
+      `1. Reference image ${designIndex} is the press-on nail design; generate a natural hand wearing this design with 5 clearly visible nails whose colors, patterns, decorations, shape and length match the reference.`,
+      '2. Use a natural, clean, realistic female or neutral hand model with natural hand structure; no face, sleeves, tools, or packaging.',
+      '3. Clean light neutral background, soft lighting, hand fills the main frame, nails clear and readable; no plastic look, no cartoon, no 3D render.',
     )
   } else {
     lines.push(
-      '【生成要求】',
-      '1. 本次没有参考图，请严格按【款式规格】生成一套统一的穿戴甲，并让一只自然的手佩戴；5 个指甲清晰可见。',
-      '2. 使用自然、干净、真实的女性或中性手模手部，手部结构自然；不要出现人脸、衣袖、工具或包装。',
-      '3. 浅中性色干净背景，柔光，手部占画面主体，指甲清晰可辨；不要塑料感、不要卡通、不要 3D 渲染。',
+      '[Generation requirements]',
+      '1. No reference images for this request: follow [Design Spec] strictly to generate one cohesive set of press-on nails and have a natural hand wear it; 5 nails clearly visible.',
+      '2. Use a natural, clean, realistic female or neutral hand model with natural hand structure; no face, sleeves, tools, or packaging.',
+      '3. Clean light neutral background, soft lighting, hand fills the main frame, nails clear and readable; no plastic look, no cartoon, no 3D render.',
     )
   }
   if (slot === 'preview-close') {
     lines.push(
-      '【本张槽位：局部特写预览】取景更贴近指甲，重点展示 2-3 个指甲的款式和细节，但仍保持自然手部结构、姿势和背景。',
+      '[Slot: close-up preview] Frame closer to the nails, focusing on the design and details of 2-3 nails, while keeping natural hand structure, pose and background.',
     )
   } else {
-    lines.push('【本张槽位：整手佩戴预览】完整展示整只手和 5 个指甲的佩戴效果。')
+    lines.push('[Slot: full-hand preview] Show the full hand and all 5 nails wearing the design.')
   }
   return lines.join('\n')
 }
 
-/** 生成单个槽位的完整提示词；合成卡槽位返回空字符串。 */
+const NO_REFERENCE_QUALITY_RULES =
+  'Realistic high-end commercial photography, soft natural lighting, crisp focus and accurate colors. No plastic toy look, no cartoon, no 3D render, no illustration. Do not render any text, letters, numbers, logos, watermarks, price tags, platform UI, or borders. Keep every nail identical to the design above across all fingers.'
+
+function withPeriod(value: string): string {
+  const text = value.trim()
+  return /[.!?]$/.test(text) ? text : `${text}.`
+}
+
+function noReferenceDesignText(draft: NailDraft): string {
+  const spec = draft.spec
+  const lines = [
+    `Nail shape: ${nailShapeEnLabel(spec.shape)} (${spec.shape || 'follow design description'}).`,
+    `Nail length: ${nailLengthEnLabel(spec.length)} (${spec.length || 'follow design description'}).`,
+    `Size system: ${nailSizeSystemEnLabel(spec.sizeSystem)}${spec.sizes.trim() ? `, ${spec.sizes.trim()}` : ''}.`,
+  ]
+  if (draft.concept) {
+    lines.push(
+      `Design name: ${withPeriod(draft.concept.name)}`,
+      `Color palette: ${withPeriod(draft.concept.palette)}`,
+      `Finish and style: ${withPeriod(draft.concept.style)}`,
+      `Decorations: ${withPeriod(draft.concept.decorations)}`,
+      `Design notes: ${withPeriod(draft.concept.notes)}`,
+      `Overall design brief: ${withPeriod(draft.concept.designPrompt)}`,
+      `Exact per-finger design: ${withPeriod(
+        draft.concept.fingers.map((finger) => `${finger.finger} — ${finger.detail.trim()}`).join(' '),
+      )}`,
+    )
+  } else {
+    if (spec.palette.trim()) lines.push(`Color palette: ${withPeriod(spec.palette)}`)
+    if (spec.style.trim()) lines.push(`Finish and style: ${withPeriod(spec.style)}`)
+    if (spec.decorations.trim()) lines.push(`Decorations: ${withPeriod(spec.decorations)}`)
+    if (spec.notes.trim()) lines.push(`Design notes: ${withPeriod(spec.notes)}`)
+    if (draft.designPrompt.trim()) lines.push(`Overall design brief: ${withPeriod(draft.designPrompt)}`)
+  }
+  return lines.join('\n')
+}
+
+/** 无参考图时输出纯描述式生图提示，避免图片模型追问要上传参考图。 */
+function noReferenceListingPrompt(slot: NailSlot, draft: NailDraft): string {
+  const design = noReferenceDesignText(draft)
+  const tail = `${design}\n${NO_REFERENCE_QUALITY_RULES}`
+  switch (slot) {
+    case 'hero':
+      return `Professional studio product photograph of a complete 10-piece press-on nail set on a pure seamless white background with soft studio lighting. All 10 nails are neatly arranged in two clean rows or a fan, product fills the main frame, with crisp edges, surfaces, textures and rhinestone detail sharp and readable. No hands, people, packaging, props, or text.\n${tail}`
+    case 'full-set':
+      return `Overhead flat lay photograph of the complete 10-piece press-on nail set, showing exactly 10 nails arranged in two neat rows of 5 as 5 matched pairs from thumb to pinky. Each nail shows its correct size, shape, length, base color, pattern, decorations and finish with crisp edges and texture. Soft even studio lighting, clean light neutral background, all 10 nails fully visible and in focus; no hands, people, packaging, props, or text.\n${tail}`
+    case 'light-change':
+      return `One square image split into two equal side-by-side panels by a thin clean vertical divider with no text labels. Both panels show the exact same press-on nail design from the same angle and framing: the left panel under soft diffused light, the right panel under directional warm light to reveal the finish shift such as a magnetic cat-eye band, chrome or aurora reflections, or fine glitter sparkle. Keep colors, shape, length, patterns and decorations identical in both panels; clean neutral background, nails fill the frame, crisp macro detail; no hands, people, or text.\n${tail}`
+    case 'hand':
+      return `Realistic close photograph of one natural hand wearing the press-on nail set described below, fingers relaxed with the back or side of the hand facing the camera and all five nails clearly visible. Use a clean, realistic female or neutral hand model with natural hand structure, exactly five fingers and five nails, natural joints and edges; no face, no sleeves, no other hands, no tools, no jewelry unless specified. Clean light neutral background, soft lighting, hand fills the main frame, nails sharp and readable; no text.\n${tail}`
+    case 'lifestyle':
+      return `Clean bright lifestyle photograph of one natural hand wearing the press-on nail set described below, holding a coffee cup, resting on a table, turning a book page, or lightly resting on a bag. Shallow depth of field with a soft blurred background, press-on nails remain sharp and color-accurate; no face, no people, no text.\n${tail}`
+    case 'detail':
+      return `Macro close-up photograph of 1-2 press-on nail tips showcasing the material, gradient, cat-eye shimmer, hand-painted lines, rhinestones and metal decorations of the design described below. Clean neutral background, soft lighting, shallow depth of field, crisp detail; no hands, people, or text.\n${tail}`
+    default:
+      return ''
+  }
+}
+
+function noReferencePreviewPrompt(slot: NailSlot, draft: NailDraft): string {
+  const design = noReferenceDesignText(draft)
+  const framing =
+    slot === 'preview-close'
+      ? 'Frame closer to the nails, focusing on 2-3 nails and their details while keeping natural hand structure and a clean background.'
+      : 'Show the complete hand and all five nails wearing the design.'
+  return `Realistic photograph of one natural hand wearing the press-on nail set described below, hand relaxed with the back or side of the hand facing the camera so all five nails are clearly visible. Use clean realistic hand structure with exactly five fingers and five nails, natural joints and edges; no face, no sleeves, no other hands, no tools, no packaging. Clean light neutral background, soft lighting, hand fills the main frame, nails sharp and readable. ${framing}\n${design}\n${NO_REFERENCE_QUALITY_RULES}`
+}
+
+/** 生成单个槽位的完整英文提示词；合成卡槽位返回空字符串。 */
 export function buildNailPrompt(input: {
   draft: NailDraft
   slot: NailSlot
@@ -193,32 +291,41 @@ export function buildNailPrompt(input: {
       hasDesign: draft.designImageIds.length > 0,
       hasHand: Boolean(draft.handImageId),
     })
-  if (slot === 'size-guide' || slot === 'apply-guide' || slot === 'brand-card' || slot === 'spec-card') {
+  if (
+    slot === 'whats-included' ||
+    slot === 'size-guide' ||
+    slot === 'apply-guide' ||
+    slot === 'brand-card' ||
+    slot === 'spec-card'
+  ) {
     return ''
+  }
+  if (roles.length === 0) {
+    return draft.mode === 'preview' ? noReferencePreviewPrompt(slot, draft) : noReferenceListingPrompt(slot, draft)
   }
   if (draft.mode === 'preview') {
     return [
       referenceDescription(roles, true),
       '',
-      '【款式规格】',
+      '[Design Spec]',
       ...specLines(draft),
       '',
       previewPrompt(slot, roles),
       '',
-      commonConstraints(draft.language, roles),
+      commonConstraints(roles),
     ].join('\n')
   }
   const slotPrompt = listingSlotPrompt(slot, roles)
   if (!slotPrompt) return ''
   return [
-    '你是一名专业穿戴甲（press-on nails）商品摄影师和电商视觉设计师。请生成一张用于商品上架的图片。',
+    'You are a professional press-on nails product photographer and e-commerce visual designer. Generate one image for a product listing.',
     referenceDescription(roles, false),
     '',
-    '【款式规格】',
+    '[Design Spec]',
     ...specLines(draft),
     '',
     slotPrompt,
     '',
-    commonConstraints(draft.language, roles),
+    commonConstraints(roles),
   ].join('\n')
 }
