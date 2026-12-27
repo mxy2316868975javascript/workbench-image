@@ -7,6 +7,7 @@ import type {
   NailImageRecord,
   NailProjectRecord,
   NailRecipeHistoryRecord,
+  RedrawProjectRecord,
   UsageDailyRecord,
 } from './types'
 
@@ -28,6 +29,7 @@ import type {
  * v15 下线内容增长模块，删除它们遗留的两张表。
  * v16 加入美甲垂直工作台项目与图片两张表。
  * v17 加入美甲款式历史账本表，防止跨批次重复款式。
+ * v18 加入双格重绘历史记录表。
  */
 export interface WorkbenchDB extends DBSchema {
   settings: {
@@ -84,10 +86,17 @@ export interface WorkbenchDB extends DBSchema {
     key: string
     value: NailRecipeHistoryRecord
   }
+  redrawProjects: {
+    key: string
+    value: RedrawProjectRecord
+    indexes: {
+      'by-updated': number
+    }
+  }
 }
 
 export const DB_NAME = 'workbench'
-export const DB_VERSION = 17
+export const DB_VERSION = 18
 
 /** 已下线模块遗留的对象表；升级时物理删除，顺带释放其中图片占用的空间。 */
 const REMOVED_STORES = [
@@ -130,6 +139,7 @@ type WorkbenchStoreName =
   | 'nailProjects'
   | 'nailImages'
   | 'nailRecipeHistory'
+  | 'redrawProjects'
 
 interface StoreSpec {
   name: WorkbenchStoreName
@@ -172,6 +182,11 @@ const STORE_SPECS: StoreSpec[] = [
     indexes: [['by-project', 'projectId']],
   },
   { name: 'nailRecipeHistory', options: { keyPath: 'code' } },
+  {
+    name: 'redrawProjects',
+    options: { keyPath: 'id' },
+    indexes: [['by-updated', 'updatedAt']],
+  },
 ]
 
 let dbPromise: Promise<IDBPDatabase<WorkbenchDB>> | null = null

@@ -4,6 +4,7 @@ import {
   type PanelPosition,
   panelRect,
   REDRAW_CANVAS,
+  REDRAW_COVER,
   REDRAW_EXPECTED_BORDER,
   REDRAW_PANEL,
   REDRAW_TITLE,
@@ -58,6 +59,37 @@ export interface ComposeResult {
   dataUrl: string
   blob: Blob
   qa: ComposeQa
+}
+
+export interface CoverTitleCheck {
+  lineCount: number
+  expectedTop: number
+  expectedHeight: number
+  band: TitleBandMetric | null
+  ok: boolean
+  issues: string[]
+}
+
+export interface CoverQa {
+  width: number
+  height: number
+  border: BorderCheck
+  title: CoverTitleCheck
+  subtitle: { present: boolean; band: TitleBandMetric | null; ok: boolean; issues: string[] }
+  issues: string[]
+}
+
+export interface CoverComposeInput {
+  parchmentSrc: string
+  panelSrc: string
+  title: string
+  subtitle?: string
+}
+
+export interface CoverComposeResult {
+  dataUrl: string
+  blob: Blob
+  qa: CoverQa
 }
 
 const DARK_THRESHOLD = 130
@@ -161,22 +193,16 @@ export function qaBorderLines(metric: BorderLinesMetric): BorderCheck {
   return { ...metric, ok: issues.length === 0, issues }
 }
 
-/** 标题区域像素范围：按行统计暗像素，过滤纸张噪点后取字形外接框。 */
-export function measureTitleBand(
+/** 在指定矩形内按行统计暗像素，过滤纸张噪点后取字形外接框。 */
+function measureDarkBand(
   pixels: Uint8ClampedArray,
   width: number,
-  height: number,
-  position: PanelPosition,
-  lineCount: number,
-  options: { threshold?: number } = {},
+  scanLeft: number,
+  scanRight: number,
+  scanTop: number,
+  scanBottom: number,
+  threshold: number,
 ): TitleBandMetric | null {
-  const rect = panelRect(position)
-  const threshold = options.threshold ?? DARK_THRESHOLD
-  const expectedHeight = REDRAW_TITLE.glyphHeight + Math.max(0, lineCount - 1) * REDRAW_TITLE.lineHeight
-  const scanTop = Math.max(0, rect.y + REDRAW_TITLE.topOffset - 8)
-  const scanBottom = Math.min(height, rect.y + REDRAW_TITLE.topOffset + expectedHeight + 12)
-  const scanLeft = Math.max(0, rect.x + 40)
-  const scanRight = Math.min(width, rect.x + rect.width - 40)
   const rowCounts = new Map<number, number>()
   let minX = scanRight
   let maxX = scanLeft
@@ -211,6 +237,25 @@ export function measureTitleBand(
     left: minX,
     right: maxX,
   }
+}
+
+/** 标题区域像素范围：按行统计暗像素，过滤纸张噪点后取字形外接框。 */
+export function measureTitleBand(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  position: PanelPosition,
+  lineCount: number,
+  options: { threshold?: number } = {},
+): TitleBandMetric | null {
+  const rect = panelRect(position)
+  const threshold = options.threshold ?? DARK_THRESHOLD
+  const expectedHeight = REDRAW_TITLE.glyphHeight + Math.max(0, lineCount - 1) * REDRAW_TITLE.lineHeight
+  const scanTop = Math.max(0, rect.y + REDRAW_TITLE.topOffset - 8)
+  const scanBottom = Math.min(height, rect.y + REDRAW_TITLE.topOffset + expectedHeight + 12)
+  const scanLeft = Math.max(0, rect.x + 40)
+  const scanRight = Math.min(width, rect.x + rect.width - 40)
+  return measureDarkBand(pixels, width, scanLeft, scanRight, scanTop, scanBottom, threshold)
 }
 
 export function qaTitleBand(band: TitleBandMetric | null, position: PanelPosition, lineCount: number): TitleCheck {
@@ -249,6 +294,77 @@ export function evaluateComposeQa(
   ]
   const issues = [...sizeIssues, ...border.issues, ...titles.flatMap((item) => item.issues)]
   return { width, height, border, titles, issues }
+}
+
+/** 封面边框 QA：使用封面单格（1025×1367）的期望边框。 */
+export function qaCoverBorderLines(metric: BorderLinesMetric): BorderCheck {
+  const tolerance = REDRAW_COVER.expectedBorder.tolerance
+  const issues: string[] = []
+  for (const [index, expected] of REDRAW_COVER.expectedBorder.cols.entries()) {
+    if (!hasEdge(metric.cols, expected, tolerance)) {
+      issues.push(`封面第 ${index + 1} 条竖边框未对齐：期望 x=${expected.start}–${expected.end}`)
+    }
+  }
+  for (const [index, expected] of REDRAW_COVER.expectedBorder.rows.entries()) {
+    if (!hasEdge(metric.rows, expected, tolerance)) {
+      issues.push(`封面第 ${index + 1} 条横边框未对齐：期望 y=${expected.start}–${expected.end}`)
+    }
+  }
+  return { ...metric, ok: issues.length === 0, issues }
+}
+
+export function measureCoverTitleBand(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  lineCount: number,
+  options: { threshold?: number } = {},
+): TitleBandMetric | null {
+  const rect = REDRAW_COVER.panel
+  const style = REDRAW_COVER.title
+  const threshold = options.threshold ?? DARK_THRESHOLD
+  const expectedHeight = style.glyphHeight + Math.max(0, lineCount - 1) * style.lineHeight
+  const scanTop = Math.max(0, rect.y + style.topOffset - 8)
+  const scanBottom = Math.min(height, rect.y + style.topOffset + expectedHeight + 12)
+  const scanLeft = Math.max(0, rect.x + 40)
+  const scanRight = Math.min(width, rect.x + rect.width - 40)
+  return measureDarkBand(pixels, width, scanLeft, scanRight, scanTop, scanBottom, threshold)
+}
+
+export function qaCoverTitleBand(band: TitleBandMetric | null, lineCount: number): CoverTitleCheck {
+  const style = REDRAW_COVER.title
+  const expectedTop = REDRAW_COVER.panel.y + style.topOffset
+  const expectedHeight = style.glyphHeight + Math.max(0, lineCount - 1) * style.lineHeight
+  const issues: string[] = []
+  if (!band) {
+    issues.push('封面标题区域没有检测到文字')
+  } else {
+    if (Math.abs(band.top - expectedTop) > 6) {
+      issues.push(`封面标题顶端偏离：期望 y=${expectedTop}，实际 y=${band.top}`)
+    }
+    if (Math.abs(band.height - expectedHeight) > 10) {
+      issues.push(`封面标题字高偏离：期望约 ${expectedHeight}px，实际 ${band.height}px`)
+    }
+  }
+  return { lineCount, expectedTop, expectedHeight, band, ok: issues.length === 0, issues }
+}
+
+export function evaluateCoverQa(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  lineCount: number,
+  titlePixels: Uint8ClampedArray = pixels,
+): CoverQa {
+  const issues: string[] = []
+  if (width !== REDRAW_CANVAS.width || height !== REDRAW_CANVAS.height) {
+    issues.push(`画布尺寸不符：${width}×${height}，期望 ${REDRAW_CANVAS.width}×${REDRAW_CANVAS.height}`)
+  }
+  const border = qaCoverBorderLines(measureBorderLines(pixels, width, height))
+  const title = qaCoverTitleBand(measureCoverTitleBand(titlePixels, width, height, lineCount), lineCount)
+  const subtitle = { present: false, band: null as TitleBandMetric | null, ok: true, issues: [] as string[] }
+  const allIssues = [...issues, ...border.issues, ...title.issues, ...subtitle.issues]
+  return { width, height, border, title, subtitle, issues: allIssues }
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -395,6 +511,112 @@ export async function composeRedrawImage(input: ComposeRedrawInput): Promise<Com
     },
     titlePixels,
   )
+  if (panelIssues.length > 0) qa.issues.push(...panelIssues)
+
+  const [dataUrl, blob] = await Promise.all([
+    Promise.resolve(canvas.toDataURL('image/png')),
+    canvasToBlob(canvas, 'image/png'),
+  ])
+  return { dataUrl, blob, qa }
+}
+
+function drawCoverTitleLines(ctx: CanvasRenderingContext2D, text: string): { lines: string[]; lineCount: number } {
+  const rect = REDRAW_COVER.panel
+  const style = REDRAW_COVER.title
+  ctx.font = `${style.fontWeight} ${style.fontSize}px ${style.fontFamily}`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'alphabetic'
+  ctx.fillStyle = style.color
+  const measure = (value: string) => ctx.measureText(value).width
+  const lines = wrapTitleLines(text, measure, style.maxWidth)
+  const centerX = rect.x + rect.width / 2
+  for (const [index, line] of lines.entries()) {
+    const metrics = ctx.measureText(line)
+    const ascent = metrics.actualBoundingBoxAscent || style.fontSize * 0.88
+    const baseline = rect.y + style.topOffset + index * style.lineHeight + ascent
+    ctx.fillText(line, centerX, baseline)
+  }
+  return { lines, lineCount: Math.max(1, lines.length) }
+}
+
+function drawCoverSubtitleLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  titleLineCount: number,
+): { lines: string[]; lineCount: number } {
+  const normalized = text.replace(/\s+/g, ' ').trim()
+  if (!normalized) return { lines: [], lineCount: 0 }
+  const rect = REDRAW_COVER.panel
+  const title = REDRAW_COVER.title
+  const style = REDRAW_COVER.subtitle
+  ctx.font = `${style.fontWeight} ${style.fontSize}px ${title.fontFamily}`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'alphabetic'
+  ctx.fillStyle = style.color
+  const measure = (value: string) => ctx.measureText(value).width
+  const lines = wrapTitleLines(normalized, measure, style.maxWidth)
+  const centerX = rect.x + rect.width / 2
+  const subtitleTop =
+    rect.y + title.topOffset + Math.max(0, titleLineCount - 1) * title.lineHeight + title.glyphHeight + style.gap
+  for (const [index, line] of lines.entries()) {
+    const metrics = ctx.measureText(line)
+    const ascent = metrics.actualBoundingBoxAscent || style.fontSize * 0.88
+    ctx.fillText(line, centerX, subtitleTop + index * style.lineHeight + ascent)
+  }
+  return { lines, lineCount: lines.length }
+}
+
+/** 额外封面：1080×1408 单格版式，88px 大标题 + 42px 副标题 + 角色主视觉。 */
+export async function composeRedrawCover(input: CoverComposeInput): Promise<CoverComposeResult> {
+  await ensureTitleFont()
+  const [parchment, panel] = await Promise.all([loadImage(input.parchmentSrc), loadImage(input.panelSrc)])
+  const canvas = createCanvas(REDRAW_CANVAS.width, REDRAW_CANVAS.height)
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('浏览器不支持 Canvas 2D')
+  ctx.drawImage(parchment, 0, 0, REDRAW_CANVAS.width, REDRAW_CANVAS.height)
+
+  const rect = REDRAW_COVER.panel
+  const naturalWidth = panel.naturalWidth || panel.width
+  const naturalHeight = panel.naturalHeight || panel.height
+  const panelIssues: string[] = []
+  let panelDrawn = false
+  if (naturalWidth && naturalHeight) {
+    const sourceCanvas = createCanvas(naturalWidth, naturalHeight)
+    const sourceCtx = sourceCanvas.getContext('2d')
+    if (sourceCtx) {
+      sourceCtx.drawImage(panel, 0, 0)
+      const box = detectBorderBox(getCanvasPixels(sourceCanvas), naturalWidth, naturalHeight)
+      if (box) {
+        ctx.drawImage(panel, box.x, box.y, box.width, box.height, rect.x, rect.y, rect.width, rect.height)
+        panelDrawn = true
+      } else {
+        panelIssues.push('封面未检测到边框，使用整图缩放')
+      }
+    }
+  }
+  if (!panelDrawn) {
+    ctx.drawImage(panel, 0, 0, naturalWidth, naturalHeight, rect.x, rect.y, rect.width, rect.height)
+  }
+
+  const title = drawCoverTitleLines(ctx, input.title)
+  const subtitle = drawCoverSubtitleLines(ctx, input.subtitle ?? '', title.lineCount)
+
+  const titleCanvas = createCanvas(REDRAW_CANVAS.width, REDRAW_CANVAS.height)
+  const titleCtx = titleCanvas.getContext('2d')
+  if (!titleCtx) throw new Error('浏览器不支持 Canvas 2D')
+  titleCtx.fillStyle = '#ffffff'
+  titleCtx.fillRect(0, 0, REDRAW_CANVAS.width, REDRAW_CANVAS.height)
+  drawCoverTitleLines(titleCtx, input.title)
+  const titlePixels = getCanvasPixels(titleCanvas)
+
+  const qa = evaluateCoverQa(
+    getCanvasPixels(canvas),
+    REDRAW_CANVAS.width,
+    REDRAW_CANVAS.height,
+    title.lineCount,
+    titlePixels,
+  )
+  qa.subtitle = { present: subtitle.lineCount > 0, band: null, ok: true, issues: [] }
   if (panelIssues.length > 0) qa.issues.push(...panelIssues)
 
   const [dataUrl, blob] = await Promise.all([

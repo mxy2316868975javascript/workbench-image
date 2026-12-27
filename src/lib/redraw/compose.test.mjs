@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   detectBorderBox,
   evaluateComposeQa,
+  evaluateCoverQa,
   measureBorderLines,
   measureTitleBand,
   qaBorderLines,
@@ -97,4 +98,35 @@ test('单格边框外缘检测', () => {
 test('没有边框时返回 null', () => {
   const pixels = blankPixels(100, 80)
   assert.equal(detectBorderBox(pixels, 100, 80), null)
+})
+
+function paintCoverFixture() {
+  const { width, height } = REDRAW_CANVAS
+  const pixels = blankPixels(width, height)
+  for (const x of [30, 1051]) {
+    paintRect(pixels, width, x, 19, 4, 1367)
+  }
+  for (const y of [19, 1382]) {
+    paintRect(pixels, width, 30, y, 1025, 4)
+  }
+  paintRect(pixels, width, 220, 79, 600, 84)
+  return pixels
+}
+
+test('封面 QA：单格边框与 88px 标题通过', () => {
+  const pixels = paintCoverFixture()
+  const qa = evaluateCoverQa(pixels, REDRAW_CANVAS.width, REDRAW_CANVAS.height, 1)
+  assert.equal(qa.issues.length, 0)
+  assert.equal(qa.border.ok, true)
+  assert.equal(qa.title.ok, true)
+  assert.equal(qa.title.band?.top, 79)
+  assert.equal(qa.title.band?.height, 84)
+})
+
+test('封面 QA：缺边框或缺标题会报问题', () => {
+  const pixels = blankPixels(REDRAW_CANVAS.width, REDRAW_CANVAS.height)
+  const qa = evaluateCoverQa(pixels, REDRAW_CANVAS.width, REDRAW_CANVAS.height, 1)
+  assert.equal(qa.border.ok, false)
+  assert.equal(qa.title.ok, false)
+  assert.ok(qa.issues.length > 0)
 })

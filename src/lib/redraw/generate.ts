@@ -4,7 +4,7 @@ import { ENDPOINTS, isEndpointConfigured } from '../endpoints.ts'
 import { AppError } from '../errors.ts'
 import { imageToDataUrl, streamImage } from '../openai/images.ts'
 import { IMAGE_CONNECT_TIMEOUT_MS, IMAGE_IDLE_TIMEOUT_MS } from '../openai/timeouts.ts'
-import { REDRAW_GENERATION } from './template.ts'
+import { REDRAW_COVER, REDRAW_GENERATION } from './template.ts'
 
 export interface RedrawReference {
   dataUrl: string
@@ -91,4 +91,33 @@ export async function generateRedrawCharacterRef(input: {
     onPartial: input.onPartial,
     label: '形象参考图',
   })
+}
+
+/** 额外封面：优先 3:4（1080×1440），接口不接受时退回 1024×1536。 */
+export async function generateRedrawCover(input: {
+  prompt: string
+  referenceImages: RedrawReference[]
+  signal?: AbortSignal
+  onPartial?: (dataUrl: string) => void
+}): Promise<GenerateRedrawImageResult> {
+  try {
+    return await generateRedrawImage({
+      prompt: input.prompt,
+      referenceImages: input.referenceImages,
+      size: REDRAW_COVER.generation.size,
+      signal: input.signal,
+      onPartial: input.onPartial,
+      label: '封面',
+    })
+  } catch (error) {
+    if (input.signal?.aborted) throw error
+    return generateRedrawImage({
+      prompt: input.prompt,
+      referenceImages: input.referenceImages,
+      size: REDRAW_COVER.generation.fallbackSize,
+      signal: input.signal,
+      onPartial: input.onPartial,
+      label: '封面·回退尺寸',
+    })
+  }
 }

@@ -1,13 +1,16 @@
-import { Check, Copy, Workflow } from 'lucide-react'
+import { Check, Copy, History, Workflow } from 'lucide-react'
 import { useState } from 'react'
 import { Badge, Button, PageHeader } from '@/components/ui'
 import { RedrawWorkbench } from '@/features/redraw'
+import { useRedrawWorkflow } from '@/features/redraw/useRedrawWorkflow'
 import { copyText } from '@/lib/clipboard'
 import { WorkflowGuide } from './workflow/WorkflowGuide'
 import { PROMPT_TEMPLATE, WORKFLOW_STEPS } from './workflow/workflowData'
 
 export function WorkflowPage() {
   const [copied, setCopied] = useState(false)
+  const historyCount = useRedrawWorkflow((state) => state.history.length)
+  const openHistoryDrawer = useRedrawWorkflow((state) => state.openHistoryDrawer)
 
   async function copyPrompt() {
     const ok = await copyText(PROMPT_TEMPLATE)
@@ -31,14 +34,24 @@ export function WorkflowPage() {
         }
         description="贴链接 → 解析两格文案 → 选形象 → 生成单格 → 固定模板合成 → 质检 → 导出全流程交付包。"
         actions={
-          <Button
-            size="sm"
-            variant="secondary"
-            leftIcon={copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            onClick={() => void copyPrompt()}
-          >
-            {copied ? '已复制提示词' : '复制提示词模板'}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={<History className="h-3.5 w-3.5" />}
+              onClick={openHistoryDrawer}
+            >
+              历史记录{historyCount > 0 ? ` ${historyCount}` : ''}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              onClick={() => void copyPrompt()}
+            >
+              {copied ? '已复制提示词' : '复制提示词模板'}
+            </Button>
+          </div>
         }
       />
 

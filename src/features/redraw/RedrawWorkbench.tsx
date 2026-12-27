@@ -20,10 +20,20 @@ import {
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { useImageViewer } from '@/components/image-viewer'
 import { Badge, Button, Field, Input, Select, Spinner, Textarea } from '@/components/ui'
+import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/cn'
 import { formatShortDateTime } from '@/lib/date-time'
 import { platformLabel } from '@/lib/link/types'
-import { type CharacterMode, REDRAW_CANVAS, REDRAW_GAP, REDRAW_PANEL, REDRAW_TITLE } from '@/lib/redraw/template'
+import { PUBLISH_PLATFORMS, platformPublishText, platformSpec } from '@/lib/redraw/publish'
+import {
+  type CharacterMode,
+  REDRAW_CANVAS,
+  REDRAW_COVER,
+  REDRAW_GAP,
+  REDRAW_PANEL,
+  REDRAW_TITLE,
+} from '@/lib/redraw/template'
+import { RedrawHistoryDrawer } from './RedrawHistoryDrawer'
 import { useRedrawWorkflow } from './useRedrawWorkflow'
 import './redraw.css'
 
@@ -61,6 +71,346 @@ function SectionCard({
       </header>
       <div className="rdx-card-body">{children}</div>
     </section>
+  )
+}
+
+function PublishCard() {
+  const s = useRedrawWorkflow()
+  const viewer = useImageViewer()
+  const [copied, setCopied] = useState<string | null>(null)
+  const [tagInput, setTagInput] = useState('')
+
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(null), 1500)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+
+  async function copyToClipboard(id: string, text: string) {
+    const ok = await copyText(text)
+    if (ok) setCopied(id)
+  }
+
+  const publish = s.draft.publish
+  const active = publish?.activePlatform ?? 'xhs'
+  const spec = platformSpec(active)
+  const copy = publish?.platforms[active]
+  const cover = s.cover
+  const coverPlan = publish?.cover
+  const coverGenerating = cover.status === 'generating'
+  const coverReady = Boolean(cover.composed)
+
+  return (
+    <SectionCard
+      step="05"
+      title="发布文案"
+      icon={<ClipboardList className="h-4 w-4" />}
+      badge={
+        <Badge tone={publish ? 'success' : s.publishBusy ? 'info' : 'muted'}>
+          {publish ? '9 平台' : s.publishBusy ? '生成中' : '待生成'}
+        </Badge>
+      }
+      actions={
+        <div className="rdx-actions-row">
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={s.publishBusy}
+            disabled={s.draft.copy.length === 0}
+            onClick={() => void s.regeneratePublish()}
+            leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+          >
+            重新生成全部平台
+          </Button>
+        </div>
+      }
+    >
+      {!publish ? (
+        <p className="rdx-empty">
+          解析完成后会自动生成 9 个平台的标题、正文、话题标签和封面方案；也可以点右上角「重新生成全部平台」。
+        </p>
+      ) : (
+        <>
+          <div className="rdx-platform-tabs" role="tablist" aria-label="发布平台">
+            {PUBLISH_PLATFORMS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={item.id === active}
+                className={cn('rdx-platform-tab', item.id === active && 'rdx-platform-tab-active')}
+                onClick={() => s.setActivePlatform(item.id)}
+              >
+                {item.label}
+                <span>{item.language === 'en' ? 'EN' : '中文'}</span>
+              </button>
+            ))}
+          </div>
+
+          {copy ? (
+            <div className="rdx-publish-grid">
+              <div className="rdx-publish-col">
+                <div className="rdx-publish-row">
+                  <span className="rdx-publish-label">主标题</span>
+                  <span className={cn('rdx-count', copy.primaryTitle.length > spec.titleMax && 'rdx-count-over')}>
+                    {copy.primaryTitle.length}/{spec.titleMax}
+                  </span>
+                </div>
+                <Input
+                  value={copy.primaryTitle}
+                  aria-label={`${spec.label}主标题`}
+                  onChange={(event) => s.updatePlatformCopy(active, { primaryTitle: event.target.value })}
+                />
+                <p className="rdx-hint">{spec.hint}</p>
+                <div className="rdx-actions-row">
+                  <Button size="sm" variant="ghost" onClick={() => void copyToClipboard('title', copy.primaryTitle)}>
+                    {copied === 'title' ? '已复制标题' : '复制标题'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    loading={s.publishBusy}
+                    onClick={() => void s.regeneratePublish(active)}
+                    leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                  >
+                    重写当前平台
+                  </Button>
+                </div>
+                <div className="rdx-title-cands">
+                  {copy.titles.map((title, index) => (
+                    <button
+                      key={`${title.type}-${title.text}`}
+                      type="button"
+                      className={cn('rdx-title-cand', copy.primaryTitle === title.text && 'rdx-title-cand-active')}
+                      onClick={() => s.chooseTitle(active, index)}
+                    >
+                      <span className="rdx-title-text">{title.text}</span>
+                      <span className="rdx-title-meta">
+                        <Badge tone="muted">{title.type}</Badge>
+                        <b>{title.score}</b>
+                      </span>
+                      {title.reason ? <span className="rdx-title-reason">{title.reason}</span> : null}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rdx-publish-col">
+                <div className="rdx-publish-row">
+                  <span className="rdx-publish-label">正文</span>
+                  <span className={cn('rdx-count', copy.body.length > spec.bodyMax && 'rdx-count-over')}>
+                    {copy.body.length}/{spec.bodyMax}
+                  </span>
+                </div>
+                <Textarea
+                  rows={5}
+                  value={copy.body}
+                  aria-label={`${spec.label}正文`}
+                  onChange={(event) => s.updatePlatformCopy(active, { body: event.target.value })}
+                />
+                <div className="rdx-publish-row">
+                  <span className="rdx-publish-label">话题标签</span>
+                  <span
+                    className={cn(
+                      'rdx-count',
+                      (copy.tags.length < spec.tagMin || copy.tags.length > spec.tagMax) && 'rdx-count-over',
+                    )}
+                  >
+                    {copy.tags.length}/{spec.tagMax}
+                  </span>
+                </div>
+                <div className="rdx-tag-list">
+                  {copy.tags.map((tag) => (
+                    <span key={tag} className="rdx-tag">
+                      {tag}
+                      <button type="button" aria-label={`移除 ${tag}`} onClick={() => s.removeTag(active, tag)}>
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="rdx-tag-input-row">
+                  <Input
+                    value={tagInput}
+                    placeholder="新增标签，如 #情绪管理"
+                    aria-label="新增标签"
+                    onChange={(event) => setTagInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        s.addTag(active, tagInput)
+                        setTagInput('')
+                      }
+                    }}
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      s.addTag(active, tagInput)
+                      setTagInput('')
+                    }}
+                  >
+                    添加
+                  </Button>
+                </div>
+                <div className="rdx-actions-row">
+                  <Button size="sm" variant="ghost" onClick={() => void copyToClipboard('body', copy.body)}>
+                    {copied === 'body' ? '已复制正文' : '复制正文'}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => void copyToClipboard('tags', copy.tags.join(' '))}>
+                    {copied === 'tags' ? '已复制标签' : '复制全部标签'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void copyToClipboard('all', platformPublishText(copy))}
+                  >
+                    {copied === 'all' ? '已复制发布文案' : '复制标题+正文+标签'}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="rdx-empty">这个平台还没有文案，点「重写当前平台」生成。</p>
+          )}
+
+          {coverPlan ? (
+            <div className="rdx-cover-block">
+              <div className="rdx-cover-head">
+                <div>
+                  <b>封面方案（额外 1 张 · 1080×1408 · 88px 大标题）</b>
+                  <p className="rdx-hint">
+                    标题与副标题会画进封面；表情 / 动作 / 手势 /
+                    道具用于封面主视觉。改标题后点「重新合成封面」，改表演或道具后点「重做封面」。
+                  </p>
+                </div>
+                <div className="rdx-actions-row">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void copyToClipboard('cover', JSON.stringify(coverPlan, null, 2))}
+                  >
+                    {copied === 'cover' ? '已复制方案' : '复制封面方案'}
+                  </Button>
+                  {cover.panel ? (
+                    <Button size="sm" variant="ghost" onClick={() => void s.composeCover()}>
+                      重新合成封面
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={coverGenerating}
+                    disabled={s.characterRefs.length === 0}
+                    onClick={() => void s.generateCover()}
+                    leftIcon={<ImagePlus className="h-3.5 w-3.5" />}
+                  >
+                    {coverReady ? '重做封面' : '生成封面'}
+                  </Button>
+                </div>
+              </div>
+              <div className="rdx-cover-body">
+                <div className="rdx-cover-preview">
+                  {coverReady && cover.composed ? (
+                    <button
+                      type="button"
+                      className="rdx-cover-thumb"
+                      aria-label="查看封面"
+                      onClick={() =>
+                        viewer.open(
+                          [
+                            {
+                              id: 'redraw-cover',
+                              src: cover.composed as string,
+                              alt: '封面',
+                              title: '封面',
+                            },
+                          ],
+                          0,
+                          { allowDownload: true },
+                        )
+                      }
+                    >
+                      <img src={cover.composed} alt="封面预览" />
+                    </button>
+                  ) : (
+                    <span className="rdx-cover-placeholder">
+                      {coverGenerating ? '生成中…' : cover.panel ? '待合成' : '未生成'}
+                    </span>
+                  )}
+                  {cover.qa ? (
+                    <Badge tone={cover.qa.issues.length === 0 ? 'success' : 'danger'}>
+                      {cover.qa.issues.length === 0 ? '封面 QA 通过' : '封面 QA 异常'}
+                    </Badge>
+                  ) : null}
+                  {cover.error ? <p className="rdx-gen-error">{cover.error}</p> : null}
+                </div>
+                <div className="rdx-cover-fields">
+                  <Field label={`封面标题（≤${REDRAW_COVER.title.maxChars} 字）`}>
+                    <Input
+                      value={coverPlan.title}
+                      maxLength={REDRAW_COVER.title.maxChars}
+                      onChange={(event) => s.updateCoverPlan({ title: event.target.value })}
+                    />
+                  </Field>
+                  <Field label="副标题（≤16 字，可空）">
+                    <Input
+                      value={coverPlan.subtitle}
+                      onChange={(event) => s.updateCoverPlan({ subtitle: event.target.value })}
+                    />
+                  </Field>
+                  <Field label="角色表情">
+                    <Input
+                      value={coverPlan.expression}
+                      onChange={(event) => s.updateCoverPlan({ expression: event.target.value })}
+                    />
+                  </Field>
+                  <Field label="角色动作">
+                    <Input
+                      value={coverPlan.action}
+                      onChange={(event) => s.updateCoverPlan({ action: event.target.value })}
+                    />
+                  </Field>
+                  <Field label="角色手势">
+                    <Input
+                      value={coverPlan.gesture}
+                      onChange={(event) => s.updateCoverPlan({ gesture: event.target.value })}
+                    />
+                  </Field>
+                  <Field label="道具（顿号 / 逗号分隔）">
+                    <Input
+                      value={coverPlan.props.join('、')}
+                      onChange={(event) =>
+                        s.updateCoverPlan({
+                          props: event.target.value
+                            .split(/[、,，]/)
+                            .map((value) => value.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field label="构图 / 视觉焦点">
+                    <Textarea
+                      rows={2}
+                      value={coverPlan.composition}
+                      onChange={(event) => s.updateCoverPlan({ composition: event.target.value })}
+                    />
+                  </Field>
+                  <Field label="点击率理由">
+                    <Textarea
+                      rows={2}
+                      value={coverPlan.ctrReason}
+                      onChange={(event) => s.updateCoverPlan({ ctrReason: event.target.value })}
+                    />
+                  </Field>
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </>
+      )}
+    </SectionCard>
   )
 }
 
@@ -291,46 +641,62 @@ export function RedrawWorkbench() {
                       <span className="rdx-index-badge">#{item.index + 1}</span>
                     </div>
                     <div className="rdx-copy-fields">
-                      <div className="rdx-mini-field">
-                        <span>上格文案</span>
-                        <Textarea
-                          rows={2}
-                          aria-label={`第 ${item.index + 1} 张上格文案`}
-                          value={item.top}
-                          onChange={(event) => s.updateCopy(item.index, { top: event.target.value })}
-                          placeholder="上格标题"
-                        />
-                      </div>
-                      <div className="rdx-mini-field">
-                        <span>下格文案</span>
-                        <Textarea
-                          rows={2}
-                          aria-label={`第 ${item.index + 1} 张下格文案`}
-                          value={item.bottom}
-                          onChange={(event) => s.updateCopy(item.index, { bottom: event.target.value })}
-                          placeholder="下格标题"
-                        />
-                      </div>
-                      <div className="rdx-mini-field">
-                        <span>上格插画简述</span>
-                        <Textarea
-                          rows={2}
-                          aria-label={`第 ${item.index + 1} 张上格插画简述`}
-                          value={brief?.top ?? ''}
-                          onChange={(event) => s.updateBrief(item.index, { top: event.target.value })}
-                          placeholder="角色动作 + 3–5 个象征物"
-                        />
-                      </div>
-                      <div className="rdx-mini-field">
-                        <span>下格插画简述</span>
-                        <Textarea
-                          rows={2}
-                          aria-label={`第 ${item.index + 1} 张下格插画简述`}
-                          value={brief?.bottom ?? ''}
-                          onChange={(event) => s.updateBrief(item.index, { bottom: event.target.value })}
-                          placeholder="角色动作 + 3–5 个象征物"
-                        />
-                      </div>
+                      {(['top', 'bottom'] as const).map((panel) => {
+                        const panelLabel = panel === 'top' ? '上格' : '下格'
+                        const copyValue = panel === 'top' ? item.top : item.bottom
+                        const briefItem = panel === 'top' ? brief?.top : brief?.bottom
+                        return (
+                          <div className="rdx-panel-cell" key={panel}>
+                            <div className="rdx-mini-field">
+                              <span>{panelLabel}文案</span>
+                              <Textarea
+                                rows={2}
+                                aria-label={`第 ${item.index + 1} 张${panelLabel}文案`}
+                                value={copyValue}
+                                onChange={(event) => s.updateCopy(item.index, { [panel]: event.target.value })}
+                                placeholder={`${panelLabel}标题`}
+                              />
+                            </div>
+                            <div className="rdx-mini-field">
+                              <span>{panelLabel}插画简述</span>
+                              <Textarea
+                                rows={2}
+                                aria-label={`第 ${item.index + 1} 张${panelLabel}插画简述`}
+                                value={briefItem?.description ?? ''}
+                                onChange={(event) =>
+                                  s.updateBrief(item.index, panel, { description: event.target.value })
+                                }
+                                placeholder="角色动作 + 3–5 个象征物"
+                              />
+                            </div>
+                            <div className="rdx-perf-grid">
+                              <input
+                                className="rdx-perf-input"
+                                aria-label={`第 ${item.index + 1} 张${panelLabel}表情`}
+                                value={briefItem?.expression ?? ''}
+                                onChange={(event) =>
+                                  s.updateBrief(item.index, panel, { expression: event.target.value })
+                                }
+                                placeholder="表情"
+                              />
+                              <input
+                                className="rdx-perf-input"
+                                aria-label={`第 ${item.index + 1} 张${panelLabel}动作`}
+                                value={briefItem?.action ?? ''}
+                                onChange={(event) => s.updateBrief(item.index, panel, { action: event.target.value })}
+                                placeholder="动作"
+                              />
+                              <input
+                                className="rdx-perf-input"
+                                aria-label={`第 ${item.index + 1} 张${panelLabel}手势`}
+                                value={briefItem?.gesture ?? ''}
+                                onChange={(event) => s.updateBrief(item.index, panel, { gesture: event.target.value })}
+                                placeholder="手势"
+                              />
+                            </div>
+                          </div>
+                        )
+                      })}
                     </div>
                     <div className="rdx-copy-side">
                       <label className="rdx-check">
@@ -581,8 +947,10 @@ export function RedrawWorkbench() {
         </details>
       </SectionCard>
 
+      <PublishCard />
+
       <SectionCard
-        step="05"
+        step="06"
         title="生成"
         icon={<Play className="h-4 w-4" />}
         badge={
@@ -645,7 +1013,8 @@ export function RedrawWorkbench() {
           <>
             <div className="rdx-gen-meta">
               <span>
-                已选 {selected.length} / {copy.length} 张，共 {selected.length * 2} 格；单格 1536×1024，2 并发。
+                已选 {selected.length} / {copy.length} 张，共 {selected.length * 2} 格；单格 1536×1024，2
+                并发。单张生成/重做只对勾选的图片生效。
               </span>
               {s.characterRefs.length === 0 ? (
                 <span className="rdx-warn-inline">先在 03 选一个形象参考图，才能开始生成。</span>
@@ -752,6 +1121,30 @@ export function RedrawWorkbench() {
                         ) : null}
                       </div>
                     </div>
+                    {isSelected ? (
+                      <div className="rdx-gen-actions">
+                        {!(s.panels[topKey] && s.panels[bottomKey]) ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={s.generating || s.characterRefs.length === 0}
+                            onClick={() => void s.generateImage(item.index)}
+                          >
+                            生成这张
+                          </Button>
+                        ) : null}
+                        {s.panels[topKey] || s.panels[bottomKey] ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={s.generating || s.characterRefs.length === 0}
+                            onClick={() => void s.regenerateImage(item.index)}
+                          >
+                            重做这张
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
                     {topMeta?.error || bottomMeta?.error ? (
                       <p className="rdx-gen-error">{topMeta?.error || bottomMeta?.error}</p>
                     ) : null}
@@ -764,7 +1157,7 @@ export function RedrawWorkbench() {
       </SectionCard>
 
       <SectionCard
-        step="06"
+        step="07"
         title="质检"
         icon={<ShieldCheck className="h-4 w-4" />}
         badge={
@@ -863,13 +1256,21 @@ export function RedrawWorkbench() {
                 />
                 <span>目视通过：羊皮纸、双线框、墨线淡彩、上下双格完整</span>
               </label>
+              <label className="rdx-check">
+                <input
+                  type="checkbox"
+                  checked={s.draft.manualQa.publish}
+                  onChange={(event) => s.setManualQa('publish', event.target.checked)}
+                />
+                <span>标题、正文、话题标签已检查</span>
+              </label>
             </div>
           </>
         )}
       </SectionCard>
 
       <SectionCard
-        step="07"
+        step="08"
         title="导出"
         icon={<Package className="h-4 w-4" />}
         badge={<Badge tone={composedIndexes.length > 0 ? 'accent' : 'muted'}>全流程交付包</Badge>}
@@ -892,16 +1293,20 @@ export function RedrawWorkbench() {
         </div>
         <div className="rdx-export-list">
           <div>
-            <b>images/</b> 01.png … 成图（1080×1408）
+            <b>images/</b> 01.png … 成图（1080×1408）+ cover.png 封面
           </div>
           <div>
-            <b>preview/</b> contact.jpg 预览拼图
+            <b>preview/</b> contact.jpg 预览拼图（封面排首位）
           </div>
           <div>
             <b>reports/</b> source-analysis.md · qa-report.md · copy.md · generation-record.md
           </div>
           <div>
-            <b>prompts/</b> style.txt · NN_top.txt · NN_bottom.txt
+            <b>publish/</b> platforms.md · platforms.json · cover-plan.json · 9 个平台目录（title.txt / body.md /
+            tags.txt）
+          </div>
+          <div>
+            <b>prompts/</b> style.txt · NN_top.txt · NN_bottom.txt · cover.txt
           </div>
           <div>
             <b>specs/</b> layout-spec.json
@@ -911,6 +1316,7 @@ export function RedrawWorkbench() {
           </div>
         </div>
       </SectionCard>
+      <RedrawHistoryDrawer />
     </section>
   )
 }

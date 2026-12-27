@@ -1,0 +1,192 @@
+/** 双格重绘历史记录：任务级完整快照（草稿 JSON + 图片所属 draftId）与列表摘要。 */
+
+import type { LinkSource } from '../link/types.ts'
+import { normalizeDraft, type RedrawDraft } from './draft.ts'
+
+export type RedrawHistoryAction = 'parsed' | 'generated' | 'cover' | 'cleared' | 'exported' | 'edited'
+
+export const HISTORY_ACTION_LABELS: Record<RedrawHistoryAction, string> = {
+  parsed: '解析完成',
+  generated: '生成完成',
+  cover: '封面已生成',
+  cleared: '已清空成图',
+  exported: '已导出',
+  edited: '已编辑',
+}
+
+export interface RedrawHistoryExport {
+  filename: string
+  exportedAt: string
+}
+
+export interface RedrawHistorySummary {
+  id: string
+  imageDraftId: string
+  title: string
+  author: string
+  platform: LinkSource['platform'] | ''
+  url: string
+  contentId: string
+  totalImages: number
+  generatedImages: number
+  composedImages: number
+  coverGenerated: boolean
+  hasPublish: boolean
+  characterRefCount: number
+  lastAction: RedrawHistoryAction
+  lastExport: RedrawHistoryExport | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface RedrawHistoryRecord {
+  id: string
+  schemaVersion: 1
+  imageDraftId: string
+  createdAt: number
+  updatedAt: number
+  summary: RedrawHistorySummary
+  draft: RedrawDraft
+}
+
+export interface HistorySnapshotCounts {
+  generatedImages: number
+  composedImages: number
+  coverGenerated: boolean
+  characterRefCount: number
+  lastAction: RedrawHistoryAction
+}
+
+export interface HistorySummaryInput {
+  id: string
+  imageDraftId: string
+  createdAt: number
+  updatedAt: number
+  draft: RedrawDraft
+  counts: HistorySnapshotCounts
+  lastExport?: RedrawHistoryExport | null
+}
+
+export function isHistoryAction(value: unknown): value is RedrawHistoryAction {
+  return typeof value === 'string' && value in HISTORY_ACTION_LABELS
+}
+
+export function historyTitleOf(draft: RedrawDraft): string {
+  const title = draft.source?.title?.trim()
+  if (title) return title
+  const first = draft.copy.find((item) => item.top.trim() || item.bottom.trim())
+  return first?.top.trim() || first?.bottom.trim() || '未命名任务'
+}
+
+export function createHistoryIdentity(): { historyId: string; draftId: string } {
+  const raw =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `h-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  return { historyId: raw, draftId: `redraw:${raw}` }
+}
+
+export function buildHistorySummary(input: HistorySummaryInput): RedrawHistorySummary {
+  const { draft, counts } = input
+  return {
+    id: input.id,
+    imageDraftId: input.imageDraftId,
+    title: historyTitleOf(draft),
+    author: draft.source?.author?.trim() ?? '',
+    platform: draft.source?.platform ?? '',
+    url: draft.source?.url || draft.url || '',
+    contentId: draft.source?.contentId ?? '',
+    totalImages: draft.copy.length,
+    generatedImages: Math.max(0, Math.min(draft.copy.length, Math.round(counts.generatedImages))),
+    composedImages: Math.max(0, Math.min(draft.copy.length, Math.round(counts.composedImages))),
+    coverGenerated: counts.coverGenerated,
+    hasPublish: Boolean(draft.publish),
+    characterRefCount: Math.max(0, Math.round(counts.characterRefCount)),
+    lastAction: counts.lastAction,
+    lastExport: input.lastExport ?? null,
+    createdAt: input.createdAt,
+    updatedAt: input.updatedAt,
+  }
+}
+
+function readString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+function readNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+function sanitizeLastExport(value: unknown): RedrawHistoryExport | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  const filename = readString(record.filename)
+  const exportedAt = readString(record.exportedAt)
+  return filename && exportedAt ? { filename, exportedAt } : null
+}
+
+function sanitizeSummary(
+  value: unknown,
+  draft: RedrawDraft,
+  id: string,
+  imageDraftId: string,
+  createdAt: number,
+  updatedAt: number,
+) {
+  const record = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+  const base = buildHistorySummary({
+    id,
+    imageDraftId,
+    createdAt,
+    updatedAt,
+    draft,
+    counts: {
+      generatedImages: 0,
+      composedImages: 0,
+      coverGenerated: false,
+      characterRefCount: 0,
+      lastAction: 'parsed',
+    },
+  })
+  return {
+    ...base,
+    id,
+    imageDraftId: readString(record.imageDraftId, base.imageDraftId) || base.imageDraftId,
+    title: readString(record.title, base.title) || base.title,
+    author: readString(record.author, base.author),
+    platform: record.platform === 'xhs' || record.platform === 'douyin' ? record.platform : base.platform,
+    url: readString(record.url, base.url),
+    contentId: readString(record.contentId, base.contentId),
+    totalImages: Math.max(0, readNumber(record.totalImages, base.totalImages)),
+    generatedImages: Math.max(0, readNumber(record.generatedImages, 0)),
+    composedImages: Math.max(0, readNumber(record.composedImages, 0)),
+    coverGenerated: record.coverGenerated === true,
+    hasPublish: record.hasPublish === true || base.hasPublish,
+    characterRefCount: Math.max(0, readNumber(record.characterRefCount, 0)),
+    lastAction: isHistoryAction(record.lastAction) ? record.lastAction : 'edited',
+    lastExport: sanitizeLastExport(record.lastExport),
+    createdAt,
+    updatedAt,
+  }
+}
+
+/** 读库时清洗整条记录：草稿走 normalizeDraft，摘要字段缺失时按草稿补默认值。 */
+export function sanitizeHistoryRecord(raw: unknown): RedrawHistoryRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  const id = readString(record.id).trim()
+  if (!id) return null
+  const draft = normalizeDraft(record.draft)
+  draft.historyId = id
+  const imageDraftId = readString(record.imageDraftId).trim() || draft.draftId
+  draft.draftId = imageDraftId
+  const draftUpdated = Date.parse(draft.updatedAt)
+  const createdAt = readNumber(record.createdAt, Number.isFinite(draftUpdated) ? draftUpdated : 0)
+  const updatedAt = readNumber(record.updatedAt, createdAt)
+  const summary = sanitizeSummary(record.summary, draft, id, imageDraftId, createdAt, updatedAt)
+  return { id, schemaVersion: 1, imageDraftId, createdAt, updatedAt, summary, draft }
+}
+
+export function sortHistorySummaries(items: RedrawHistorySummary[]): RedrawHistorySummary[] {
+  return [...items].sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt)
+}

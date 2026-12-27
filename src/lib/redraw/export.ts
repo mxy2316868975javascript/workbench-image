@@ -1,9 +1,12 @@
 /** 全流程交付包里的文本产物：来源分析、文案清单、QA 报告、生成记录、参数与 manifest。 */
 
 import { type LinkSource, platformLabel } from '../link/types.ts'
-import type { ComposeQa } from './compose.ts'
+import type { PanelBriefItem } from './briefs.ts'
+import type { ComposeQa, CoverQa } from './compose.ts'
+import type { PublishPlan } from './publish.ts'
 import {
   REDRAW_CANVAS,
+  REDRAW_COVER,
   REDRAW_GAP,
   REDRAW_GENERATION,
   REDRAW_MARGINS,
@@ -29,13 +32,15 @@ export interface RedrawPackageData {
   exportedAt: string
   source: LinkSource | null
   copy: RedrawPackageCopyItem[]
-  briefs: RedrawPackageCopyItem[]
+  briefs: PanelBriefItem[]
   prompts: RedrawPackageCopyItem[]
   images: RedrawPackageImageItem[]
+  cover: { generated: boolean; qa: CoverQa | null }
+  publish: PublishPlan | null
   character: { mode: string; label: string; description: string }
   stylePrompt: string
   credit: { originalAuthor: string; originalUrl: string; note: string }
-  manualQa: { copy: boolean; character: boolean; leak: boolean; visual: boolean }
+  manualQa: { copy: boolean; character: boolean; leak: boolean; visual: boolean; publish: boolean }
   model: string
   endpoint: string
   warnings: string[]
@@ -111,6 +116,12 @@ export function buildLayoutSpecJson(): string {
         maxReferenceImages: REDRAW_GENERATION.maxReferenceImages,
         maxSourceImages: REDRAW_GENERATION.maxSourceImages,
       },
+      cover: {
+        panel: REDRAW_COVER.panel,
+        title: REDRAW_COVER.title,
+        subtitle: REDRAW_COVER.subtitle,
+        generation: REDRAW_COVER.generation,
+      },
     },
     null,
     2,
@@ -166,14 +177,25 @@ export function buildCopyMarkdown(data: RedrawPackageData): string {
   const lines: string[] = [
     '# 文案清单',
     '',
-    '| 图号 | 上格 | 下格 | 上格插画简述 | 下格插画简述 |',
+    '| 图号 | 格 | 文案 | 画面简述 | 表情 / 动作 / 手势 |',
     '| --- | --- | --- | --- | --- |',
   ]
   for (const item of data.copy) {
     const brief = briefByIndex.get(item.index)
-    lines.push(
-      `| ${pad2(item.index + 1)} | ${cell(item.top)} | ${cell(item.bottom)} | ${cell(brief?.top ?? '')} | ${cell(brief?.bottom ?? '')} |`,
-    )
+    for (const panel of ['top', 'bottom'] as const) {
+      const copy = panel === 'top' ? item.top : item.bottom
+      const briefItem = brief?.[panel]
+      const performance = [
+        briefItem?.expression ? `表情：${briefItem.expression}` : '',
+        briefItem?.action ? `动作：${briefItem.action}` : '',
+        briefItem?.gesture ? `手势：${briefItem.gesture}` : '',
+      ]
+        .filter(Boolean)
+        .join('；')
+      lines.push(
+        `| ${pad2(item.index + 1)} | ${panel === 'top' ? '上格' : '下格'} | ${cell(copy)} | ${cell(briefItem?.description ?? '')} | ${cell(performance)} |`,
+      )
+    }
   }
   lines.push('')
   lines.push('## 固定版式')
@@ -197,6 +219,7 @@ export function buildQaReportMarkdown(data: RedrawPackageData): string {
   lines.push(`- [${data.manualQa.character ? 'x' : ' '}] 角色在各格中一致`)
   lines.push(`- [${data.manualQa.leak ? 'x' : ' '}] 画面中没有参考图文字、署名、品牌、水印或 logo`)
   lines.push(`- [${data.manualQa.visual ? 'x' : ' '}] 目视检查通过：羊皮纸、双线框、墨线淡彩、上下双格完整`)
+  lines.push(`- [${data.manualQa.publish ? 'x' : ' '}] 标题、正文、话题标签已检查`)
   lines.push('')
   lines.push('## 自动检查')
   lines.push('')
@@ -215,6 +238,20 @@ export function buildQaReportMarkdown(data: RedrawPackageData): string {
     )
   }
   lines.push('')
+  lines.push('## 封面自动检查')
+  lines.push('')
+  if (data.cover.generated && data.cover.qa) {
+    const qa = data.cover.qa
+    const sizeOk = qa.width === REDRAW_CANVAS.width && qa.height === REDRAW_CANVAS.height
+    lines.push('| 尺寸 | 边框 | 标题 | 问题 |')
+    lines.push('| --- | --- | --- | --- |')
+    lines.push(
+      `| ${sizeOk ? `${qa.width}×${qa.height}` : `${qa.width}×${qa.height}（不符）`} | ${qa.border.ok ? '通过' : '异常'} | ${qa.title.ok ? '通过' : '异常'} | ${cell(qa.issues.join('；'))} |`,
+    )
+  } else {
+    lines.push('- 封面未生成')
+  }
+  lines.push('')
   if (data.warnings.length > 0) {
     lines.push('## 警告')
     lines.push('')
@@ -225,6 +262,7 @@ export function buildQaReportMarkdown(data: RedrawPackageData): string {
   lines.push('')
   lines.push('- 边框：左右 x=30–33 / 1051–1054；上格 y=19–22 / 683–686；下格 y=719–722 / 1383–1386，允许 ±3px。')
   lines.push('- 标题：顶端距格顶 39px（允许 ±5px）；单行字高约 63px、两行约 143px（允许 ±8px）。')
+  lines.push('- 封面：单格 (30,19) 1025×1367；边框 y=19–22 / 1382–1385；标题 88px，顶端距格顶 60px。')
   lines.push('')
   return lines.join('\n')
 }
@@ -239,6 +277,10 @@ export function buildGenerationRecordMarkdown(data: RedrawPackageData): string {
   lines.push(`- 形象描述：${data.character.description || '—'}`)
   lines.push(`- 单格尺寸：${REDRAW_GENERATION.size}`)
   lines.push(`- 参考图：角色参考图（最多 3 张）+ 风格参考图 1 张`)
+  lines.push(
+    `- 封面：${data.cover.generated ? `已生成（${REDRAW_COVER.panel.width}×${REDRAW_COVER.panel.height} 单格版式）` : '未生成'}`,
+  )
+  lines.push(`- 发布文案模型：${data.publish?.model || '—'}`)
   lines.push('')
   lines.push('## 风格提示词')
   lines.push('')
@@ -264,6 +306,8 @@ export function buildGenerationRecordMarkdown(data: RedrawPackageData): string {
   lines.push('')
   lines.push('- `prompts/style.txt`：风格提示词')
   lines.push('- `prompts/NN_top.txt`、`prompts/NN_bottom.txt`：每格最终提示词')
+  lines.push('- `prompts/cover.txt`：封面最终提示词（如果已生成封面）')
+  lines.push('- `publish/`：9 平台标题/正文/标签与封面方案')
   lines.push('- `specs/layout-spec.json`：固定版式参数')
   lines.push('')
   return lines.join('\n')
@@ -291,7 +335,23 @@ export function buildManifestJson(data: RedrawPackageData, files: string[]): str
       },
       style: '复古博物图鉴',
       model: data.model,
-      imageCount: data.images.length,
+      imageCount: data.images.length + (data.cover.generated ? 1 : 0),
+      cover: data.cover.generated,
+      publish: data.publish
+        ? {
+            generatedAt: data.publish.generatedAt,
+            model: data.publish.model,
+            coverTitle: data.publish.cover.title,
+            platforms: Object.fromEntries(
+              Object.entries(data.publish.platforms)
+                .filter(([, value]) => Boolean(value))
+                .map(([id, value]) => [
+                  id,
+                  { primaryTitle: value?.primaryTitle ?? '', tagsCount: value?.tags.length ?? 0 },
+                ]),
+            ),
+          }
+        : null,
       files,
       warnings: data.warnings,
     },

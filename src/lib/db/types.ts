@@ -2,6 +2,7 @@
 
 import type { LinkDraft } from '../link/types'
 import type { NailDraft, NailImageKind, NailImageSlot, NailMode } from '../nail/types'
+import type { RedrawHistoryRecord } from '../redraw/history.ts'
 
 export interface UsageBucket {
   imageCount: number
@@ -74,3 +75,6 @@ export interface NailRecipeHistoryRecord {
   projectId: string
   createdAt: number
 }
+
+/** 双格重绘历史记录：任务完整草稿 + 图片所属 imageDraftId（图片仍在 linkImages）。 */
+export type RedrawProjectRecord = RedrawHistoryRecord

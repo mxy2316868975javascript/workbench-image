@@ -197,3 +197,67 @@ export const REDRAW_EXPECTED_BORDER = {
   ] as BorderEdgeExpectation[],
   tolerance: 3,
 } as const
+
+/** 一张上下双格成图对应的两个面板序号：上格偶数、下格奇数。 */
+export function panelIndexFor(imageIndex: number, panel: PanelPosition): number {
+  return imageIndex * 2 + (panel === 'top' ? 0 : 1)
+}
+
+/** 该张还缺哪几格（单张生成只补缺格）。 */
+export function missingPanels(panels: Record<number, string>, imageIndex: number): PanelPosition[] {
+  const missing: PanelPosition[] = []
+  if (!panels[panelIndexFor(imageIndex, 'top')]) missing.push('top')
+  if (!panels[panelIndexFor(imageIndex, 'bottom')]) missing.push('bottom')
+  return missing
+}
+
+/** 额外封面图：单独版式（大标题 + 角色主视觉），不占 13 张内容图的编号。 */
+export const REDRAW_COVER = {
+  panel: { x: 30, y: 19, width: 1025, height: 1367 } as Rect,
+  title: {
+    fontFamily: REDRAW_TITLE.fontFamily,
+    fontSize: 88,
+    fontWeight: 900,
+    color: '#3B2A1E',
+    topOffset: 60,
+    lineHeight: 108,
+    maxWidth: 945,
+    glyphHeight: 84,
+    maxChars: 12,
+  },
+  subtitle: {
+    fontSize: 42,
+    fontWeight: 600,
+    color: '#5C5449',
+    lineHeight: 58,
+    gap: 14,
+    maxWidth: 945,
+  },
+  generation: {
+    /** 优先 3:4（与封面单格同比例）；接口不接受时退回 1024x1536 */
+    size: '1080x1440',
+    fallbackSize: '1024x1536',
+    topBlankRatio: 0.3,
+    illustrationTopRatio: 0.33,
+  },
+  expectedBorder: {
+    cols: [
+      { start: 30, end: 33 },
+      { start: 1051, end: 1054 },
+    ] as BorderEdgeExpectation[],
+    rows: [
+      { start: 19, end: 22 },
+      { start: 1382, end: 1385 },
+    ] as BorderEdgeExpectation[],
+    tolerance: 3,
+  },
+} as const
+
+export function coverTitleLineCount(text: string): number {
+  const lines = wrapTitleLines(
+    text,
+    (value) => approximateTitleWidth(value, REDRAW_COVER.title.fontSize),
+    REDRAW_COVER.title.maxWidth,
+  )
+  return Math.max(1, lines.length)
+}

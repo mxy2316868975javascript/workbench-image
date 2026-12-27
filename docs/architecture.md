@@ -86,7 +86,7 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 
 ## 数据层
 
-`lib/db/core.ts` 打开 IndexedDB，当前版本 16：
+`lib/db/core.ts` 打开 IndexedDB，当前版本 18：
 
 - `settings`：通用 KV store（无 keyPath，显式 key），保留内置角色 seed 标记等零散设置。
 - `characters`：角色卡主记录，keyPath `id`，按 `updatedAt` 建索引。
@@ -97,6 +97,7 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 - `nailProjects`：美甲工作台项目与槽位计划，按 `updatedAt` 建索引。
 - `nailImages`：美甲源图、AI 生成图和 Canvas 合成图 Blob，按 `projectId` 建索引。
 - `nailRecipeHistory`：已用款式指纹账本（存 `NC-` 概念码），keyPath `code`；删除项目不释放，防止后续项目/批次重复款式。
+- `redrawProjects`：双格重绘历史记录，存任务草稿完整快照与摘要，按 `updatedAt` 建索引；图片仍复用 `linkImages`（按记录的 `imageDraftId` 关联），删除记录时同一事务清理图片。
 
 v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号已到、但表或索引不完整”的历史库。v10 删除已下线的图文、拼豆和独立生图模块遗留的 12 张表，v12 删除漫画与创作模块遗留的 6 张表（`projects`、`projectDrafts`、`comicImages`、`jobs`、`labSessions`、`labSessionImages`），v13 删除只写不读的 `generationHistory` 表并清理旧索引（`characters.by-name`、`characters.by-archived`、`linkImages.by-created`），v14 新增的模块表在 v15 随模块下线一并删除（表名加入 `REMOVED_STORES`）：`upgradeDatabase` 先 `deleteObjectStore`、清理 `REMOVED_INDEXES` 再 `ensureSchema`，`openWithRepair` 也会在检测到遗留表或旧索引时升一版清理，旧表数据不再保留。
 
@@ -130,7 +131,7 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 | `/workflow` | `pages/WorkflowPage.tsx`（页顶 `features/redraw` 工作台，页底折叠 `pages/workflow/WorkflowGuide.tsx` 手册） |
 | `*` | `pages/NotFoundPage.tsx` |
 
-`/workflow` 的双格重绘工作台：链接解析、两格文案/分镜、角色卡/上传/文字形象、单格生成、固定模板合成、统一 66px 标题、自动 QA、全流程交付包。纯逻辑在 `lib/redraw/`，状态在 `features/redraw/useRedrawWorkflow.ts`，图片 Blob 复用 `linkImages`（`draftId = redraw:<contentId>`），草稿存 `localStorage`。
+`/workflow` 的双格重绘工作台：链接解析、两格文案与分镜（画面简述 + 表情/动作/手势）、角色卡/上传/文字形象、9 平台发布文案（`lib/redraw/publish.ts`，国内 6 平台中文、海外 3 平台英文，含标题候选/正文/标签与封面方案）、单格与单张生成/重做、固定模板合成、统一 66px 标题、自动 QA、额外封面图（88px 标题单格版式）、全流程交付包与历史记录。纯逻辑在 `lib/redraw/`（类型/迁移/提示词派生在 `draft.ts`，历史摘要与清洗在 `history.ts`，与当前导出共用的打包逻辑在 `package.ts`），状态在 `features/redraw/useRedrawWorkflow.ts`，图片 Blob 复用 `linkImages`（新任务 `draftId = redraw:<historyId>`，旧草稿迁移时保留原 `draftId` 作为 `imageDraftId`），当前草稿存 `localStorage`，每次任务完整快照存 IndexedDB `redrawProjects`；解析、生成、封面、清空、导出等关键节点自动落库，编辑防抖更新当前记录，顶部「历史记录」抽屉可打开恢复、直接导出或两段确认删除（删除记录同时清理图片，不自动淘汰）。
 
 旧地址 `/image`、`/lab` 保留为到 `/` 的重定向，避免旧书签落到 404。
 
