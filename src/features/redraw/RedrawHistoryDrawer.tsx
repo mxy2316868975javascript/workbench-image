@@ -62,6 +62,7 @@ export function RedrawHistoryDrawer() {
   const ocrBusy = useRedrawWorkflow((state) => state.ocrBusy)
   const briefBusy = useRedrawWorkflow((state) => state.briefBusy)
   const publishBusy = useRedrawWorkflow((state) => state.publishBusy)
+  const tagBusy = useRedrawWorkflow((state) => state.tagBusy)
   const generating = useRedrawWorkflow((state) => state.generating)
   const composing = useRedrawWorkflow((state) => state.composing)
   const exporting = useRedrawWorkflow((state) => state.exporting)
@@ -72,7 +73,7 @@ export function RedrawHistoryDrawer() {
 
   const [armedId, setArmedId] = useState<string | null>(null)
   const armTimer = useRef<number | null>(null)
-  const workflowBusy = parsing || ocrBusy || briefBusy || publishBusy || generating || composing || exporting
+  const workflowBusy = parsing || ocrBusy || briefBusy || publishBusy || tagBusy || generating || composing || exporting
   const actionsDisabled = workflowBusy || Boolean(busyId)
 
   useEffect(() => {

@@ -49,7 +49,9 @@ import {
   type CoverPlan,
   fallbackCoverPlan,
   fallbackPublishPlan,
+  optimizePlatformTags,
   type PlatformCopy,
+  PUBLISH_PLATFORMS,
   type PublishPlan,
   type PublishPlatformId,
   platformSpec,
@@ -69,6 +71,7 @@ import {
   saveRedrawDraft,
   saveSourceImages,
 } from '@/lib/redraw/storage'
+import { applySeriesTagToCopy, deriveSeriesTags, normalizeTag, type SeriesTags, syncTagItems } from '@/lib/redraw/tags'
 import {
   type CharacterMode,
   missingPanels,
@@ -121,6 +124,7 @@ interface RedrawWorkflowState {
   ocrBusy: boolean
   briefBusy: boolean
   publishBusy: boolean
+  tagBusy: boolean
   characterLoading: boolean
   generating: boolean
   generatingDone: number
@@ -163,10 +167,12 @@ interface RedrawWorkflowState {
   composeImage: (imageIndex: number) => Promise<void>
   composeAll: () => Promise<void>
   regeneratePublish: (platform?: PublishPlatformId) => Promise<void>
+  optimizeTags: (platform?: PublishPlatformId | null) => Promise<void>
+  updateSeriesTag: (language: 'zh' | 'en', tag: string) => void
   setActivePlatform: (platform: PublishPlatformId) => void
   updatePlatformCopy: (
     platform: PublishPlatformId,
-    patch: Partial<Pick<PlatformCopy, 'primaryTitle' | 'body' | 'tags'>>,
+    patch: Partial<Pick<PlatformCopy, 'primaryTitle' | 'body' | 'tags' | 'tagItems'>>,
   ) => void
   chooseTitle: (platform: PublishPlatformId, index: number) => void
   addTag: (platform: PublishPlatformId, tag: string) => void
@@ -261,6 +267,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
       state.ocrBusy ||
       state.briefBusy ||
       state.publishBusy ||
+      state.tagBusy ||
       state.generating ||
       state.composing ||
       state.exporting
@@ -580,6 +587,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
     ocrBusy: false,
     briefBusy: false,
     publishBusy: false,
+    tagBusy: false,
     characterLoading: false,
     generating: false,
     generatingDone: 0,
@@ -773,9 +781,15 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
               style: get().draft.stylePrompt,
               signal,
             })
+            const derivedSeries = deriveSeriesTags(copy, source)
+            const seriesTag: SeriesTags = {
+              zh: result.seriesTags?.zh || derivedSeries.zh,
+              en: result.seriesTags?.en || derivedSeries.en,
+            }
             publish = {
               platforms: result.platforms,
               cover: result.cover ?? fallbackCoverPlan(copy),
+              seriesTag,
               activePlatform: 'xhs',
               generatedAt: new Date().toISOString(),
               model: result.model,
@@ -789,6 +803,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
             publish = {
               platforms: fallback.platforms,
               cover: fallback.cover,
+              seriesTag: fallback.seriesTag,
               activePlatform: 'xhs',
               generatedAt: new Date().toISOString(),
               model: '兜底模板',
@@ -1418,6 +1433,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
         statusMessage: platform ? `重写 ${platformSpec(platform).label} 文案…` : '重新生成 9 平台发布文案…',
       })
       try {
+        const currentPublish = ensurePublishPlan(state.draft)
         const result = await buildPublishPlan({
           copy: state.draft.copy,
           briefs: state.draft.briefs,
@@ -1425,12 +1441,24 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
           character: characterPromptOf(state.draft),
           style: state.draft.stylePrompt,
           platform: platform ?? null,
+          seriesTags: currentPublish.seriesTag,
         })
-        const currentPublish = ensurePublishPlan(state.draft)
         const platforms = platform ? { ...currentPublish.platforms, ...result.platforms } : result.platforms
+        const derivedSeries = deriveSeriesTags(state.draft.copy, state.draft.source)
+        const seriesTag: SeriesTags = {
+          zh:
+            (platform ? currentPublish.seriesTag?.zh : result.seriesTags?.zh) ||
+            currentPublish.seriesTag?.zh ||
+            derivedSeries.zh,
+          en:
+            (platform ? currentPublish.seriesTag?.en : result.seriesTags?.en) ||
+            currentPublish.seriesTag?.en ||
+            derivedSeries.en,
+        }
         const publish: PublishPlan = {
           platforms,
           cover: platform ? currentPublish.cover : (result.cover ?? fallbackCoverPlan(state.draft.copy)),
+          seriesTag,
           activePlatform: platform ?? currentPublish.activePlatform ?? 'xhs',
           generatedAt: new Date().toISOString(),
           model: result.model,
@@ -1449,6 +1477,102 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
       } catch (error) {
         set({ publishBusy: false, error: messageOf(error) })
       }
+    },
+
+    optimizeTags: async (platform) => {
+      const state = get()
+      if (state.tagBusy) return
+      if (state.draft.copy.length === 0) {
+        set({ error: '还没有可用的文案' })
+        return
+      }
+      const currentPublish = ensurePublishPlan(state.draft)
+      set({
+        tagBusy: true,
+        error: null,
+        statusMessage: platform ? `优化 ${platformSpec(platform).label} 话题标签…` : '优化 9 平台话题标签…',
+      })
+      try {
+        const result = await optimizePlatformTags({
+          copy: state.draft.copy,
+          briefs: state.draft.briefs,
+          source: state.draft.source,
+          publish: currentPublish,
+          platform: platform ?? null,
+        })
+        const current = get()
+        const basePublish = ensurePublishPlan(current.draft)
+        const platforms = { ...basePublish.platforms }
+        for (const [id, item] of Object.entries(result.platforms)) {
+          if (!item) continue
+          const key = id as PublishPlatformId
+          const existing = platforms[key]
+          if (!existing) continue
+          platforms[key] = { ...existing, tags: item.tags, tagItems: item.tagItems }
+        }
+        const derivedSeries = deriveSeriesTags(current.draft.copy, current.draft.source)
+        const seriesTag: SeriesTags = {
+          zh: basePublish.seriesTag?.zh || result.seriesTags?.zh || derivedSeries.zh,
+          en: basePublish.seriesTag?.en || result.seriesTags?.en || derivedSeries.en,
+        }
+        const publish: PublishPlan = {
+          ...basePublish,
+          platforms,
+          seriesTag,
+          generatedAt: new Date().toISOString(),
+          model: result.model || basePublish.model,
+          warnings: result.warnings,
+        }
+        const message = platform ? `${platformSpec(platform).label} 话题标签已优化` : '9 平台话题标签已优化'
+        set({
+          draft: {
+            ...current.draft,
+            publish,
+            warnings: [...current.draft.warnings, ...result.warnings],
+          },
+          tagBusy: false,
+          statusMessage: message,
+        })
+        useAppStore.getState().pushToast('success', message)
+        persist()
+      } catch (error) {
+        set({ tagBusy: false, error: messageOf(error) })
+      }
+    },
+
+    updateSeriesTag: (language, tag) => {
+      const state = get()
+      if (!state.draft.publish) return
+      const normalized = normalizeTag(tag, language)
+      if (!normalized) {
+        set({ error: '系列标签不能为空' })
+        return
+      }
+      const basePublish = ensurePublishPlan(state.draft)
+      const derivedSeries = deriveSeriesTags(state.draft.copy, state.draft.source)
+      const seriesTag: SeriesTags = {
+        zh: normalizeTag(basePublish.seriesTag?.zh || derivedSeries.zh, 'zh') || derivedSeries.zh,
+        en: normalizeTag(basePublish.seriesTag?.en || derivedSeries.en, 'en') || derivedSeries.en,
+      }
+      if (language === 'zh') seriesTag.zh = normalized
+      else seriesTag.en = normalized
+      const platforms = { ...basePublish.platforms }
+      for (const spec of PUBLISH_PLATFORMS) {
+        if (spec.language !== language) continue
+        const copy = platforms[spec.id]
+        if (!copy) continue
+        const next = applySeriesTagToCopy(copy, spec, normalized)
+        platforms[spec.id] = { ...copy, tags: next.tags, tagItems: next.tagItems }
+      }
+      set({
+        draft: {
+          ...state.draft,
+          publish: { ...basePublish, platforms, seriesTag },
+        },
+        error: null,
+        statusMessage: `系列标签已同步到${language === 'zh' ? '中文' : '英文'}平台`,
+      })
+      persist()
     },
 
     setActivePlatform: (platform) => {
@@ -1492,22 +1616,36 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
     addTag: (platform, tag) => {
       const copy = get().draft.publish?.platforms[platform]
       if (!copy) return
-      const cleaned = tag.trim().replace(/\s+/g, '').replace(/^#+/, '')
-      if (!cleaned) return
-      const next = `#${cleaned}`
-      if (copy.tags.some((item) => item.toLowerCase() === next.toLowerCase())) return
       const spec = platformSpec(platform)
+      const next = normalizeTag(tag, spec.language)
+      if (!next) return
+      if (copy.tags.some((item) => item.toLowerCase() === next.toLowerCase())) return
       if (copy.tags.length >= spec.tagMax) {
         set({ error: `${spec.label}最多 ${spec.tagMax} 个话题标签` })
         return
       }
-      get().updatePlatformCopy(platform, { tags: [...copy.tags, next] })
+      const items = syncTagItems(copy.tags, copy.tagItems, spec.language)
+      const seriesTag = get().draft.publish?.seriesTag?.[spec.language]
+      const lastTag = copy.tags[copy.tags.length - 1]
+      const tags =
+        seriesTag && lastTag === seriesTag ? [...copy.tags.slice(0, -1), next, seriesTag] : [...copy.tags, next]
+      const seriesIndex = items.findIndex((item) => item.tier === 'series')
+      const newItem = { tag: next, tier: 'niche' as const, reason: '手动添加' }
+      const tagItems =
+        seriesIndex >= 0 ? [...items.slice(0, seriesIndex), newItem, ...items.slice(seriesIndex)] : [...items, newItem]
+      get().updatePlatformCopy(platform, { tags, tagItems })
     },
 
     removeTag: (platform, tag) => {
       const copy = get().draft.publish?.platforms[platform]
       if (!copy) return
-      get().updatePlatformCopy(platform, { tags: copy.tags.filter((item) => item !== tag) })
+      const spec = platformSpec(platform)
+      const key = tag.toLowerCase()
+      const tags = copy.tags.filter((item) => item.toLowerCase() !== key)
+      const tagItems = copy.tagItems
+        ? syncTagItems(copy.tags, copy.tagItems, spec.language).filter((item) => item.tag.toLowerCase() !== key)
+        : undefined
+      get().updatePlatformCopy(platform, tagItems ? { tags, tagItems } : { tags })
     },
 
     updateCoverPlan: (patch) => {

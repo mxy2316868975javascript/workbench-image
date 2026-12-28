@@ -11,6 +11,7 @@ import {
   RotateCcw,
   ScanText,
   ShieldCheck,
+  Sparkles,
   Square,
   Type,
   Upload,
@@ -25,6 +26,7 @@ import { cn } from '@/lib/cn'
 import { formatShortDateTime } from '@/lib/date-time'
 import { platformLabel } from '@/lib/link/types'
 import { PUBLISH_PLATFORMS, platformPublishText, platformSpec } from '@/lib/redraw/publish'
+import { deriveSeriesTags, TAG_TIER_LABELS, TAG_TIER_ORDER } from '@/lib/redraw/tags'
 import {
   type CharacterMode,
   REDRAW_CANVAS,
@@ -79,6 +81,7 @@ function PublishCard() {
   const viewer = useImageViewer()
   const [copied, setCopied] = useState<string | null>(null)
   const [tagInput, setTagInput] = useState('')
+  const [seriesInput, setSeriesInput] = useState('')
 
   useEffect(() => {
     if (!copied) return
@@ -99,6 +102,12 @@ function PublishCard() {
   const coverPlan = publish?.cover
   const coverGenerating = cover.status === 'generating'
   const coverReady = Boolean(cover.composed)
+  const derivedSeries = deriveSeriesTags(s.draft.copy, s.draft.source)
+  const seriesValue = publish?.seriesTag?.[spec.language] || derivedSeries[spec.language]
+
+  useEffect(() => {
+    setSeriesInput(seriesValue)
+  }, [seriesValue])
 
   return (
     <SectionCard
@@ -115,8 +124,18 @@ function PublishCard() {
           <Button
             size="sm"
             variant="secondary"
+            loading={s.tagBusy}
+            disabled={s.draft.copy.length === 0 || s.publishBusy}
+            onClick={() => void s.optimizeTags()}
+            leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+          >
+            优化全部标签
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
             loading={s.publishBusy}
-            disabled={s.draft.copy.length === 0}
+            disabled={s.draft.copy.length === 0 || s.tagBusy}
             onClick={() => void s.regeneratePublish()}
             leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
           >
@@ -208,27 +227,100 @@ function PublishCard() {
                   aria-label={`${spec.label}正文`}
                   onChange={(event) => s.updatePlatformCopy(active, { body: event.target.value })}
                 />
-                <div className="rdx-publish-row">
+                <div className="rdx-publish-row rdx-tag-head">
                   <span className="rdx-publish-label">话题标签</span>
-                  <span
-                    className={cn(
-                      'rdx-count',
-                      (copy.tags.length < spec.tagMin || copy.tags.length > spec.tagMax) && 'rdx-count-over',
-                    )}
-                  >
-                    {copy.tags.length}/{spec.tagMax}
+                  <div className="rdx-tag-head-actions">
+                    <span
+                      className={cn(
+                        'rdx-count',
+                        (copy.tags.length < spec.tagMin || copy.tags.length > spec.tagMax) && 'rdx-count-over',
+                      )}
+                    >
+                      {copy.tags.length}/{spec.tagMax}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      loading={s.tagBusy}
+                      disabled={s.publishBusy}
+                      onClick={() => void s.optimizeTags(active)}
+                      leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+                    >
+                      优化当前平台标签
+                    </Button>
+                  </div>
+                </div>
+                <div className="rdx-series-row">
+                  <span className="rdx-publish-label">系列标签（{spec.language === 'en' ? 'English' : '中文'}）</span>
+                  <Input
+                    value={seriesInput}
+                    aria-label={`${spec.language === 'en' ? 'English' : '中文'}系列标签`}
+                    placeholder={spec.language === 'en' ? '#psychologytruths' : '#心理学上有一个真相'}
+                    onChange={(event) => setSeriesInput(event.target.value)}
+                    onBlur={(event) => {
+                      const next = event.currentTarget.value
+                      if (next.trim() && next !== seriesValue) s.updateSeriesTag(spec.language, next)
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') event.currentTarget.blur()
+                    }}
+                  />
+                  <span className="rdx-hint">
+                    修改后同步到全部{spec.language === 'en' ? '英文' : '中文'}平台；系列标签不可移除，只会被替换。
                   </span>
                 </div>
-                <div className="rdx-tag-list">
-                  {copy.tags.map((tag) => (
-                    <span key={tag} className="rdx-tag">
-                      {tag}
-                      <button type="button" aria-label={`移除 ${tag}`} onClick={() => s.removeTag(active, tag)}>
-                        <X className="h-3 w-3" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
+                {copy.tagItems && copy.tagItems.length > 0 ? (
+                  <div className="rdx-tag-groups">
+                    {TAG_TIER_ORDER.map((tier) => {
+                      const group = (copy.tagItems ?? []).filter((item) => item.tier === tier)
+                      if (group.length === 0) return null
+                      return (
+                        <div key={tier} className="rdx-tag-group">
+                          <div className="rdx-tag-group-head">
+                            <b>{TAG_TIER_LABELS[tier]}</b>
+                            <span>{group.length}</span>
+                          </div>
+                          <div className="rdx-tag-items">
+                            {group.map((item) => (
+                              <div key={item.tag} className="rdx-tag-item">
+                                <span className="rdx-tag">
+                                  {item.tag}
+                                  {item.tier !== 'series' ? (
+                                    <button
+                                      type="button"
+                                      aria-label={`移除 ${item.tag}`}
+                                      onClick={() => s.removeTag(active, item.tag)}
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  ) : null}
+                                </span>
+                                {item.fromSource ? <Badge tone="muted">原笔记</Badge> : null}
+                                <span className="rdx-tag-reason">{item.reason}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <>
+                    <div className="rdx-tag-list">
+                      {copy.tags.map((tag) => (
+                        <span key={tag} className="rdx-tag">
+                          {tag}
+                          <button type="button" aria-label={`移除 ${tag}`} onClick={() => s.removeTag(active, tag)}>
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <p className="rdx-tag-legacy-hint">
+                      旧标签暂无分层与理由，点「优化当前平台标签」可按解析内容重新提炼。
+                    </p>
+                  </>
+                )}
                 <div className="rdx-tag-input-row">
                   <Input
                     value={tagInput}

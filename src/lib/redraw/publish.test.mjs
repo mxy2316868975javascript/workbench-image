@@ -15,6 +15,7 @@ const {
   fallbackPublishPlan,
   normalizeCoverPlan,
   normalizePlatformCopy,
+  optimizePlatformTags,
   OVERSEAS_PLATFORM_IDS,
   platformPublishText,
   platformSpec,
@@ -70,6 +71,16 @@ test('兜底发布文案满足各平台上限与标签数量', () => {
   }
   assert.ok(plan.platforms.xhs.tags.includes('#心理学'))
   assert.ok(plan.platforms.tiktok.primaryTitle.startsWith('The psychology'))
+  assert.deepEqual(plan.seriesTag, { zh: '#心理学上有一个真相', en: '#psychologytruths' })
+  const xhs = plan.platforms.xhs
+  assert.ok(xhs.tagItems?.length)
+  assert.equal(xhs.tagItems?.length, xhs.tags.length)
+  assert.equal(xhs.tagItems?.[xhs.tagItems.length - 1].tier, 'series')
+  assert.equal(xhs.tagItems?.[xhs.tagItems.length - 1].tag, plan.seriesTag.zh)
+  assert.ok(xhs.tagItems?.some((item) => item.tag === '#心理学' && item.tier === 'core' && item.fromSource === true))
+  const tiktok = plan.platforms.tiktok
+  assert.ok(tiktok.tagItems?.every((item) => /^#[a-z0-9_]+$/.test(item.tag)))
+  assert.equal(tiktok.tagItems?.[tiktok.tagItems.length - 1].tag, plan.seriesTag.en)
 })
 
 function fakeXhs(overrides) {
@@ -122,6 +133,7 @@ test('平台文案归一化：标题截断、分数收敛、标签去重补齐�
 test('平台文案归一化：标签不足补到下限，空对象走兜底', () => {
   const sparse = fakeXhs({ tags: ['#心理学'], body: '', primaryTitle: '' })
   assert.equal(sparse.tags.length, 10)
+  assert.equal(sparse.tagItems?.length, 10)
   assert.ok(sparse.body.length > 0)
   assert.equal(sparse.primaryTitle, sparse.titles[0].text)
   const empty = normalizePlatformCopy(null, platformSpec('instagram'), copy, source)
@@ -129,6 +141,38 @@ test('平台文案归一化：标签不足补到下限，空对象走兜底', ()
   assert.equal(empty.language, 'en')
   assert.ok(empty.tags.length >= 8 && empty.tags.length <= 15)
   assert.ok(empty.titles.length >= 3)
+  assert.ok(empty.tagItems?.every((item) => /^#[a-z0-9_]+$/.test(item.tag)))
+})
+
+test('平台文案归一化：对象标签保留分层/理由/原笔记，系列标签固定排末位', () => {
+  const item = normalizePlatformCopy(
+    {
+      titles: ['你不是累，是悬着'],
+      primaryTitle: '你不是累，是悬着',
+      body: '正文内容',
+      tags: [
+        { tag: '心理学', tier: 'core', reason: '核心主题词' },
+        { tag: '#内耗', tier: 'niche', reason: '精准痛点', fromSource: true },
+        { tag: '#先做五分钟', tier: 'method', reason: '具体方法' },
+        { tag: '#模型系列', tier: 'series', reason: '模型系列' },
+      ],
+    },
+    platformSpec('xhs'),
+    copy,
+    source,
+    '#心理学上有一个真相',
+  )
+  assert.ok(item.tagItems?.length && item.tagItems.length >= 10)
+  assert.equal(item.tagItems?.[item.tagItems.length - 1].tag, '#心理学上有一个真相')
+  assert.equal(item.tagItems?.[item.tagItems.length - 1].tier, 'series')
+  const core = item.tagItems?.find((tag) => tag.tag === '#心理学')
+  assert.equal(core?.tier, 'core')
+  assert.equal(core?.reason, '核心主题词')
+  assert.equal(core?.fromSource, true)
+  const method = item.tagItems?.find((tag) => tag.tag === '#先做五分钟')
+  assert.equal(method?.tier, 'method')
+  assert.equal(method?.reason, '具体方法')
+  assert.equal(item.tags.includes('#模型系列'), false)
 })
 
 test('封面方案归一化：标题限 12 字，缺项兜底', () => {
@@ -155,10 +199,11 @@ test('封面方案归一化：标题限 12 字，缺项兜底', () => {
 })
 
 test('发布产物：Markdown / JSON / 每平台文件 / 复制文本', () => {
-  const { platforms, cover } = fallbackPublishPlan(copy, source)
+  const { platforms, cover, seriesTag } = fallbackPublishPlan(copy, source)
   const plan = {
     platforms,
     cover,
+    seriesTag,
     activePlatform: 'xhs',
     generatedAt: '2026-12-27T00:00:00.000Z',
     model: 'gpt-5.4',
@@ -169,16 +214,61 @@ test('发布产物：Markdown / JSON / 每平台文件 / 复制文本', () => {
   assert.ok(markdown.includes('## 小红书（xhs · 中文）'))
   assert.ok(markdown.includes('## Instagram（instagram · 英文）'))
   assert.ok(markdown.includes('### 标题候选'))
+  assert.ok(markdown.includes('## 系列标签'))
+  assert.ok(markdown.includes('#### 标签分层与理由'))
+  assert.ok(markdown.includes('（原笔记标签）'))
   const json = JSON.parse(buildPlatformsJson(plan))
   assert.equal(json.format, 'workbench-redraw-publish')
+  assert.equal(json.version, 2)
+  assert.deepEqual(json.seriesTags, seriesTag)
   assert.equal(Object.keys(json.platforms).length, 9)
+  assert.ok(json.platforms.xhs.tagItems.length >= 10)
+  assert.equal(json.platforms.xhs.tagItems[json.platforms.xhs.tagItems.length - 1].tier, 'series')
   const entries = buildPlatformEntries(plan)
   assert.equal(entries.length, 27)
   assert.ok(entries.some((entry) => entry.path === 'publish/xhs/title.txt'))
   assert.ok(entries.some((entry) => entry.path === 'publish/instagram/tags.txt'))
+  const xhsTagsEntry = entries.find((entry) => entry.path === 'publish/xhs/tags.txt')
+  assert.equal(xhsTagsEntry?.data, `${platforms.xhs.tags.join(' ')}\n`)
   const text = platformPublishText(platforms.xhs)
   assert.ok(text.includes(platforms.xhs.primaryTitle))
   assert.ok(text.includes(platforms.xhs.tags.join(' ')))
+})
+
+test('未配置文本模型时 optimizePlatformTags 走本地分层兜底且不改标题正文', async () => {
+  const { platforms, cover, seriesTag } = fallbackPublishPlan(copy, source)
+  const plan = {
+    platforms,
+    cover,
+    seriesTag,
+    activePlatform: 'xhs',
+    generatedAt: '2026-12-27T00:00:00.000Z',
+    model: 'm',
+    warnings: [],
+  }
+  const single = await optimizePlatformTags({
+    copy,
+    briefs: [],
+    source,
+    publish: plan,
+    platform: 'tiktok',
+  })
+  assert.ok(single.warnings.some((warning) => warning.includes('未配置文本模型')))
+  assert.equal(single.platforms.xhs, undefined)
+  assert.ok(single.platforms.tiktok?.tagItems.length)
+  assert.ok(single.platforms.tiktok.tags.length >= 3 && single.platforms.tiktok.tags.length <= 5)
+  assert.deepEqual(single.seriesTags, { en: '#psychologytruths' })
+
+  const all = await optimizePlatformTags({ copy, briefs: [], source, publish: plan })
+  assert.equal(Object.keys(all.platforms).length, 9)
+  assert.deepEqual(all.seriesTags, seriesTag)
+  for (const spec of PUBLISH_PLATFORMS) {
+    const item = all.platforms[spec.id]
+    assert.ok(item, spec.id)
+    assert.ok(item.tags.length >= spec.tagMin && item.tags.length <= spec.tagMax, spec.id)
+    assert.equal(item.tagItems.length, item.tags.length, spec.id)
+    assert.equal(item.tagItems[item.tagItems.length - 1].tier, 'series', spec.id)
+  }
 })
 
 test('正文超长时在句末或词边界截断，不硬切单词', () => {

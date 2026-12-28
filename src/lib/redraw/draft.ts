@@ -128,6 +128,7 @@ export function ensurePublishPlan(draft: RedrawDraft): PublishPlan {
   return {
     platforms: fallback.platforms,
     cover: fallback.cover,
+    seriesTag: fallback.seriesTag,
     activePlatform: 'xhs',
     generatedAt: new Date().toISOString(),
     model: '兜底模板',

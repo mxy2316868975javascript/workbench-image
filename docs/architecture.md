@@ -131,7 +131,7 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 | `/workflow` | `pages/WorkflowPage.tsx`（页顶 `features/redraw` 工作台，页底折叠 `pages/workflow/WorkflowGuide.tsx` 手册） |
 | `*` | `pages/NotFoundPage.tsx` |
 
-`/workflow` 的双格重绘工作台：链接解析、两格文案与分镜（画面简述 + 表情/动作/手势）、角色卡/上传/文字形象、9 平台发布文案（`lib/redraw/publish.ts`，国内 6 平台中文、海外 3 平台英文，含标题候选/正文/标签与封面方案）、单格与单张生成/重做、固定模板合成、统一 66px 标题、自动 QA、额外封面图（88px 标题单格版式）、全流程交付包与历史记录。纯逻辑在 `lib/redraw/`（类型/迁移/提示词派生在 `draft.ts`，历史摘要与清洗在 `history.ts`，与当前导出共用的打包逻辑在 `package.ts`），状态在 `features/redraw/useRedrawWorkflow.ts`，图片 Blob 复用 `linkImages`（新任务 `draftId = redraw:<historyId>`，旧草稿迁移时保留原 `draftId` 作为 `imageDraftId`），当前草稿存 `localStorage`，每次任务完整快照存 IndexedDB `redrawProjects`；解析、生成、封面、清空、导出等关键节点自动落库，编辑防抖更新当前记录，顶部「历史记录」抽屉可打开恢复、直接导出或两段确认删除（删除记录同时清理图片，不自动淘汰）。
+`/workflow` 的双格重绘工作台：链接解析、两格文案与分镜（画面简述 + 表情/动作/手势）、角色卡/上传/文字形象、9 平台发布文案（`lib/redraw/publish.ts`，国内 6 平台中文、海外 3 平台英文，含标题候选/正文/封面方案与分层话题标签；标签分层、系列标签、原笔记候选与兜底规则在 `lib/redraw/tags.ts`，支持只重写单平台或全部平台标签）、单格与单张生成/重做、固定模板合成、统一 66px 标题、自动 QA、额外封面图（88px 标题单格版式）、全流程交付包与历史记录。纯逻辑在 `lib/redraw/`（类型/迁移/提示词派生在 `draft.ts`，历史摘要与清洗在 `history.ts`，与当前导出共用的打包逻辑在 `package.ts`），状态在 `features/redraw/useRedrawWorkflow.ts`，图片 Blob 复用 `linkImages`（新任务 `draftId = redraw:<historyId>`，旧草稿迁移时保留原 `draftId` 作为 `imageDraftId`），当前草稿存 `localStorage`，每次任务完整快照存 IndexedDB `redrawProjects`；解析、生成、封面、清空、导出等关键节点自动落库，编辑防抖更新当前记录，顶部「历史记录」抽屉可打开恢复、直接导出或两段确认删除（删除记录同时清理图片，不自动淘汰）。
 
 旧地址 `/image`、`/lab` 保留为到 `/` 的重定向，避免旧书签落到 404。
 

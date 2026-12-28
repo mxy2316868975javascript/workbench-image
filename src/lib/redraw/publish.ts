@@ -5,6 +5,21 @@ import { messageOf } from '../errors.ts'
 import type { LinkSource } from '../link/types.ts'
 import { extractJson } from '../openai/extract-json.ts'
 import type { PanelBriefItem, PanelCopyInput } from './briefs.ts'
+import {
+  buildTagOptimizationPrompt,
+  deriveSeriesTags,
+  describeTagTierRules,
+  fallbackTagItems,
+  normalizeTag,
+  normalizeTagItems,
+  parseTagResponse,
+  type SeriesTags,
+  TAG_TIER_LABELS,
+  TAG_TIER_ORDER,
+  type TagItem,
+  type TagOptimizePlatform,
+  tagItemsToTags,
+} from './tags.ts'
 import { REDRAW_COVER } from './template.ts'
 
 export type PublishPlatformId =
@@ -158,6 +173,7 @@ export interface PlatformCopy {
   primaryTitle: string
   body: string
   tags: string[]
+  tagItems?: TagItem[]
 }
 
 export interface CoverPlan {
@@ -174,6 +190,7 @@ export interface CoverPlan {
 export interface PublishPlan {
   platforms: Partial<Record<PublishPlatformId, PlatformCopy>>
   cover: CoverPlan
+  seriesTag?: SeriesTags
   activePlatform: PublishPlatformId
   generatedAt: string
   model: string
@@ -187,12 +204,35 @@ export interface PublishPlanInput {
   character: string
   style: string
   platform?: PublishPlatformId | null
+  seriesTags?: Partial<SeriesTags>
   signal?: AbortSignal
 }
 
 export interface PublishPlanResult {
   platforms: Partial<Record<PublishPlatformId, PlatformCopy>>
   cover?: CoverPlan
+  seriesTags?: Partial<SeriesTags>
+  warnings: string[]
+  model: string
+}
+
+export interface OptimizeTagsInput {
+  copy: PanelCopyInput[]
+  briefs: PanelBriefItem[]
+  source: LinkSource | null
+  publish: PublishPlan
+  platform?: PublishPlatformId | null
+  signal?: AbortSignal
+}
+
+export interface OptimizeTagsPlatformResult {
+  tags: string[]
+  tagItems: TagItem[]
+}
+
+export interface OptimizeTagsResult {
+  platforms: Partial<Record<PublishPlatformId, OptimizeTagsPlatformResult>>
+  seriesTags?: Partial<SeriesTags>
   warnings: string[]
   model: string
 }
@@ -251,41 +291,6 @@ function stripTitleQuotes(text: string): string {
     .trim()
 }
 
-function normalizeTag(tag: string): string {
-  const cleaned = tag.trim().replace(/\s+/g, '').replace(/^#+/, '')
-  return cleaned ? `#${cleaned}` : ''
-}
-
-const DEFAULT_TAGS_ZH = [
-  '#心理学',
-  '#内耗',
-  '#焦虑',
-  '#情绪管理',
-  '#停止内耗',
-  '#自我成长',
-  '#拖延症',
-  '#心理科普',
-  '#情绪稳定',
-  '#治愈系漫画',
-  '#人间清醒',
-  '#个人成长',
-]
-
-const DEFAULT_TAGS_EN = [
-  '#psychology',
-  '#anxiety',
-  '#procrastination',
-  '#selfgrowth',
-  '#emotionalhealth',
-  '#mindsetshift',
-  '#mentalwellness',
-  '#healingjourney',
-  '#selfcare',
-  '#productivity',
-  '#overthinking',
-  '#motivation',
-]
-
 const FALLBACK_EN_TITLES = [
   'The psychology truth behind your anxiety',
   'Why you feel tired before you even start',
@@ -335,7 +340,11 @@ function fallbackPlatformCopy(
   spec: PublishPlatformSpec,
   copy: PanelCopyInput[],
   source: LinkSource | null,
+  seriesTag?: string,
 ): PlatformCopy {
+  const resolvedSeries = normalizeTag(seriesTag ?? deriveSeriesTags(copy, source)[spec.language], spec.language)
+  const tagItems = fallbackTagItems({ spec, copy, source, seriesTag: resolvedSeries })
+  const tags = tagItemsToTags(tagItems)
   if (spec.language === 'en') {
     const titles: TitleCandidate[] = FALLBACK_EN_TITLES.map((text, index) => ({
       text: truncate(text, spec.titleMax),
@@ -349,7 +358,8 @@ function fallbackPlatformCopy(
       titles,
       primaryTitle: titles[0]?.text ?? FALLBACK_EN_TITLES[0] ?? '',
       body: truncateBody(FALLBACK_EN_BODY, spec.bodyMax, spec.language),
-      tags: DEFAULT_TAGS_EN.slice(0, spec.tagMax),
+      tags,
+      tagItems,
     }
   }
 
@@ -363,14 +373,6 @@ function fallbackPlatformCopy(
     spec.bodyMax,
     spec.language,
   )
-  const sourceTags = (source?.tags ?? []).map((tag) => normalizeTag(tag))
-  const tagPool = [...sourceTags, ...DEFAULT_TAGS_ZH]
-  const tags: string[] = []
-  for (const tag of tagPool) {
-    if (!tag || tags.includes(tag)) continue
-    tags.push(tag)
-    if (tags.length >= spec.tagMax) break
-  }
   return {
     platform: spec.id,
     language: 'zh',
@@ -378,6 +380,7 @@ function fallbackPlatformCopy(
     primaryTitle: titles[0]?.text ?? truncate(FALLBACK_COVER.title, spec.titleMax),
     body,
     tags,
+    tagItems,
   }
 }
 
@@ -398,48 +401,15 @@ function readTitleCandidate(value: unknown, spec: PublishPlatformSpec): TitleCan
   return { text, type: type || '通用', reason, score }
 }
 
-function normalizeTags(value: unknown, spec: PublishPlatformSpec, source: LinkSource | null): string[] {
-  const tags: string[] = []
-  const seen = new Set<string>()
-  const add = (raw: string) => {
-    const tag = normalizeTag(raw)
-    if (!tag) return
-    const key = spec.language === 'en' ? tag.toLowerCase() : tag
-    if (seen.has(key)) return
-    seen.add(key)
-    tags.push(tag)
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      if (typeof item === 'string') add(item)
-      else if (item && typeof item === 'object') {
-        const record = item as Record<string, unknown>
-        if (typeof record.tag === 'string') add(record.tag)
-        else if (typeof record.text === 'string') add(record.text)
-      }
-      if (tags.length >= spec.tagMax) break
-    }
-  }
-  if (tags.length < spec.tagMin) {
-    const defaults =
-      spec.language === 'en'
-        ? DEFAULT_TAGS_EN
-        : [...(source?.tags ?? []).map((tag) => normalizeTag(tag)), ...DEFAULT_TAGS_ZH]
-    for (const tag of defaults) {
-      add(tag)
-      if (tags.length >= spec.tagMin) break
-    }
-  }
-  return tags.slice(0, spec.tagMax)
-}
-
 export function normalizePlatformCopy(
   value: unknown,
   spec: PublishPlatformSpec,
   copy: PanelCopyInput[],
   source: LinkSource | null,
+  seriesTag?: string,
 ): PlatformCopy {
-  const fallback = fallbackPlatformCopy(spec, copy, source)
+  const resolvedSeries = normalizeTag(seriesTag ?? deriveSeriesTags(copy, source)[spec.language], spec.language)
+  const fallback = fallbackPlatformCopy(spec, copy, source, resolvedSeries)
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fallback
   const record = value as Record<string, unknown>
   const titles: TitleCandidate[] = []
@@ -460,8 +430,15 @@ export function normalizePlatformCopy(
   const primaryTitle = truncate(stripTitleQuotes(primaryRaw), spec.titleMax) || titles[0]?.text || fallback.primaryTitle
   const bodyRaw = typeof record.body === 'string' ? record.body.trim() : ''
   const body = truncateBody(bodyRaw || fallback.body, spec.bodyMax, spec.language)
-  const tags = normalizeTags(record.tags, spec, source)
-  return { platform: spec.id, language: spec.language, titles, primaryTitle, body, tags }
+  const rawTags = record.tags ?? record.tagItems
+  const tagItems = normalizeTagItems(rawTags, {
+    spec,
+    seriesTag: resolvedSeries,
+    sourceTags: source?.tags ?? [],
+    fillPool: fallback.tagItems ?? [],
+  })
+  const tags = tagItemsToTags(tagItems)
+  return { platform: spec.id, language: spec.language, titles, primaryTitle, body, tags, tagItems }
 }
 
 export function normalizeCoverPlan(value: unknown, copy: PanelCopyInput[]): CoverPlan {
@@ -494,12 +471,18 @@ export function normalizeCoverPlan(value: unknown, copy: PanelCopyInput[]): Cove
 export function fallbackPublishPlan(
   copy: PanelCopyInput[],
   source: LinkSource | null,
-): { platforms: Partial<Record<PublishPlatformId, PlatformCopy>>; cover: CoverPlan } {
+  seriesTags?: Partial<SeriesTags>,
+): { platforms: Partial<Record<PublishPlatformId, PlatformCopy>>; cover: CoverPlan; seriesTag: SeriesTags } {
+  const derived = deriveSeriesTags(copy, source)
+  const seriesTag: SeriesTags = {
+    zh: normalizeTag(seriesTags?.zh || derived.zh, 'zh') || derived.zh,
+    en: normalizeTag(seriesTags?.en || derived.en, 'en') || derived.en,
+  }
   const platforms: Partial<Record<PublishPlatformId, PlatformCopy>> = {}
   for (const spec of PUBLISH_PLATFORMS) {
-    platforms[spec.id] = fallbackPlatformCopy(spec, copy, source)
+    platforms[spec.id] = fallbackPlatformCopy(spec, copy, source, seriesTag[spec.language])
   }
-  return { platforms, cover: fallbackCoverPlan(copy) }
+  return { platforms, cover: fallbackCoverPlan(copy), seriesTag }
 }
 
 export function fallbackCoverPlan(copy: PanelCopyInput[]): CoverPlan {
@@ -521,40 +504,102 @@ function platformRules(specs: PublishPlatformSpec[]): string {
   return specs
     .map(
       (spec) =>
-        `- ${spec.id}（${spec.label}，${spec.language === 'en' ? '英文' : '中文'}）：${spec.hint} 标题上限 ${spec.titleMax} 字/字符，正文 ${spec.bodyMin}–${spec.bodyMax} 字/字符，标签 ${spec.tagMin}–${spec.tagMax} 个。`,
+        `- ${spec.id}（${spec.label}，${spec.language === 'en' ? '英文' : '中文'}）：${spec.hint} 标题上限 ${spec.titleMax} 字/字符，正文 ${spec.bodyMin}–${spec.bodyMax} 字/字符，标签 ${spec.tagMin}–${spec.tagMax} 个（${describeTagTierRules(spec.id)}，其中必须含 1 个系列标签）。`,
     )
     .join('\n')
+}
+
+function resolveBatchSeriesTags(
+  root: Record<string, unknown>,
+  specs: PublishPlatformSpec[],
+  input: { copy: PanelCopyInput[]; source: LinkSource | null; seriesTags?: Partial<SeriesTags> },
+): Partial<SeriesTags> {
+  const rawSeries =
+    root.seriesTags && typeof root.seriesTags === 'object' && !Array.isArray(root.seriesTags)
+      ? (root.seriesTags as Record<string, unknown>)
+      : root.seriesTag && typeof root.seriesTag === 'object' && !Array.isArray(root.seriesTag)
+        ? (root.seriesTag as Record<string, unknown>)
+        : {}
+  const derived = deriveSeriesTags(input.copy, input.source)
+  const out: Partial<SeriesTags> = {}
+  for (const language of new Set(specs.map((spec) => spec.language))) {
+    const current = input.seriesTags?.[language]
+    const currentNormalized = current ? normalizeTag(current, language) : ''
+    const responseValue = typeof rawSeries[language] === 'string' ? (rawSeries[language] as string) : ''
+    const responseNormalized = normalizeTag(responseValue, language)
+    out[language] = currentNormalized || responseNormalized || derived[language]
+  }
+  return out
 }
 
 function parseBatch(
   raw: string,
   specs: PublishPlatformSpec[],
-  input: { copy: PanelCopyInput[]; source: LinkSource | null; includeCover: boolean },
-): { platforms: Partial<Record<PublishPlatformId, PlatformCopy>>; cover?: CoverPlan } {
+  input: {
+    copy: PanelCopyInput[]
+    source: LinkSource | null
+    includeCover: boolean
+    seriesTags?: Partial<SeriesTags>
+  },
+): {
+  platforms: Partial<Record<PublishPlatformId, PlatformCopy>>
+  cover?: CoverPlan
+  seriesTags: Partial<SeriesTags>
+} {
   const data = extractJson(raw, '发布文案')
   const root = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : {}
   const rawPlatforms =
     root.platforms && typeof root.platforms === 'object' && !Array.isArray(root.platforms)
       ? (root.platforms as Record<string, unknown>)
       : root
+  const seriesTags = resolveBatchSeriesTags(root, specs, input)
   const platforms: Partial<Record<PublishPlatformId, PlatformCopy>> = {}
   for (const spec of specs) {
-    platforms[spec.id] = normalizePlatformCopy(rawPlatforms[spec.id], spec, input.copy, input.source)
+    platforms[spec.id] = normalizePlatformCopy(
+      rawPlatforms[spec.id],
+      spec,
+      input.copy,
+      input.source,
+      seriesTags[spec.language],
+    )
   }
   const cover = input.includeCover ? normalizeCoverPlan(root.cover, input.copy) : undefined
-  return { platforms, cover }
+  return { platforms, cover, seriesTags }
 }
 
 async function requestBatch(
   specs: PublishPlatformSpec[],
   input: PublishPlanInput,
   includeCover: boolean,
-): Promise<{ platforms: Partial<Record<PublishPlatformId, PlatformCopy>>; cover?: CoverPlan }> {
+): Promise<{
+  platforms: Partial<Record<PublishPlatformId, PlatformCopy>>
+  cover?: CoverPlan
+  seriesTags: Partial<SeriesTags>
+}> {
   const isEnglish = specs.every((spec) => spec.language === 'en')
+  const languages = new Set(specs.map((spec) => spec.language))
   const languageInstruction = isEnglish
-    ? 'Write all titles, body text and hashtags in natural English. Hashtags must start with # and contain no spaces.'
+    ? 'Write all titles, body text and hashtags in natural English. Hashtags must be lowercase English, start with # and contain no spaces.'
     : 'Write all titles, body text and hashtags in natural Chinese. 标题与正文不要出现“震惊、必看、绝了”这类标题党词；标题前 6 个字要有钩子；标签必须带 #，标签之间不要重复。'
   const copyText = contentLines(input.copy, input.briefs)
+  const derivedSeries = deriveSeriesTags(input.copy, input.source)
+  const currentSeries = input.seriesTags ?? {}
+  const seriesLines: string[] = []
+  if (languages.has('zh')) {
+    const currentZh = currentSeries.zh ? normalizeTag(currentSeries.zh, 'zh') : ''
+    seriesLines.push(
+      `- 中文系列标签（所有中文平台共用）：${currentZh || `${derivedSeries.zh}（可沿用，也可根据来源标题/内容提炼一个更贴切的 2–12 字系列标签）`}`,
+    )
+  }
+  if (languages.has('en')) {
+    const currentEn = currentSeries.en ? normalizeTag(currentSeries.en, 'en') : ''
+    seriesLines.push(
+      `- English series hashtag (shared by all English platforms): ${currentEn || `${derivedSeries.en} (reuse it or propose a better short lowercase English hashtag)`}`,
+    )
+  }
+  const seriesSchema = [languages.has('zh') ? '"zh":"#..."' : '', languages.has('en') ? '"en":"#..."' : '']
+    .filter(Boolean)
+    .join(',')
   const coverInstruction = includeCover
     ? `\n同时给出 1 个封面方案，用于额外生成一张封面图（大标题 + 角色主视觉）：
 - title：封面大标题，中文，最多 ${REDRAW_COVER.title.maxChars} 个字，口语化、有冲突或缺口感。
@@ -569,14 +614,24 @@ async function requestBatch(
   const coverSchema = includeCover
     ? '"cover":{"title":"...","subtitle":"...","expression":"...","action":"...","gesture":"...","props":["..."],"composition":"...","ctrReason":"..."},'
     : ''
+  const platformSchema = specs
+    .map(
+      (spec) =>
+        `"${spec.id}":{"titles":[{"text":"...","type":"...","reason":"...","score":85}],"primaryTitle":"...","body":"...","tags":[{"tag":"#...","tier":"core|niche|method|series","reason":"中文短理由","fromSource":false}]}`,
+    )
+    .join(',')
   const prompt = `你是资深自媒体编辑，擅长在不虚构事实的前提下写出有点击率的标题、正文和话题标签。下面是一套上下双格图文内容，请按每个平台的规则分别输出。
 
 内容信息：
 - 来源标题：${input.source?.title || '（无）'}
 - 来源正文：${input.source?.caption || '（无）'}
+- 原笔记标签：${input.source?.tags?.length ? input.source.tags.join('、') : '（无）'}
 - 角色设定：${input.character.slice(0, 600) || '参考角色参考图'}
 - 画风：${input.style.slice(0, 400) || '复古博物图鉴'}
 ${copyText}
+
+系列标签：
+${seriesLines.join('\n')}
 
 平台规则：
 ${platformRules(specs)}
@@ -586,12 +641,15 @@ ${coverInstruction}
 - 每个平台给 3–5 个标题候选，每个候选含 text（标题）、type（反常识 / 痛点 / 结果 / 悬念 / 数字 / 共鸣 等）、reason（为什么吸引点击）、score（0–100 预估点击分）。
 - primaryTitle 从候选里选 1 个最适合的作为主标题。
 - body 写正文，不要堆砌标签；开头 1–2 句钩子，中间 2–3 个要点，结尾一句互动或收藏引导；不要虚构研究、数据或专家。
-- tags 写话题标签数组，全部以 # 开头，按平台数量要求给，不要重复。
+- tags 写话题标签对象数组：tier 只能是 core（主题/搜索大词）、niche（痛点/情绪/人群词）、method（方法/行动/结果词）、series（系列标签）；每个平台按平台规则里的分层数量给足，总数在 tagMin–tagMax 内，全部以 # 开头、不要重复；每个平台必须且只含 1 个该语言的系列标签，tag 与 seriesTags 对应语言一致并排最后。
+- 原笔记标签只保留与当前内容相关、适合该平台的，保留时写 "fromSource": true；过泛词（日常/分享/生活/干货等）不要保留。
+- reason 用中文写 8–24 字，说明选这个标签的理由及对应的内容点。
+- 避免诊断/治疗承诺词（如抑郁症、治愈率、包治）和与内容无关的热词。
 - ${languageInstruction}
 - 标题和正文必须与上面的内容一致，不要编造内容里没有的事实。
 
 只输出 JSON，不要 Markdown 代码块、不要解释：
-{${coverSchema}"platforms":{${specs.map((spec) => `"${spec.id}":{"titles":[{"text":"...","type":"...","reason":"...","score":85}],"primaryTitle":"...","body":"...","tags":["#..."]}`).join(',')}}}`
+{"seriesTags":{${seriesSchema}},${coverSchema}"platforms":{${platformSchema}}}`
 
   const { chatJson } = await import('../openai/json.ts')
   const result = await chatJson(
@@ -609,12 +667,18 @@ ${coverInstruction}
     {
       baseMaxTokens: 6000,
       maxMaxTokens: 12000,
-      retryPrompt: `上次输出无法解析。请只输出 JSON：{${coverSchema}"platforms":{...}}，不要代码块，字符串用双引号。`,
+      retryPrompt: `上次输出无法解析。请只输出 JSON：{"seriesTags":{${seriesSchema}},${coverSchema}"platforms":{...}}，标签用对象数组，不要代码块，字符串用双引号。`,
       signal: input.signal,
       logLabel: isEnglish ? '发布文案·海外' : '发布文案·国内',
       connectTimeoutMs: 60_000,
       idleTimeoutMs: 180_000,
-      parse: (raw) => parseBatch(raw, specs, { copy: input.copy, source: input.source, includeCover }),
+      parse: (raw) =>
+        parseBatch(raw, specs, {
+          copy: input.copy,
+          source: input.source,
+          includeCover,
+          seriesTags: input.seriesTags,
+        }),
     },
   )
   return result.data
@@ -623,29 +687,39 @@ ${coverInstruction}
 /** 一次生成 9 个平台的发布文案 + 封面方案；可只重写单个平台。 */
 export async function buildPublishPlan(input: PublishPlanInput): Promise<PublishPlanResult> {
   const warnings: string[] = []
-  const fallback = fallbackPublishPlan(input.copy, input.source)
+  const fallback = fallbackPublishPlan(input.copy, input.source, input.seriesTags)
   const model = ENDPOINTS.text.model || '未配置'
 
   if (!isEndpointConfigured(ENDPOINTS.text)) {
     warnings.push('未配置文本模型：发布文案使用本地兜底模板')
-    return { ...fallback, platforms: fallback.platforms, cover: fallback.cover, warnings, model }
+    return {
+      ...fallback,
+      platforms: fallback.platforms,
+      cover: fallback.cover,
+      seriesTags: fallback.seriesTag,
+      warnings,
+      model,
+    }
   }
 
   const specs = input.platform ? [platformSpec(input.platform)] : PUBLISH_PLATFORMS
   const domestic = specs.filter((spec) => spec.language === 'zh')
   const overseas = specs.filter((spec) => spec.language === 'en')
   const platforms: Partial<Record<PublishPlatformId, PlatformCopy>> = {}
+  const seriesTags: Partial<SeriesTags> = {}
   let cover: CoverPlan | undefined
 
   if (domestic.length > 0) {
     try {
       const result = await requestBatch(domestic, { ...input, platform: null }, !input.platform)
       Object.assign(platforms, result.platforms)
+      Object.assign(seriesTags, result.seriesTags)
       cover = result.cover
     } catch (error) {
       if (input.signal?.aborted) throw error
       warnings.push(`国内平台文案生成失败，已用兜底模板：${messageOf(error)}`)
       for (const spec of domestic) platforms[spec.id] = fallback.platforms[spec.id]
+      seriesTags.zh = fallback.seriesTag.zh
       cover = fallback.cover
     }
   }
@@ -654,19 +728,156 @@ export async function buildPublishPlan(input: PublishPlanInput): Promise<Publish
     try {
       const result = await requestBatch(overseas, { ...input, platform: null }, false)
       Object.assign(platforms, result.platforms)
+      Object.assign(seriesTags, result.seriesTags)
     } catch (error) {
       if (input.signal?.aborted) throw error
       warnings.push(`海外平台文案生成失败，已用兜底模板：${messageOf(error)}`)
       for (const spec of overseas) platforms[spec.id] = fallback.platforms[spec.id]
+      seriesTags.en = fallback.seriesTag.en
     }
   }
 
   return {
     platforms,
     cover,
+    seriesTags,
     warnings,
     model,
   }
+}
+
+function tagPromptSpec(spec: PublishPlatformSpec, publish: PublishPlan): TagOptimizePlatform {
+  const copy = publish.platforms[spec.id]
+  return {
+    ...spec,
+    currentTitle: copy?.primaryTitle,
+    currentBody: copy?.body,
+    currentTags: copy?.tags,
+  }
+}
+
+async function requestTagBatch(
+  specs: PublishPlatformSpec[],
+  input: OptimizeTagsInput,
+): Promise<{ platforms: Record<string, OptimizeTagsPlatformResult>; seriesTags: Partial<SeriesTags> }> {
+  const isEnglish = specs.every((spec) => spec.language === 'en')
+  const prompt = buildTagOptimizationPrompt({
+    specs: specs.map((spec) => tagPromptSpec(spec, input.publish)),
+    copy: input.copy,
+    briefs: input.briefs,
+    source: input.source,
+    seriesTags: input.publish.seriesTag,
+  })
+  const languages = new Set(specs.map((spec) => spec.language))
+  const seriesSchema = [languages.has('zh') ? '"zh":"#..."' : '', languages.has('en') ? '"en":"#..."' : '']
+    .filter(Boolean)
+    .join(',')
+  const { chatJson } = await import('../openai/json.ts')
+  const result = await chatJson(
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+    {
+      model: ENDPOINTS.text.model,
+      messages: [
+        { role: 'system', content: '你只输出合法 JSON。只优化话题标签，不改写标题和正文，不编造事实。' },
+        { role: 'user', content: prompt },
+      ],
+      temperature: 0.5,
+      stream: true,
+      extra: { thinking: { type: 'disabled' } },
+    },
+    {
+      baseMaxTokens: 4000,
+      maxMaxTokens: 8000,
+      retryPrompt: `上次输出无法解析。请只输出 JSON：{"seriesTags":{${seriesSchema}},"platforms":{"<id>":{"tags":[{"tag":"#...","tier":"core|niche|method|series","reason":"...","fromSource":false}]}}}，不要代码块，字符串用双引号。`,
+      signal: input.signal,
+      logLabel: isEnglish ? '话题标签优化·海外' : '话题标签优化·国内',
+      connectTimeoutMs: 60_000,
+      idleTimeoutMs: 180_000,
+      parse: (raw) =>
+        parseTagResponse(raw, specs, {
+          copy: input.copy,
+          briefs: input.briefs,
+          source: input.source,
+          currentSeries: input.publish.seriesTag,
+        }),
+    },
+  )
+  return result.data
+}
+
+/** 只优化话题标签，不改标题与正文；可指定单个平台或全部 9 平台。 */
+export async function optimizePlatformTags(input: OptimizeTagsInput): Promise<OptimizeTagsResult> {
+  const warnings: string[] = []
+  const model = ENDPOINTS.text.model || '未配置'
+  const specs = input.platform ? [platformSpec(input.platform)] : PUBLISH_PLATFORMS
+  const derived = deriveSeriesTags(input.copy, input.source)
+  const currentSeries = input.publish.seriesTag
+  const fallbackSeries: Partial<SeriesTags> = {}
+  for (const language of new Set(specs.map((spec) => spec.language))) {
+    fallbackSeries[language] =
+      normalizeTag(currentSeries?.[language] || derived[language], language) || derived[language]
+  }
+  const fallbackFor = (
+    batch: PublishPlatformSpec[],
+  ): Partial<Record<PublishPlatformId, OptimizeTagsPlatformResult>> => {
+    const out: Partial<Record<PublishPlatformId, OptimizeTagsPlatformResult>> = {}
+    for (const spec of batch) {
+      const seriesTag = fallbackSeries[spec.language] || derived[spec.language]
+      const tagItems = fallbackTagItems({
+        spec,
+        copy: input.copy,
+        briefs: input.briefs,
+        source: input.source,
+        seriesTag,
+      })
+      out[spec.id] = { tags: tagItemsToTags(tagItems), tagItems }
+    }
+    return out
+  }
+
+  if (!isEndpointConfigured(ENDPOINTS.text)) {
+    warnings.push('未配置文本模型：话题标签使用本地规则生成')
+    return { platforms: fallbackFor(specs), seriesTags: fallbackSeries, warnings, model }
+  }
+
+  const domestic = specs.filter((spec) => spec.language === 'zh')
+  const overseas = specs.filter((spec) => spec.language === 'en')
+  const platforms: Partial<Record<PublishPlatformId, OptimizeTagsPlatformResult>> = {}
+  const seriesTags: Partial<SeriesTags> = {}
+
+  if (domestic.length > 0) {
+    try {
+      const result = await requestTagBatch(domestic, input)
+      for (const spec of domestic) {
+        const copy = result.platforms[spec.id]
+        if (copy) platforms[spec.id] = { tags: copy.tags, tagItems: copy.tagItems }
+      }
+      if (result.seriesTags.zh) seriesTags.zh = result.seriesTags.zh
+    } catch (error) {
+      if (input.signal?.aborted) throw error
+      warnings.push(`国内平台标签优化失败，已用本地规则：${messageOf(error)}`)
+      Object.assign(platforms, fallbackFor(domestic))
+      seriesTags.zh = fallbackSeries.zh
+    }
+  }
+
+  if (overseas.length > 0) {
+    try {
+      const result = await requestTagBatch(overseas, input)
+      for (const spec of overseas) {
+        const copy = result.platforms[spec.id]
+        if (copy) platforms[spec.id] = { tags: copy.tags, tagItems: copy.tagItems }
+      }
+      if (result.seriesTags.en) seriesTags.en = result.seriesTags.en
+    } catch (error) {
+      if (input.signal?.aborted) throw error
+      warnings.push(`海外平台标签优化失败，已用本地规则：${messageOf(error)}`)
+      Object.assign(platforms, fallbackFor(overseas))
+      seriesTags.en = fallbackSeries.en
+    }
+  }
+
+  return { platforms, seriesTags, warnings, model }
 }
 
 export function platformPublishText(copy: PlatformCopy): string {
@@ -685,6 +896,12 @@ export function buildPlatformsMarkdown(plan: PublishPlan): string {
   lines.push(`- 构图：${plan.cover.composition}`)
   lines.push(`- 点击率理由：${plan.cover.ctrReason}`)
   lines.push('')
+  if (plan.seriesTag) {
+    lines.push('## 系列标签', '')
+    lines.push(`- 中文平台：${plan.seriesTag.zh}`)
+    lines.push(`- English：${plan.seriesTag.en}`)
+    lines.push('')
+  }
 
   for (const spec of PUBLISH_PLATFORMS) {
     const copy = plan.platforms[spec.id]
@@ -699,6 +916,20 @@ export function buildPlatformsMarkdown(plan: PublishPlan): string {
     }
     lines.push('', '### 正文', '', copy.body, '')
     lines.push('### 话题标签', '', copy.tags.join(' '), '')
+    if (copy.tagItems?.length) {
+      lines.push('#### 标签分层与理由', '')
+      for (const tier of TAG_TIER_ORDER) {
+        const group = copy.tagItems.filter((item) => item.tier === tier)
+        if (group.length === 0) continue
+        lines.push(`- **${TAG_TIER_LABELS[tier]}**：`)
+        for (const item of group) {
+          const sourceNote = item.fromSource ? '（原笔记标签）' : ''
+          lines.push(`  - ${item.tag}：${item.reason || '—'}${sourceNote}`)
+        }
+      }
+      lines.push('')
+    }
+    if (!copy.tagItems?.length) lines.push('')
   }
   lines.push(`> 生成模型：${plan.model}；生成时间：${plan.generatedAt}`, '')
   return lines.join('\n')
@@ -712,11 +943,12 @@ export function buildPlatformsJson(plan: PublishPlan): string {
   return JSON.stringify(
     {
       format: 'workbench-redraw-publish',
-      version: 1,
+      version: 2,
       generatedAt: plan.generatedAt,
       model: plan.model,
       activePlatform: plan.activePlatform,
       cover: plan.cover,
+      seriesTags: plan.seriesTag ?? null,
       platforms: plan.platforms,
       warnings: plan.warnings,
     },
