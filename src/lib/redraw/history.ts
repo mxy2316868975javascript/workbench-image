@@ -1,7 +1,7 @@
 /** 双格重绘历史记录：任务级完整快照（草稿 JSON + 图片所属 draftId）与列表摘要。 */
 
 import type { LinkSource } from '../link/types.ts'
-import { normalizeDraft, type RedrawDraft } from './draft.ts'
+import { isLegacyTextDraft, normalizeDraft, type RedrawDraft } from './draft.ts'
 
 export type RedrawHistoryAction = 'created' | 'parsed' | 'generated' | 'cover' | 'cleared' | 'exported' | 'edited'
 
@@ -26,7 +26,7 @@ export interface RedrawHistorySummary {
   title: string
   author: string
   platform: LinkSource['platform'] | ''
-  inputType: 'link' | 'text' | ''
+  inputType: 'link' | ''
   url: string
   contentId: string
   totalImages: number
@@ -76,8 +76,6 @@ export function isHistoryAction(value: unknown): value is RedrawHistoryAction {
 export function historyTitleOf(draft: RedrawDraft): string {
   const sourceTitle = draft.source?.title?.trim()
   if (sourceTitle) return sourceTitle
-  const textTitle = draft.textSource?.title?.trim()
-  if (textTitle) return textTitle
   const first = draft.copy.find((item) => item.top.trim() || item.bottom.trim())
   return first?.top.trim() || first?.bottom.trim() || '未命名工作流'
 }
@@ -98,7 +96,7 @@ export function buildHistorySummary(input: HistorySummaryInput): RedrawHistorySu
     title: historyTitleOf(draft),
     author: draft.source?.author?.trim() ?? '',
     platform: draft.source?.platform ?? '',
-    inputType: draft.source ? 'link' : draft.textSource ? 'text' : '',
+    inputType: draft.source ? 'link' : '',
     url: draft.source?.url || draft.url || '',
     contentId: draft.source?.contentId ?? '',
     totalImages: draft.copy.length,
@@ -160,10 +158,7 @@ function sanitizeSummary(
     title: readString(record.title, base.title) || base.title,
     author: readString(record.author, base.author),
     platform: record.platform === 'xhs' || record.platform === 'douyin' ? record.platform : base.platform,
-    inputType:
-      record.inputType === 'link' || record.inputType === 'text' || record.inputType === ''
-        ? record.inputType
-        : base.inputType,
+    inputType: record.inputType === 'link' || record.inputType === '' ? record.inputType : base.inputType,
     url: readString(record.url, base.url),
     contentId: readString(record.contentId, base.contentId),
     totalImages: Math.max(0, readNumber(record.totalImages, base.totalImages)),
@@ -177,6 +172,17 @@ function sanitizeSummary(
     createdAt,
     updatedAt,
   }
+}
+
+/** 已下线的「贴文案」和「贴链接提炼」历史任务：草稿带 textSource 或摘要标为 text。 */
+export function isLegacyRedrawRecord(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  const record = raw as Record<string, unknown>
+  const summary =
+    record.summary && typeof record.summary === 'object' && !Array.isArray(record.summary)
+      ? (record.summary as Record<string, unknown>)
+      : null
+  return summary?.inputType === 'text' || isLegacyTextDraft(record.draft)
 }
 
 /** 读库时清洗整条记录：草稿走 normalizeDraft，摘要字段缺失时按草稿补默认值。 */

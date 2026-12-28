@@ -53,7 +53,7 @@ export async function buildRedrawPackageZip(input: BuildRedrawPackageInput): Pro
     .sort((a, b) => a - b)
   if (imageIndexes.length === 0) throw new Error('没有可导出的成图')
 
-  const title = draft.source?.title || draft.textSource?.title || draft.copy[0]?.top || '未命名'
+  const title = draft.source?.title || draft.copy[0]?.top || '未命名'
   const exportedAt = input.exportedAt ?? new Date().toISOString()
   const coverComposed = input.cover.composed
   const coverGenerated = Boolean(coverComposed)
@@ -86,7 +86,6 @@ export async function buildRedrawPackageZip(input: BuildRedrawPackageInput): Pro
     stylePrompt: draft.stylePrompt,
     credit: draft.credit,
     manualQa: draft.manualQa,
-    textSource: draft.textSource,
     stale: resolution.stale,
     model: ENDPOINTS.image.model,
     endpoint: ENDPOINTS.image.baseUrl,

@@ -11,6 +11,7 @@ const {
   buildHistorySummary,
   createHistoryIdentity,
   historyTitleOf,
+  isLegacyRedrawRecord,
   sanitizeHistoryRecord,
   sortHistorySummaries,
 } = await import('./history.ts')
@@ -165,14 +166,32 @@ test('列表按 updatedAt 倒序，动作标签完整', () => {
   ])
 })
 
-test('粘贴文案任务：标题取 textSource，inputType 为 text', () => {
+test('旧任务判定：textSource 或旧 inputType=text 均命中，正常链接任务不命中', () => {
+  const pureText = {
+    ...draft,
+    source: null,
+    url: '',
+    textSource: { title: '停止内耗的 13 句话', rawText: '原文内容' },
+  }
+  const linkText = {
+    ...draft,
+    textSource: { title: '另一个标题', rawText: '合并素材原文' },
+  }
+  assert.equal(isLegacyRedrawRecord({ draft: pureText, summary: { inputType: 'text' } }), true)
+  assert.equal(isLegacyRedrawRecord({ draft: linkText, summary: { inputType: 'link' } }), true)
+  assert.equal(isLegacyRedrawRecord({ draft, summary: { inputType: 'text' } }), true)
+  assert.equal(isLegacyRedrawRecord({ draft, summary: { inputType: 'link' } }), false)
+  assert.equal(isLegacyRedrawRecord({ draft, summary: {} }), false)
+  assert.equal(isLegacyRedrawRecord(null), false)
+})
+
+test('旧任务清洗：inputType=text 不保留，textSource 被移除', () => {
   const textDraft = {
     ...draft,
     source: null,
     url: '',
     textSource: { title: '停止内耗的 13 句话', rawText: '原文内容' },
   }
-  assert.equal(historyTitleOf(textDraft), '停止内耗的 13 句话')
   const summary = buildHistorySummary({
     id: 'h2',
     imageDraftId: 'redraw:h2',
@@ -181,43 +200,17 @@ test('粘贴文案任务：标题取 textSource，inputType 为 text', () => {
     draft: textDraft,
     counts: { ...counts, lastAction: 'parsed' },
   })
-  assert.equal(summary.inputType, 'text')
-  assert.equal(summary.title, '停止内耗的 13 句话')
-  assert.equal(summary.platform, '')
-  const record = sanitizeHistoryRecord({
-    id: 'h2',
-    imageDraftId: 'redraw:h2',
-    createdAt: 1,
-    updatedAt: 2,
-    draft: textDraft,
-    summary: { inputType: 'bad' },
-  })
-  assert.equal(record?.summary.inputType, 'text')
-  assert.equal(record?.summary.title, '停止内耗的 13 句话')
-})
-
-test('链接提炼任务同时有 source 与 textSource 时仍归类为链接来源', () => {
-  const linkTextDraft = {
-    ...draft,
-    textSource: { title: '另一个标题', rawText: '合并素材原文' },
-  }
-  const summary = buildHistorySummary({
-    id: 'h3',
-    imageDraftId: 'redraw:h3',
-    createdAt: 1,
-    updatedAt: 2,
-    draft: linkTextDraft,
-    counts: { ...counts, lastAction: 'parsed' },
-  })
-  assert.equal(summary.inputType, 'link')
+  assert.equal(summary.inputType, '')
   assert.equal(summary.title, '心理学上有一个真相')
-  assert.equal(summary.platform, 'xhs')
-  assert.equal(summary.author, '演示作者')
   const record = sanitizeHistoryRecord({
-    id: 'h3',
-    imageDraftId: 'redraw:h3',
-    draft: linkTextDraft,
-    summary: { inputType: 'text' },
+    id: 'h2',
+    imageDraftId: 'redraw:h2',
+    createdAt: 1,
+    updatedAt: 2,
+    draft: textDraft,
+    summary: { inputType: 'text', title: '旧标题' },
   })
-  assert.equal(record?.summary.inputType, 'text')
+  assert.equal(record?.summary.inputType, '')
+  assert.equal(record?.summary.title, '旧标题')
+  assert.equal('textSource' in (record?.draft ?? {}), false)
 })

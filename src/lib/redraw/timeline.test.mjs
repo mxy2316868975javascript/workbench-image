@@ -62,7 +62,7 @@ test('空白工作流激活 01 内容来源', () => {
   assert.equal(state.progress, 0)
   assert.equal(state.allDone, false)
   assert.equal(state.steps[0]?.status, 'active')
-  assert.equal(state.steps[0]?.detail, '待输入链接或文案')
+  assert.equal(state.steps[0]?.detail, '待输入链接')
 })
 
 test('按完成度依次推进：文案→形象→生成→质检→导出', () => {

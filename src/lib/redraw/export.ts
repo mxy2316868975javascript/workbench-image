@@ -36,7 +36,6 @@ export interface RedrawPackageData {
   prompts: RedrawPackageCopyItem[]
   images: RedrawPackageImageItem[]
   cover: { generated: boolean; qa: CoverQa | null }
-  textSource?: { title: string; rawText: string } | null
   stale?: { panels: string[]; cover: boolean; publish: boolean } | null
   publish: PublishPlan | null
   character: { mode: string; label: string; description: string }
@@ -146,19 +145,10 @@ export function buildSourceAnalysisMarkdown(data: RedrawPackageData): string {
     )
     lines.push(`- 标签：${source.tags.length > 0 ? source.tags.join('、') : '—'}`)
     lines.push(`- 正文：${source.caption || '—'}`)
-  } else if (data.textSource) {
-    lines.push('- 类型：粘贴文案')
-    lines.push(`- 标题：${data.textSource.title || '—'}`)
-    lines.push(`- 字数：${data.textSource.rawText.length}`)
   } else {
     lines.push('- 未解析到链接信息')
   }
   lines.push('')
-  if (data.textSource) {
-    const rawText = data.textSource.rawText
-    const clipped = rawText.length > 5000 ? `${rawText.slice(0, 5000)}\n…（原文过长，已截断）` : rawText
-    lines.push('## 输入文案', '', clipped, '')
-  }
   lines.push('## 原图与两格文案')
   lines.push('')
   lines.push('| 图号 | 上格 | 下格 |')
@@ -339,7 +329,7 @@ export function buildManifestJson(data: RedrawPackageData, files: string[]): str
       version: 1,
       exportedAt: data.exportedAt,
       title: data.title,
-      inputType: data.source ? 'link' : data.textSource ? 'text' : 'unknown',
+      inputType: data.source ? 'link' : 'unknown',
       source: data.source
         ? {
             platform: data.source.platform,
@@ -349,7 +339,6 @@ export function buildManifestJson(data: RedrawPackageData, files: string[]): str
             title: data.source.title,
           }
         : null,
-      textSource: data.textSource ? { title: data.textSource.title, chars: data.textSource.rawText.length } : null,
       stale: data.stale ?? null,
       character: {
         mode: data.character.mode,

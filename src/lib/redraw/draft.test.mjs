@@ -11,9 +11,12 @@ const {
   characterPromptOf,
   createDefaultDraft,
   ensurePublishPlan,
+  isLegacyTextDraft,
+  normalizeCopyItems,
   normalizeDraft,
   promptForCover,
   promptForPanel,
+  sourceImageIndexOf,
 } = await import('./draft.ts')
 
 const copy = [{ index: 0, top: '心理学上有一个真相', bottom: '只要你把该做的事情做了' }]
@@ -93,15 +96,14 @@ test('角色提示与分镜提示词由草稿派生', () => {
 test('链接输入草稿持久化字段：urlInput 默认空串并从旧 url 迁移', () => {
   const blank = createDefaultDraft()
   assert.equal(blank.urlInput, '')
-  assert.equal(blank.textSource, null)
   assert.deepEqual(blank.generation?.panels, {})
   assert.equal(normalizeDraft({ url: 'https://xhslink.com/o/demo' }).urlInput, 'https://xhslink.com/o/demo')
   assert.equal(normalizeDraft({ url: 'https://xhslink.com/o/demo', urlInput: '' }).urlInput, '')
   assert.equal(normalizeDraft({ url: '', urlInput: '待解析链接文字' }).urlInput, '待解析链接文字')
 })
 
-test('textSource 与 generation 快照在旧草稿迁移和读取时保持', () => {
-  const draft = normalizeDraft({
+test('generation 快照保留，旧 textSource 在迁移时被移除', () => {
+  const raw = {
     draftId: 'redraw:h1',
     historyId: 'h1',
     textSource: { title: '停止内耗', rawText: '完整文案原文' },
@@ -113,11 +115,52 @@ test('textSource 与 generation 快照在旧草稿迁移和读取时保持', () 
       cover: { prompt: 'cp', title: 't', subtitle: 's', generatedAt: '2026-12-28T00:00:00.000Z' },
       publishBasedOn: { copy: 'c', brief: 'b' },
     },
-  })
-  assert.equal(draft.textSource?.title, '停止内耗')
-  assert.equal(draft.textSource?.rawText, '完整文案原文')
+  }
+  const draft = normalizeDraft(raw)
+  assert.equal(isLegacyTextDraft(raw), true)
+  assert.equal('textSource' in draft, false)
   assert.deepEqual(Object.keys(draft.generation?.panels ?? {}), ['0:top'])
   assert.equal(draft.generation?.cover?.prompt, 'cp')
   assert.deepEqual(draft.generation?.publishBasedOn, { copy: 'c', brief: 'b' })
-  assert.equal(normalizeDraft({ textSource: { title: 1 } }).textSource, null)
+  assert.equal(isLegacyTextDraft({ textSource: null }), false)
+})
+
+test('旧文案项迁移补齐来源字段并保留原 index，新来源字段原样保留', () => {
+  const draft = normalizeDraft({
+    copy: [
+      { index: 0, top: '旧上格', bottom: '旧下格' },
+      {
+        index: 2,
+        top: '链接上格',
+        bottom: '链接下格',
+        sourceImageIndex: null,
+        sourceLayout: 'link-text',
+        origin: 'link-text',
+      },
+      {
+        index: 3,
+        top: '拆分上格',
+        bottom: '拆分下格',
+        sourceImageIndex: 1,
+        sourceLayout: 'multi',
+        origin: 'split',
+        inferredBottom: true,
+      },
+    ],
+  })
+  const legacy = draft.copy[0]
+  assert.equal(legacy.index, 0)
+  assert.equal(legacy.sourceImageIndex, 0)
+  assert.equal(legacy.sourceLayout, 'two-panel')
+  assert.equal(legacy.origin, 'original')
+  assert.equal(legacy.inferredBottom, false)
+  assert.equal(draft.copy[1]?.sourceImageIndex, null)
+  assert.equal(draft.copy[1]?.sourceLayout, 'link-text')
+  assert.equal(draft.copy[1]?.origin, 'link-text')
+  assert.equal(draft.copy[2]?.sourceImageIndex, 1)
+  assert.equal(draft.copy[2]?.inferredBottom, true)
+  assert.equal(draft.copy[2]?.index, 3)
+  assert.equal(sourceImageIndexOf({ index: 5, top: '', bottom: '' }), 5)
+  assert.equal(sourceImageIndexOf({ index: 5, top: '', bottom: '', sourceImageIndex: null }), null)
+  assert.equal(normalizeCopyItems('bad').length, 0)
 })

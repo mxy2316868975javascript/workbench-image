@@ -1,6 +1,7 @@
 /** 双格重绘历史仓储：记录存 redrawProjects，图片仍存在 linkImages（按 imageDraftId 关联）。 */
 
 import {
+  isLegacyRedrawRecord,
   type RedrawHistoryExport,
   type RedrawHistoryRecord,
   type RedrawHistorySummary,
@@ -45,6 +46,18 @@ export async function deleteRedrawHistoryRecord(id: string, imageDraftId?: strin
     for (const image of images) await imageStore.delete(image.id)
   }
   await tx.done
+}
+
+/** 清理已下线的「贴文案」和「贴链接提炼」历史任务，记录和图片一起删除。 */
+export async function purgeLegacyRedrawHistory(): Promise<number> {
+  const rows = await (await getDB()).getAll('redrawProjects')
+  let removed = 0
+  for (const row of rows) {
+    if (!isLegacyRedrawRecord(row)) continue
+    await deleteRedrawHistoryRecord(row.id, row.imageDraftId || row.draft?.draftId)
+    removed += 1
+  }
+  return removed
 }
 
 /** 非当前记录直接导出后只更新导出信息，不改草稿和图片。 */

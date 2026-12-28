@@ -44,7 +44,7 @@ export function WorkflowPage() {
             <Badge tone="muted">gpt-image-2.6</Badge>
           </>
         }
-        description="贴链接 → 解析两格文案 → 选形象 → 生成单格 → 固定模板合成 → 质检 → 导出全流程交付包。"
+        description="贴链接 → 自动识别版式并拆解为两格文案 → 选形象 → 生成单格 → 固定模板合成 → 质检 → 导出全流程交付包。"
         actions={
           <div className="flex items-center gap-2">
             <Button

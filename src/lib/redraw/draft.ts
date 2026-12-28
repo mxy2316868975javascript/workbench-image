@@ -6,10 +6,64 @@ import { buildCharacterPromptText, buildCoverPrompt, buildPanelPrompt, DEFAULT_S
 import { type CoverPlan, fallbackPublishPlan, type PublishPlan } from './publish.ts'
 import { type CharacterMode, generationBlankRatios } from './template.ts'
 
+export type RedrawSourceLayout = 'two-panel' | 'single' | 'multi' | 'text' | 'link-text'
+
+export type RedrawCopyOrigin = 'original' | 'split' | 'link-text'
+
 export interface RedrawCopyItem {
   index: number
   top: string
   bottom: string
+  /** 来源图索引；链接文字拆出的文案为 null；旧草稿缺省时按 index 兼容 */
+  sourceImageIndex?: number | null
+  sourceLayout?: RedrawSourceLayout
+  origin?: RedrawCopyOrigin
+  inferredBottom?: boolean
+}
+
+const SOURCE_LAYOUTS = new Set<RedrawSourceLayout>(['two-panel', 'single', 'multi', 'text', 'link-text'])
+
+/** 文案项对应的来源图索引，兼容旧草稿没有 sourceImageIndex 的情况。 */
+export function sourceImageIndexOf(item: RedrawCopyItem): number | null {
+  if (item.sourceImageIndex === null) return null
+  if (typeof item.sourceImageIndex === 'number' && Number.isFinite(item.sourceImageIndex)) {
+    return Math.trunc(item.sourceImageIndex)
+  }
+  return item.index
+}
+
+export function normalizeCopyItems(value: unknown): RedrawCopyItem[] {
+  if (!Array.isArray(value)) return []
+  const items: RedrawCopyItem[] = []
+  for (const [position, raw] of value.entries()) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const record = raw as Record<string, unknown>
+    const index =
+      typeof record.index === 'number' && Number.isFinite(record.index) ? Math.trunc(record.index) : position
+    const rawSource = record.sourceImageIndex
+    const sourceImageIndex =
+      rawSource === null
+        ? null
+        : typeof rawSource === 'number' && Number.isFinite(rawSource)
+          ? Math.trunc(rawSource)
+          : index
+    const rawLayout = typeof record.sourceLayout === 'string' ? record.sourceLayout : ''
+    const sourceLayout: RedrawSourceLayout = SOURCE_LAYOUTS.has(rawLayout as RedrawSourceLayout)
+      ? (rawLayout as RedrawSourceLayout)
+      : 'two-panel'
+    const origin: RedrawCopyOrigin =
+      record.origin === 'split' || record.origin === 'link-text' ? record.origin : 'original'
+    items.push({
+      index,
+      top: typeof record.top === 'string' ? record.top : '',
+      bottom: typeof record.bottom === 'string' ? record.bottom : '',
+      sourceImageIndex,
+      sourceLayout,
+      origin,
+      inferredBottom: record.inferredBottom === true,
+    })
+  }
+  return items
 }
 
 export type RedrawPanelName = 'top' | 'bottom'
@@ -20,11 +74,6 @@ export interface RedrawManualQa {
   leak: boolean
   visual: boolean
   publish: boolean
-}
-
-export interface RedrawTextSource {
-  title: string
-  rawText: string
 }
 
 export interface PanelGenerationSnapshot {
@@ -53,7 +102,6 @@ export interface RedrawDraft {
   url: string
   urlInput: string
   source: LinkSource | null
-  textSource: RedrawTextSource | null
   copy: RedrawCopyItem[]
   briefs: PanelBriefItem[]
   selected: number[]
@@ -80,7 +128,6 @@ export function createDefaultDraft(): RedrawDraft {
     url: '',
     urlInput: '',
     source: null,
-    textSource: null,
     copy: [],
     briefs: [],
     selected: [],
@@ -170,22 +217,18 @@ export function normalizeBriefs(value: unknown): PanelBriefItem[] {
   return items
 }
 
+export function isLegacyTextDraft(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  const value = (raw as Record<string, unknown>).textSource
+  return value !== null && value !== undefined
+}
+
 export function normalizeDraft(raw: unknown): RedrawDraft {
   const base = createDefaultDraft()
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base
-  const record = raw as Partial<RedrawDraft>
+  const record = { ...(raw as Partial<RedrawDraft> & Record<string, unknown>) }
+  delete record.textSource
   const url = typeof record.url === 'string' ? record.url : ''
-  const textSourceRaw =
-    record.textSource && typeof record.textSource === 'object' && !Array.isArray(record.textSource)
-      ? (record.textSource as unknown as Record<string, unknown>)
-      : null
-  const textSource: RedrawTextSource | null =
-    textSourceRaw && typeof textSourceRaw.rawText === 'string'
-      ? {
-          title: typeof textSourceRaw.title === 'string' ? textSourceRaw.title : '',
-          rawText: textSourceRaw.rawText,
-        }
-      : null
   return {
     ...base,
     ...record,
@@ -194,8 +237,7 @@ export function normalizeDraft(raw: unknown): RedrawDraft {
     url,
     urlInput: typeof record.urlInput === 'string' ? record.urlInput : url,
     source: record.source && typeof record.source === 'object' && !Array.isArray(record.source) ? record.source : null,
-    textSource,
-    copy: Array.isArray(record.copy) ? record.copy : [],
+    copy: normalizeCopyItems(record.copy),
     briefs: normalizeBriefs(record.briefs),
     selected: Array.isArray(record.selected) ? record.selected : [],
     warnings: Array.isArray(record.warnings) ? record.warnings : [],

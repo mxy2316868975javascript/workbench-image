@@ -31,7 +31,7 @@ import {
   isLimbLimitedCharacter,
   validatePanelBriefs,
 } from '@/lib/redraw/briefs'
-import { characterPromptOf } from '@/lib/redraw/draft'
+import { characterPromptOf, sourceImageIndexOf } from '@/lib/redraw/draft'
 import { PUBLISH_PLATFORMS, platformPublishText, platformSpec } from '@/lib/redraw/publish'
 import { evaluateCoverStaleness, evaluatePanelStaleness, evaluatePublishStaleness } from '@/lib/redraw/snapshots'
 import { deriveSeriesTags, TAG_TIER_LABELS, TAG_TIER_ORDER } from '@/lib/redraw/tags'
@@ -557,35 +557,12 @@ function PublishCard() {
 export function RedrawWorkbench() {
   const s = useRedrawWorkflow()
   const viewer = useImageViewer()
-  const [sourceMode, setSourceMode] = useState<'link' | 'text' | 'linkText'>('link')
-  const [textTitle, setTextTitle] = useState('')
-  const [textBody, setTextBody] = useState('')
   const [charactersLoading, setCharactersLoading] = useState(false)
 
   const boot = s.boot
   useEffect(() => {
     void boot()
   }, [boot])
-
-  const draftHistoryId = s.draft.historyId
-  useEffect(() => {
-    const textSource = s.draft.textSource
-    if (s.draft.source && textSource) {
-      setSourceMode('linkText')
-      setTextTitle('')
-      setTextBody('')
-    } else if (textSource && !s.draft.source) {
-      setSourceMode('text')
-      setTextTitle(textSource.title)
-      setTextBody(textSource.rawText)
-    } else {
-      setSourceMode('link')
-      if (!textSource || draftHistoryId) {
-        setTextTitle('')
-        setTextBody('')
-      }
-    }
-  }, [draftHistoryId, s.draft.textSource, s.draft.source])
 
   const source = s.draft.source
   const copy = s.draft.copy
@@ -657,17 +634,18 @@ export function RedrawWorkbench() {
     history: s.history,
     historyId: s.draft.historyId,
   })
-  function openSource(index: number) {
-    const images = copy
-      .map((item) => item.index)
-      .filter((itemIndex) => Boolean(s.sourceImages[itemIndex]))
-      .map((itemIndex) => ({
-        id: `source-${itemIndex}`,
-        src: s.sourceImages[itemIndex] as string,
-        alt: `原图 ${itemIndex + 1}`,
-        title: `原图 ${itemIndex + 1}`,
+  function openSource(sourceIndex: number) {
+    const images = Object.entries(s.sourceImages)
+      .map(([rawKey, src]) => ({ index: Number(rawKey), src }))
+      .filter(({ index, src }) => Number.isFinite(index) && Boolean(src))
+      .sort((a, b) => a.index - b.index)
+      .map(({ index, src }) => ({
+        id: `source-${index}`,
+        src,
+        alt: `原图 ${index + 1}`,
+        title: `原图 ${index + 1}`,
       }))
-    const target = images.findIndex((image) => image.id === `source-${index}`)
+    const target = images.findIndex((image) => image.id === `source-${sourceIndex}`)
     if (target >= 0) viewer.open(images, target, { allowDownload: true })
   }
 
@@ -747,206 +725,71 @@ export function RedrawWorkbench() {
             title="内容来源"
             icon={<Link2 className="h-4 w-4" />}
             badge={
-              <Badge tone={s.parsing ? 'info' : source || s.draft.textSource ? 'success' : 'muted'}>
-                {s.parsing ? '处理中' : s.draft.textSource ? '已提炼' : source ? '已解析' : '未开始'}
+              <Badge tone={s.parsing ? 'info' : source ? 'success' : 'muted'}>
+                {s.parsing ? '处理中' : source ? '已解析' : '未开始'}
               </Badge>
             }
           >
-            <div className="rdx-platform-tabs rdx-source-tabs" role="tablist" aria-label="内容来源方式">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sourceMode === 'link'}
-                className={cn('rdx-platform-tab', sourceMode === 'link' && 'rdx-platform-tab-active')}
-                onClick={() => setSourceMode('link')}
-              >
-                贴链接
-                <span>URL</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sourceMode === 'text'}
-                className={cn('rdx-platform-tab', sourceMode === 'text' && 'rdx-platform-tab-active')}
-                onClick={() => setSourceMode('text')}
-              >
-                贴文案
-                <span>金句</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sourceMode === 'linkText'}
-                className={cn('rdx-platform-tab', sourceMode === 'linkText' && 'rdx-platform-tab-active')}
-                onClick={() => setSourceMode('linkText')}
-              >
-                贴链接提炼
-                <span>正文+OCR</span>
-              </button>
+            <div className="rdx-link-row">
+              <Input
+                value={s.draft.urlInput}
+                onChange={(event) => s.setUrlInput(event.target.value)}
+                placeholder="粘贴小红书 / 抖音链接或整段分享文案"
+                aria-label="链接"
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' || s.parsing) return
+                  void s.parseLink(s.draft.urlInput)
+                }}
+              />
+              {s.parsing ? (
+                <Button variant="secondary" onClick={s.stopParse} leftIcon={<Square className="h-3.5 w-3.5" />}>
+                  停止
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  onClick={() => void s.parseLink(s.draft.urlInput)}
+                  leftIcon={<ScanText className="h-3.5 w-3.5" />}
+                >
+                  解析链接
+                </Button>
+              )}
             </div>
-
-            {sourceMode === 'text' ? (
-              <>
-                <Field label="内容标题（可选）">
-                  <Input
-                    value={textTitle}
-                    aria-label="内容标题（可选）"
-                    placeholder="留空会根据文案自动提炼标题"
-                    onChange={(event) => setTextTitle(event.target.value)}
-                  />
-                </Field>
-                <Field label="完整文案">
-                  <Textarea
-                    rows={8}
-                    value={textBody}
-                    aria-label="完整文案"
-                    placeholder="粘贴完整文案或文章正文，会提炼成最多 13 组「上格金句 + 下格承接/解释」，后续自动接分镜、9 平台发布文案、封面与生成流程"
-                    onChange={(event) => setTextBody(event.target.value)}
-                  />
-                </Field>
-                <div className="rdx-source-text-actions">
-                  <span className="rdx-hint">{Array.from(textBody.trim()).length} 字 · 最多提炼 13 组金句</span>
-                  {s.parsing ? (
-                    <Button variant="secondary" onClick={s.stopParse} leftIcon={<Square className="h-3.5 w-3.5" />}>
-                      停止
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="primary"
-                      loading={s.parsing}
-                      disabled={!textBody.trim()}
-                      onClick={() => void s.parseText({ text: textBody, title: textTitle })}
-                      leftIcon={<Sparkles className="h-3.5 w-3.5" />}
-                    >
-                      {s.draft.textSource ? '重新提炼金句' : '提炼金句并继续'}
-                    </Button>
-                  )}
-                </div>
-                <p className="rdx-hint">
-                  提炼后自动生成分镜、9
-                  平台发布文案与封面方案，后续生成、合成、QA、导出与链接解析流程一致；不改写原文，仅提炼金句。
-                </p>
-                {s.draft.textSource ? (
-                  <div className="rdx-source-summary">
-                    <div className="rdx-source-summary-head">
-                      <b>{s.draft.textSource.title || '未命名工作流'}</b>
-                      <Badge tone="muted">粘贴文案</Badge>
-                      <span className="rdx-hint">
-                        {Array.from(s.draft.textSource.rawText).length} 字 · 已提炼 {copy.length} 组
-                      </span>
-                    </div>
-                    <details className="rdx-details">
-                      <summary>查看原始文案</summary>
-                      <p className="rdx-source-raw">{s.draft.textSource.rawText}</p>
-                    </details>
-                    {s.draft.warnings.length > 0 ? (
-                      <details className="rdx-details">
-                        <summary>解析警告（{s.draft.warnings.length}）</summary>
-                        <ul className="rdx-warnings">
-                          {s.draft.warnings.map((warning) => (
-                            <li key={warning}>{warning}</li>
-                          ))}
-                        </ul>
-                      </details>
-                    ) : null}
-                  </div>
-                ) : null}
-              </>
-            ) : (
-              <>
-                <div className="rdx-link-row">
-                  <Input
-                    value={s.draft.urlInput}
-                    onChange={(event) => s.setUrlInput(event.target.value)}
-                    placeholder="粘贴小红书 / 抖音链接或整段分享文案"
-                    aria-label="链接"
-                    onKeyDown={(event) => {
-                      if (event.key !== 'Enter' || s.parsing) return
-                      if (sourceMode === 'link') void s.parseLink(s.draft.urlInput)
-                      else void s.parseLinkText(s.draft.urlInput)
-                    }}
-                  />
-                  {s.parsing ? (
-                    <Button variant="secondary" onClick={s.stopParse} leftIcon={<Square className="h-3.5 w-3.5" />}>
-                      停止
-                    </Button>
-                  ) : sourceMode === 'link' ? (
-                    <Button
-                      variant="primary"
-                      onClick={() => void s.parseLink(s.draft.urlInput)}
-                      leftIcon={<ScanText className="h-3.5 w-3.5" />}
-                    >
-                      解析链接
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="primary"
-                      disabled={!s.draft.urlInput.trim()}
-                      onClick={() => void s.parseLinkText(s.draft.urlInput)}
-                      leftIcon={<Sparkles className="h-3.5 w-3.5" />}
-                    >
-                      {s.draft.source && s.draft.textSource ? '重新解析并提炼' : '解析并提炼金句'}
-                    </Button>
-                  )}
-                </div>
-                <p className="rdx-hint">
-                  {s.health
-                    ? s.health.ego
-                      ? `解析服务在线 · ${s.health.platforms.map((platform) => platformLabel(platform)).join(' / ')} · 只支持图文笔记`
-                      : '解析服务离线：需要本机安装并启动 ego-browser'
-                    : '解析依赖本机 /api/link 管道（dev/preview）与 ego-browser；静态部署不可用。'}
-                </p>
-                {sourceMode === 'linkText' ? (
-                  <p className="rdx-hint">
-                    解析链接正文与原图文字 → 合并为完整素材 → 自动提炼最多 13 组上下两格金句 → 生成分镜、9
-                    平台发布文案和封面方案；保留链接来源。
+            <p className="rdx-hint">
+              {s.health
+                ? s.health.ego
+                  ? `解析服务在线 · ${s.health.platforms.map((platform) => platformLabel(platform)).join(' / ')} · 自动识别版式并拆解为上下双格`
+                  : '解析服务离线：需要本机安装并启动 ego-browser'
+                : '解析依赖本机 /api/link 管道（dev/preview）与 ego-browser；静态部署不可用。'}
+            </p>
+            {source ? (
+              <div className="rdx-source">
+                <div className="rdx-source-main">
+                  <h3>{source.title || '未命名来源'}</h3>
+                  <p>
+                    {platformLabel(source.platform)} · {source.author || '未知作者'} ·{' '}
+                    {formatShortDateTime(source.publishedAt) || '未知时间'} · {source.imageUrls.length} 张原图
                   </p>
+                  {source.caption ? <p className="rdx-source-caption">{source.caption}</p> : null}
+                </div>
+                <div className="rdx-source-stats">
+                  <span>赞 {source.stats.likes ?? '—'}</span>
+                  <span>藏 {source.stats.collects ?? '—'}</span>
+                  <span>评 {source.stats.comments ?? '—'}</span>
+                  <span>转 {source.stats.shares ?? '—'}</span>
+                </div>
+                {s.draft.warnings.length > 0 ? (
+                  <details className="rdx-details" open>
+                    <summary>解析警告（{s.draft.warnings.length}）</summary>
+                    <ul className="rdx-warnings">
+                      {s.draft.warnings.map((warning) => (
+                        <li key={warning}>{warning}</li>
+                      ))}
+                    </ul>
+                  </details>
                 ) : null}
-                {source ? (
-                  <div className="rdx-source">
-                    <div className="rdx-source-main">
-                      <h3>{source.title || '未命名来源'}</h3>
-                      <p>
-                        {platformLabel(source.platform)} · {source.author || '未知作者'} ·{' '}
-                        {formatShortDateTime(source.publishedAt) || '未知时间'} · {source.imageUrls.length} 张原图
-                      </p>
-                      {source.caption ? <p className="rdx-source-caption">{source.caption}</p> : null}
-                    </div>
-                    <div className="rdx-source-stats">
-                      <span>赞 {source.stats.likes ?? '—'}</span>
-                      <span>藏 {source.stats.collects ?? '—'}</span>
-                      <span>评 {source.stats.comments ?? '—'}</span>
-                      <span>转 {source.stats.shares ?? '—'}</span>
-                    </div>
-                    {s.draft.warnings.length > 0 ? (
-                      <details className="rdx-details" open>
-                        <summary>解析警告（{s.draft.warnings.length}）</summary>
-                        <ul className="rdx-warnings">
-                          {s.draft.warnings.map((warning) => (
-                            <li key={warning}>{warning}</li>
-                          ))}
-                        </ul>
-                      </details>
-                    ) : null}
-                  </div>
-                ) : null}
-                {sourceMode === 'linkText' && s.draft.textSource ? (
-                  <div className="rdx-source-summary">
-                    <div className="rdx-source-summary-head">
-                      <b>{s.draft.textSource.title || source?.title || '未命名工作流'}</b>
-                      <Badge tone="muted">链接内容提炼</Badge>
-                      <span className="rdx-hint">
-                        {Array.from(s.draft.textSource.rawText).length} 字 · 已提炼 {copy.length} 组
-                      </span>
-                    </div>
-                    <details className="rdx-details">
-                      <summary>查看合并素材（正文+原图 OCR）</summary>
-                      <p className="rdx-source-raw">{s.draft.textSource.rawText}</p>
-                    </details>
-                  </div>
-                ) : null}
-              </>
-            )}
+              </div>
+            ) : null}
           </SectionCard>
 
           <SectionCard
@@ -979,7 +822,9 @@ export function RedrawWorkbench() {
             }
           >
             {copy.length === 0 ? (
-              <p className="rdx-empty">解析链接后，这里会出现每张图的上下两格文案和插画简述；文案和简述都可以改。</p>
+              <p className="rdx-empty">
+                解析链接后，这里会出现自动拆解的上下双格文案和插画简述；原图双格保持原样，单格和多格自动拆分，文案和简述都可以改。
+              </p>
             ) : (
               <>
                 {briefWarningMessages.length > 0 ? (
@@ -1004,20 +849,24 @@ export function RedrawWorkbench() {
                   {copy.map((item) => {
                     const brief = s.draft.briefs.find((entry) => entry.index === item.index)
                     const checked = selected.includes(item.index)
+                    const sourceImageIndex = sourceImageIndexOf(item)
+                    const sourceSrc = sourceImageIndex === null ? '' : (s.sourceImages[sourceImageIndex] ?? '')
+                    const originLabel =
+                      item.origin === 'link-text' ? '来自链接文字' : item.origin === 'split' ? '自动拆解' : '原图双格'
                     return (
                       <div key={item.index} className={cn('rdx-copy-row', !checked && 'rdx-dim')}>
                         <div className="rdx-copy-thumb">
-                          {s.sourceImages[item.index] ? (
+                          {sourceImageIndex !== null && sourceSrc ? (
                             <button
                               type="button"
                               className="rdx-thumb-btn"
-                              aria-label={`查看第 ${item.index + 1} 张原图`}
-                              onClick={() => openSource(item.index)}
+                              aria-label={`查看原图 ${sourceImageIndex + 1}`}
+                              onClick={() => openSource(sourceImageIndex)}
                             >
-                              <img src={s.sourceImages[item.index]} alt={`第 ${item.index + 1} 张原图`} />
+                              <img src={sourceSrc} alt={`原图 ${sourceImageIndex + 1}`} />
                             </button>
                           ) : (
-                            <span className="rdx-thumb-empty">无图</span>
+                            <span className="rdx-thumb-empty">{sourceImageIndex === null ? '链接文案' : '无图'}</span>
                           )}
                           <span className="rdx-index-badge">#{item.index + 1}</span>
                         </div>
@@ -1084,16 +933,20 @@ export function RedrawWorkbench() {
                           })}
                         </div>
                         <div className="rdx-copy-side">
+                          <div className="rdx-origin-tags">
+                            <Badge tone="muted">{originLabel}</Badge>
+                            {item.inferredBottom ? <Badge tone="info">下格补写</Badge> : null}
+                          </div>
                           <label className="rdx-check">
                             <input type="checkbox" checked={checked} onChange={() => s.toggleSelected(item.index)} />
                             <span>生成</span>
                           </label>
-                          {s.sourceImages[item.index] ? (
+                          {sourceImageIndex !== null && sourceSrc ? (
                             <Button
                               size="sm"
                               variant="ghost"
                               loading={s.ocrBusy}
-                              onClick={() => void s.reOcrImage(item.index)}
+                              onClick={() => void s.reOcrImage(sourceImageIndex)}
                               leftIcon={<ScanText className="h-3.5 w-3.5" />}
                             >
                               重 OCR
@@ -1427,7 +1280,9 @@ export function RedrawWorkbench() {
                     const topMeta = s.panelMeta[topKey]
                     const bottomMeta = s.panelMeta[bottomKey]
                     const composed = s.composed[item.index]
-                    const mid = s.panels[topKey] || s.panels[bottomKey] || s.sourceImages[item.index]
+                    const sourceImageIndex = sourceImageIndexOf(item)
+                    const sourceSrc = sourceImageIndex === null ? '' : (s.sourceImages[sourceImageIndex] ?? '')
+                    const mid = s.panels[topKey] || s.panels[bottomKey] || sourceSrc
                     const isSelected = selected.includes(item.index)
                     return (
                       <article key={item.index} className={cn('rdx-gen-card', !isSelected && 'rdx-dim')}>
@@ -1435,7 +1290,10 @@ export function RedrawWorkbench() {
                           type="button"
                           className="rdx-gen-preview"
                           aria-label={`查看第 ${item.index + 1} 张`}
-                          onClick={() => (composed ? openComposed(item.index) : openSource(item.index))}
+                          onClick={() => {
+                            if (composed) openComposed(item.index)
+                            else if (sourceImageIndex !== null) openSource(sourceImageIndex)
+                          }}
                         >
                           {mid ? <img src={composed || mid} alt={`第 ${item.index + 1} 张`} /> : <span>无图</span>}
                           <span className="rdx-index-badge">#{item.index + 1}</span>

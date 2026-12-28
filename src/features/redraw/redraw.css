@@ -348,6 +348,12 @@
   gap: 6px;
 }
 
+.rdx-origin-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .rdx-check {
   display: inline-flex;
   align-items: center;
@@ -1659,9 +1665,8 @@
 }
 
 .rdx-timeline-item-done .rdx-timeline-dot {
-  border-color: color-mix(in srgb, var(--accent) 66%, transparent);
-  background: color-mix(in srgb, var(--accent) 72%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 58%, transparent);
+  background: color-mix(in srgb, var(--accent) 58%, transparent);
 }
 
 .rdx-timeline-item-done .rdx-timeline-step {
@@ -1673,34 +1678,22 @@
   color: var(--text-2);
 }
 
+/* 当前步骤：中性玻璃浮层 + 单一绿色圆点，去掉大面积绿色渐变、左侧竖条与霓虹光晕 */
 .rdx-timeline-item-active .rdx-timeline-btn,
 .rdx-timeline-item-busy .rdx-timeline-btn {
-  border-color: color-mix(in srgb, var(--accent) 24%, rgb(255 255 255 / 0.08));
-  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 11%, transparent), rgb(255 255 255 / 0.02));
+  border-color: color-mix(in srgb, var(--accent) 16%, rgb(255 255 255 / 0.09));
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.065), rgb(255 255 255 / 0.03));
   box-shadow:
-    0 8px 22px rgb(0 0 0 / 0.2),
-    inset 0 1px 0 rgb(255 255 255 / 0.06);
-}
-
-.rdx-timeline-item-active .rdx-timeline-btn::before,
-.rdx-timeline-item-busy .rdx-timeline-btn::before {
-  content: "";
-  position: absolute;
-  top: 10px;
-  bottom: 10px;
-  left: 0;
-  width: 2px;
-  border-radius: 999px;
-  background: var(--accent);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent);
+    0 8px 20px rgb(0 0 0 / 0.18),
+    inset 0 1px 0 rgb(255 255 255 / 0.07);
 }
 
 .rdx-timeline-item-active .rdx-timeline-dot {
   border-color: var(--accent);
   background: var(--accent);
   box-shadow:
-    0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent),
-    0 0 12px color-mix(in srgb, var(--accent) 55%, transparent);
+    0 0 0 2px var(--bg-panel),
+    0 0 0 3.5px color-mix(in srgb, var(--accent) 32%, transparent);
 }
 
 .rdx-timeline-item-active .rdx-timeline-step {
@@ -1718,13 +1711,7 @@
 }
 
 .rdx-timeline-item-busy .rdx-timeline-btn {
-  border-color: color-mix(in srgb, var(--info) 32%, rgb(255 255 255 / 0.08));
-  background: linear-gradient(90deg, color-mix(in srgb, var(--info) 11%, transparent), rgb(255 255 255 / 0.02));
-}
-
-.rdx-timeline-item-busy .rdx-timeline-btn::before {
-  background: var(--info);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--info) 55%, transparent);
+  border-color: color-mix(in srgb, var(--info) 22%, rgb(255 255 255 / 0.09));
 }
 
 .rdx-timeline-item-busy .rdx-timeline-dot {
@@ -1733,9 +1720,14 @@
   animation: rdx-timeline-pulse 1.4s ease-in-out infinite;
 }
 
-.rdx-timeline-item-busy .rdx-timeline-step,
+.rdx-timeline-item-busy .rdx-timeline-step {
+  color: var(--info);
+  opacity: 1;
+}
+
 .rdx-timeline-item-busy .rdx-timeline-title b {
   color: var(--text-1);
+  font-weight: 600;
   opacity: 1;
 }
 
@@ -1747,50 +1739,6 @@
   50% {
     box-shadow: 0 0 0 5px transparent;
   }
-}
-
-.rdx-source-tabs {
-  margin-bottom: 10px;
-}
-
-.rdx-source-text-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.rdx-source-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-subtle);
-}
-
-.rdx-source-summary-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-}
-
-.rdx-source-summary-head b {
-  font-size: 13px;
-}
-
-.rdx-source-raw {
-  max-height: 180px;
-  overflow: auto;
-  margin: 0;
-  white-space: pre-wrap;
-  color: var(--text-2);
-  font-size: 11px;
-  line-height: 1.6;
 }
 
 .rdx-stale-hint {
@@ -1904,16 +1852,6 @@
     font-size: 10px;
     line-height: 1.4;
     text-align: center;
-  }
-
-  .rdx-timeline-item-active .rdx-timeline-btn::before,
-  .rdx-timeline-item-busy .rdx-timeline-btn::before {
-    top: auto;
-    right: 12px;
-    bottom: 2px;
-    left: 12px;
-    width: auto;
-    height: 2px;
   }
 
   .rdx-card {
