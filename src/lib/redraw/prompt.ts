@@ -20,6 +20,7 @@ export interface PanelPromptInput {
 }
 
 /** 单格提示词：参考图编号、固定版式、留白比例、插画简述、角色表演和禁止项。 */
+/** 单格提示词：参考图编号、固定版式、留白比例、角色表演（最高优先级）、插画简述和禁止项。 */
 export function buildPanelPrompt(input: PanelPromptInput): string {
   const refs = input.characterRefCount > 1 ? `参考图 1–${input.characterRefCount}` : '参考图 1'
   const styleIndex = Math.max(1, input.characterRefCount) + 1
@@ -27,13 +28,12 @@ export function buildPanelPrompt(input: PanelPromptInput): string {
   const illustrationTop = Math.round((input.illustrationTopRatio ?? REDRAW_GENERATION.shortIllustrationTopRatio) * 100)
   const character = input.characterPrompt.trim() || '参考角色参考图'
   const brief = input.brief.trim() || '角色做出与文案相呼应的动作，周围错落摆放 3–5 个象征性复古图鉴物件'
+  const clean = (value: string) => value.trim().replace(/[。；;\s]+$/g, '')
   const performance = [
-    input.expression?.trim() ? `表情：${input.expression.trim()}` : '',
-    input.action?.trim() ? `动作：${input.action.trim()}` : '',
-    input.gesture?.trim() ? `手势：${input.gesture.trim()}` : '',
-  ]
-    .filter(Boolean)
-    .join('；')
+    `表情：${clean(input.expression ?? '') || '与文案情绪一致、五官清晰可辨的表情'}`,
+    `动作：${clean(input.action ?? '') || '与文案含义呼应、带明确身体朝向的动作'}`,
+    `手势：${clean(input.gesture ?? '') || '按角色肢体结构完成清晰的指向或互动动作'}`,
+  ].join('；')
 
   return [
     `${refs} 中的角色：${character}`,
@@ -41,8 +41,12 @@ export function buildPanelPrompt(input: PanelPromptInput): string {
     '重新绘制一张横版单格插画，约 3:2 构图。',
     input.stylePrompt.trim() || DEFAULT_STYLE_PROMPT,
     `画面上方约 ${topBlank}% 的区域完全留空，只保留做旧羊皮纸底和边框，用于后期排版标题，不要写任何标题、文字、字母或数字；插画主体从画面高度约 ${illustrationTop}% 以下开始。`,
+    `角色表演（最高优先级，覆盖角色参考图的默认表情、视线和姿势）：${performance}。`,
+    '表情要求：必须通过眉毛、眼睛、嘴角、视线方向和头部角度把情绪画出来，不能只画成参考图的默认表情。',
+    '动作要求：必须画出明确的面向 / 侧身 / 背对、身体前倾或后仰、重心高低以及与道具的互动，不要照搬参考图的站姿和看镜头。',
+    '角色参考图只用于角色长相、比例、配色和标志物；不要沿用角色参考图的默认表情、正向站姿、视线方向和手部姿势。',
+    '手势按角色实际肢体结构调整：没有手指的角色不要硬画人类手指，用鳍手、前肢、翅膀等完成指向、抵住、托起、环抱等动作。',
     `插画：${brief}`,
-    performance ? `角色表演：${performance}。` : '',
     '角色保留参考角色的比例与辨识特征，但用复古图鉴的墨线淡彩方式重绘。',
     '画面中不要出现任何可读文字、书页文字、标签文字、字母、数字、印章或水印。',
   ]
@@ -82,7 +86,10 @@ export function buildCoverPrompt(input: CoverPromptInput): string {
     input.stylePrompt.trim() || DEFAULT_STYLE_PROMPT,
     `画面上方约 ${topBlank}% 的区域完全留空，只保留做旧羊皮纸底和边框，用于后期排版封面大标题，不要写任何标题、文字、字母或数字；插画主体从画面高度约 ${illustrationTop}% 以下开始。`,
     `封面主视觉：${input.composition.trim() || '角色居中偏下，作为画面唯一主视觉，周围错落摆放象征性道具，视觉焦点清晰'}`,
-    `角色表演：表情：${input.expression.trim() || '与主题情绪一致的鲜明表情'}；动作：${input.action.trim() || '与主题相关的动作'}；手势：${input.gesture.trim() || '清晰、有指向性的手势'}。`,
+    `角色表演（最高优先级，覆盖角色参考图的默认表情、视线和姿势）：表情：${input.expression.trim().replace(/[。；;\s]+$/g, '') || '与主题情绪一致的鲜明表情'}；动作：${input.action.trim().replace(/[。；;\s]+$/g, '') || '与主题相关的动作'}；手势：${input.gesture.trim().replace(/[。；;\s]+$/g, '') || '按角色肢体结构完成清晰指向或互动动作'}。`,
+    '表情必须通过眉毛、眼睛、嘴角、视线方向和头部角度画出来；动作要画出身体朝向、前倾或后仰、重心高低和道具互动。',
+    '角色参考图只用于角色长相、比例、配色和标志物；不要沿用角色参考图的默认表情、正向站姿、视线方向和手部姿势。',
+    '手势按角色实际肢体结构调整：没有手指的角色不要硬画人类手指，用鳍手、前肢、翅膀等完成指向、抵住、托举、环抱等动作。',
     props ? `周围道具：${props}。` : '',
     '封面要求：一眼能看懂主题，角色表情夸张但自然、动作和手势有张力，道具与主题强相关，主体占比大，留白克制，不要堆得太满。',
     '角色保留参考角色的比例与辨识特征，但用复古图鉴的墨线淡彩方式重绘。',

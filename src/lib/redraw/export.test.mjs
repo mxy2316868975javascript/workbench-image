@@ -164,7 +164,7 @@ test('manifest 记录文件列表与警告', () => {
           warnings: [],
         },
       },
-      ['images/01.png', 'images/cover.png'],
+      ['images/00-cover.png', 'images/01.png'],
     ),
   )
   assert.equal(withCover.imageCount, 2)
@@ -174,4 +174,47 @@ test('manifest 记录文件列表与警告', () => {
   assert.deepEqual(manifest.files, ['images/01.png'])
   assert.equal(manifest.warnings.length, 1)
   assert.equal(manifest.character.label, '豚啵啵')
+})
+
+test('粘贴文案来源分析与 manifest：输入文案、inputType 与 stale 摘要', () => {
+  const textData = {
+    ...data,
+    source: null,
+    title: '停止内耗的真相',
+    textSource: { title: '停止内耗的真相', rawText: '这是粘贴的完整文案原文。' },
+    stale: { panels: [], cover: false, publish: true },
+  }
+  const source = buildSourceAnalysisMarkdown(textData)
+  assert.ok(source.includes('- 类型：粘贴文案'))
+  assert.ok(source.includes('- 标题：停止内耗的真相'))
+  assert.ok(source.includes('## 输入文案'))
+  assert.ok(source.includes('这是粘贴的完整文案原文。'))
+  const qa = buildQaReportMarkdown(textData)
+  assert.ok(qa.includes('## 生成快照与过期检查'))
+  assert.ok(qa.includes('- 发布文案/封面方案可能过期：是'))
+  const manifest = JSON.parse(buildManifestJson(textData, ['images/01.png']))
+  assert.equal(manifest.inputType, 'text')
+  assert.equal(manifest.source, null)
+  assert.deepEqual(manifest.textSource, { title: '停止内耗的真相', chars: 12 })
+  assert.deepEqual(manifest.stale, { panels: [], cover: false, publish: true })
+  const linkManifest = JSON.parse(buildManifestJson(data, ['images/01.png']))
+  assert.equal(linkManifest.inputType, 'link')
+  assert.equal(linkManifest.textSource, null)
+})
+
+test('链接提炼来源分析同时输出链接信息与合并素材，manifest inputType=link', () => {
+  const linkTextData = {
+    ...data,
+    textSource: { title: '心理学上有一个真相', rawText: '合并后的正文与 OCR 原文。' },
+    stale: { panels: [], cover: false, publish: false },
+  }
+  const sourceMd = buildSourceAnalysisMarkdown(linkTextData)
+  assert.ok(sourceMd.includes('- 平台：小红书'))
+  assert.ok(sourceMd.includes('## 输入文案'))
+  assert.ok(sourceMd.includes('合并后的正文与 OCR 原文。'))
+  const manifest = JSON.parse(buildManifestJson(linkTextData, ['images/01.png']))
+  assert.equal(manifest.inputType, 'link')
+  assert.deepEqual(manifest.textSource, { title: '心理学上有一个真相', chars: 15 })
+  const qa = buildQaReportMarkdown(linkTextData)
+  assert.ok(qa.includes('## 生成快照与过期检查'))
 })

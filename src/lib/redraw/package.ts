@@ -5,7 +5,7 @@ import { messageOf } from '../errors.ts'
 import { dataUrlToBlob } from '../image-data.ts'
 import { buildZip, type ZipEntry } from '../zip.ts'
 import { buildContactSheet, type ComposeQa, type CoverQa, composeRedrawCover, composeRedrawImage } from './compose.ts'
-import { buildDraftPrompts, ensurePublishPlan, promptForCover, type RedrawDraft } from './draft.ts'
+import { ensurePublishPlan, promptForCover, type RedrawDraft } from './draft.ts'
 import {
   buildCopyMarkdown,
   buildGenerationRecordMarkdown,
@@ -19,6 +19,7 @@ import {
   redrawPackageFilename,
 } from './export.ts'
 import { buildCoverPlanJson, buildPlatformEntries, buildPlatformsJson, buildPlatformsMarkdown } from './publish.ts'
+import { resolveExportPrompts } from './snapshots.ts'
 import { REDRAW_ASSETS } from './template.ts'
 
 export interface RedrawPanelStatusText {
@@ -52,12 +53,17 @@ export async function buildRedrawPackageZip(input: BuildRedrawPackageInput): Pro
     .sort((a, b) => a - b)
   if (imageIndexes.length === 0) throw new Error('没有可导出的成图')
 
-  const title = draft.source?.title || '未命名'
+  const title = draft.source?.title || draft.textSource?.title || draft.copy[0]?.top || '未命名'
   const exportedAt = input.exportedAt ?? new Date().toISOString()
-  const prompts = buildDraftPrompts(draft, input.characterRefCount)
-  const publish = ensurePublishPlan(draft)
   const coverComposed = input.cover.composed
   const coverGenerated = Boolean(coverComposed)
+  const resolution = resolveExportPrompts(draft, input.characterRefCount, {
+    composedIndexes: imageIndexes,
+    coverGenerated,
+  })
+  const prompts = resolution.prompts
+  const coverPrompt = draft.generation?.cover?.prompt ?? input.cover.prompt ?? resolution.coverPrompt
+  const publish = ensurePublishPlan(draft)
   const packageData: RedrawPackageData = {
     title,
     exportedAt,
@@ -80,16 +86,18 @@ export async function buildRedrawPackageZip(input: BuildRedrawPackageInput): Pro
     stylePrompt: draft.stylePrompt,
     credit: draft.credit,
     manualQa: draft.manualQa,
+    textSource: draft.textSource,
+    stale: resolution.stale,
     model: ENDPOINTS.image.model,
     endpoint: ENDPOINTS.image.baseUrl,
-    warnings: [...draft.warnings],
+    warnings: [...draft.warnings, ...resolution.warnings],
   }
 
   const entries: ZipEntry[] = []
   const files: string[] = []
   if (coverGenerated && coverComposed) {
     const blob = dataUrlToBlob(coverComposed)
-    const path = 'images/cover.png'
+    const path = 'images/00-cover.png'
     entries.push({ path, data: new Uint8Array(await blob.arrayBuffer()) })
     files.push(path)
   } else {
@@ -135,7 +143,7 @@ export async function buildRedrawPackageZip(input: BuildRedrawPackageInput): Pro
   if (coverGenerated) {
     textEntries.push([
       'prompts/cover.txt',
-      input.cover.prompt ?? promptForCover(draft, input.characterRefCount, publish.cover),
+      coverPrompt ?? promptForCover(draft, input.characterRefCount, publish.cover),
     ])
   }
   for (const entry of buildPlatformEntries(publish)) textEntries.push([entry.path, entry.data])

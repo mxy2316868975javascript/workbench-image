@@ -89,3 +89,35 @@ test('角色提示与分镜提示词由草稿派生', () => {
   assert.ok(cover.includes(coverPlan.expression))
   assert.ok(cover.includes(coverPlan.gesture))
 })
+
+test('链接输入草稿持久化字段：urlInput 默认空串并从旧 url 迁移', () => {
+  const blank = createDefaultDraft()
+  assert.equal(blank.urlInput, '')
+  assert.equal(blank.textSource, null)
+  assert.deepEqual(blank.generation?.panels, {})
+  assert.equal(normalizeDraft({ url: 'https://xhslink.com/o/demo' }).urlInput, 'https://xhslink.com/o/demo')
+  assert.equal(normalizeDraft({ url: 'https://xhslink.com/o/demo', urlInput: '' }).urlInput, '')
+  assert.equal(normalizeDraft({ url: '', urlInput: '待解析链接文字' }).urlInput, '待解析链接文字')
+})
+
+test('textSource 与 generation 快照在旧草稿迁移和读取时保持', () => {
+  const draft = normalizeDraft({
+    draftId: 'redraw:h1',
+    historyId: 'h1',
+    textSource: { title: '停止内耗', rawText: '完整文案原文' },
+    generation: {
+      panels: {
+        '0:top': { prompt: 'p', copy: '上', brief: 'b', generatedAt: '2026-12-28T00:00:00.000Z' },
+        '0:bottom': { prompt: '', copy: '下', brief: 'b', generatedAt: '' },
+      },
+      cover: { prompt: 'cp', title: 't', subtitle: 's', generatedAt: '2026-12-28T00:00:00.000Z' },
+      publishBasedOn: { copy: 'c', brief: 'b' },
+    },
+  })
+  assert.equal(draft.textSource?.title, '停止内耗')
+  assert.equal(draft.textSource?.rawText, '完整文案原文')
+  assert.deepEqual(Object.keys(draft.generation?.panels ?? {}), ['0:top'])
+  assert.equal(draft.generation?.cover?.prompt, 'cp')
+  assert.deepEqual(draft.generation?.publishBasedOn, { copy: 'c', brief: 'b' })
+  assert.equal(normalizeDraft({ textSource: { title: 1 } }).textSource, null)
+})

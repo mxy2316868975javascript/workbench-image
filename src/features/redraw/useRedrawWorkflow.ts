@@ -18,13 +18,20 @@ import { prepareImageFile } from '@/lib/image-file'
 import { cancelLinkJob, checkLinkHealth, createLinkJob, fetchLinkImage, pollLinkJob } from '@/lib/link/api'
 import { type LinkHealth, platformLabel } from '@/lib/link/types'
 import { parseLinkInput } from '@/lib/link/url'
-import { buildPanelBriefs, fallbackBriefs, type PanelBrief } from '@/lib/redraw/briefs'
+import {
+  adaptLimbLimitedText,
+  buildPanelBriefs,
+  fallbackBriefs,
+  isLimbLimitedCharacter,
+  type PanelBrief,
+} from '@/lib/redraw/briefs'
 import { type ComposeQa, type CoverQa, composeRedrawCover, composeRedrawImage } from '@/lib/redraw/compose'
 import {
   characterPromptOf,
   createDefaultDraft,
   ensurePublishPlan,
   normalizeDraft,
+  panelSnapshotKey,
   promptForCover,
   promptForPanel,
   type RedrawCopyItem,
@@ -33,6 +40,7 @@ import {
   type RedrawPanelName,
 } from '@/lib/redraw/draft'
 import { generateRedrawCharacterRef, generateRedrawCover, generateRedrawImage } from '@/lib/redraw/generate'
+import { buildLinkRawText, extractGoldenCopy, GOLDEN_TEXT_MAX } from '@/lib/redraw/golden'
 import {
   buildHistorySummary,
   createHistoryIdentity,
@@ -56,6 +64,7 @@ import {
   type PublishPlatformId,
   platformSpec,
 } from '@/lib/redraw/publish'
+import { briefsSignature, copySignature, panelBriefSignature } from '@/lib/redraw/snapshots'
 import {
   clearRedrawDraft,
   clearRedrawImages,
@@ -139,7 +148,11 @@ interface RedrawWorkflowState {
 
   boot: () => Promise<void>
   parseLink: (input: string) => Promise<void>
+  parseText: (input: { text: string; title?: string }) => Promise<void>
+  parseLinkText: (input: string) => Promise<void>
   stopParse: () => void
+  setUrlInput: (value: string) => void
+  createWorkflow: () => Promise<void>
   updateCopy: (index: number, patch: Partial<RedrawCopyItem>) => void
   updateBrief: (index: number, panel: RedrawPanelName, patch: Partial<PanelBrief>) => void
   reOcrImage: (index: number) => Promise<void>
@@ -179,6 +192,7 @@ interface RedrawWorkflowState {
   removeTag: (platform: PublishPlatformId, tag: string) => void
   updateCoverPlan: (patch: Partial<CoverPlan>) => void
   generateCover: () => Promise<void>
+  adaptCoverAndRegenerate: () => Promise<void>
   composeCover: () => Promise<void>
   exportPackage: () => Promise<void>
   openHistoryDrawer: () => void
@@ -197,6 +211,7 @@ let activeJobId: string | null = null
 const composingSet = new Set<number>()
 
 const panelKey = panelIndexFor
+const snapshotKeyForPanel = (key: number) => panelSnapshotKey(Math.floor(key / 2), key % 2 === 0 ? 'top' : 'bottom')
 
 function panelStatusText(meta: RedrawPanelMeta | undefined): string {
   if (!meta) return '未生成'
@@ -489,6 +504,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
       const copy = draft.copy.find((item) => item.index === task.imageIndex)
       if (!copy) return
       const brief = draft.briefs.find((item) => item.index === task.imageIndex)
+      const briefItem = task.panel === 'top' ? brief?.top : brief?.bottom
       const prompt = promptForPanel(draft, characterRefCount, copy, brief, task.panel)
 
       const controller = new AbortController()
@@ -520,17 +536,35 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
         })
         if (epoch !== runEpoch || get().draft.draftId !== draft.draftId) return
         await savePanelImage(draft.draftId, task.imageIndex, task.panel, result.dataUrl)
-        set((state) => ({
-          panels: { ...state.panels, [key]: result.dataUrl },
-          panelMeta: {
-            ...state.panelMeta,
-            [key]: {
-              status: 'done',
-              elapsedMs: Date.now() - startedAt,
-              attempts: state.panelMeta[key]?.attempts ?? 1,
+        set((state) => {
+          const generation = state.draft.generation ?? { panels: {} }
+          return {
+            panels: { ...state.panels, [key]: result.dataUrl },
+            panelMeta: {
+              ...state.panelMeta,
+              [key]: {
+                status: 'done',
+                elapsedMs: Date.now() - startedAt,
+                attempts: state.panelMeta[key]?.attempts ?? 1,
+              },
             },
-          },
-        }))
+            draft: {
+              ...state.draft,
+              generation: {
+                ...generation,
+                panels: {
+                  ...generation.panels,
+                  [panelSnapshotKey(task.imageIndex, task.panel)]: {
+                    prompt,
+                    copy: task.panel === 'top' ? copy.top : copy.bottom,
+                    brief: panelBriefSignature(briefItem),
+                    generatedAt: new Date().toISOString(),
+                  },
+                },
+              },
+            },
+          }
+        })
         const topKey = panelKey(task.imageIndex, 'top')
         const bottomKey = panelKey(task.imageIndex, 'bottom')
         if (get().panels[topKey] && get().panels[bottomKey]) {
@@ -664,7 +698,14 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
         }
 
         const previousDraft = get().draft
-        const identity = createHistoryIdentity()
+        const reuseBlank =
+          Boolean(previousDraft.historyId) &&
+          previousDraft.copy.length === 0 &&
+          !previousDraft.source &&
+          !previousDraft.textSource
+        const identity = reuseBlank
+          ? { historyId: previousDraft.historyId, draftId: previousDraft.draftId }
+          : createHistoryIdentity()
         const draftId = identity.draftId
         if (previousDraft.draftId !== draftId && !previousDraft.historyId) {
           try {
@@ -692,7 +733,9 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
             draftId,
             historyId: identity.historyId,
             url: target.url,
+            urlInput: target.url,
             source,
+            textSource: null,
             copy: [],
             briefs: [],
             selected: [],
@@ -700,6 +743,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
             manualQa: { copy: false, character: false, leak: false, visual: false, publish: false },
             publish: null,
             warnings: [],
+            generation: { panels: {} },
           },
         }))
 
@@ -756,12 +800,14 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
         if (copy.some((item) => item.top || item.bottom) && isEndpointConfigured(ENDPOINTS.text)) {
           set({ briefBusy: true, parseMessage: '生成分镜提示词…' })
           try {
-            briefs = await buildPanelBriefs({
+            const briefResult = await buildPanelBriefs({
               panels: copy,
-              character: get().draft.characterPrompt || get().draft.characterDescription || '参考角色参考图',
+              character: characterPromptOf(get().draft) || '参考角色参考图',
               style: get().draft.stylePrompt,
               signal,
             })
+            briefs = briefResult.briefs
+            warnings.push(...briefResult.warnings)
           } catch (error) {
             if (signal.aborted) throw error
             warnings.push(`分镜提示词生成失败，已用占位描述：${messageOf(error)}`)
@@ -777,7 +823,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
               copy,
               briefs,
               source,
-              character: get().draft.characterPrompt || get().draft.characterDescription || '参考角色参考图',
+              character: characterPromptOf(get().draft) || '参考角色参考图',
               style: get().draft.stylePrompt,
               signal,
             })
@@ -812,20 +858,29 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
           }
         }
         if (signal.aborted) throw new Error('已停止解析')
-        set((state) => ({
-          draft: {
-            ...state.draft,
-            briefs,
-            publish,
-            warnings: [...state.draft.warnings, ...warnings],
-          },
-          parsing: false,
-          ocrBusy: false,
-          briefBusy: false,
-          publishBusy: false,
-          parseMessage: '',
-          statusMessage: `解析完成：${platformLabel(source.platform)} · ${urls.length} 张图 · 9 平台发布文案`,
-        }))
+        set((state) => {
+          const generation = state.draft.generation ?? { panels: {} }
+          return {
+            draft: {
+              ...state.draft,
+              briefs,
+              publish,
+              warnings: [...state.draft.warnings, ...warnings],
+              generation: publish
+                ? {
+                    ...generation,
+                    publishBasedOn: { copy: copySignature(copy), brief: briefsSignature(briefs) },
+                  }
+                : generation,
+            },
+            parsing: false,
+            ocrBusy: false,
+            briefBusy: false,
+            publishBusy: false,
+            parseMessage: '',
+            statusMessage: `解析完成：${platformLabel(source.platform)} · ${urls.length} 张图 · 9 平台发布文案`,
+          }
+        })
         persist()
         await checkpointHistory('parsed')
       } catch (error) {
@@ -854,11 +909,584 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
       }
     },
 
+    parseText: async ({ text, title }) => {
+      const rawInput = text.trim()
+      if (!rawInput) {
+        set({ error: '请先粘贴完整文案' })
+        return
+      }
+      const rawChars = Array.from(rawInput)
+      const truncated = rawChars.length > GOLDEN_TEXT_MAX
+      const rawText = truncated ? rawChars.slice(0, GOLDEN_TEXT_MAX).join('') : rawInput
+      const inputTitle = (title ?? '').trim()
+      get().stopGenerate()
+      try {
+        await flushHistorySync()
+        await ensureCurrentHistory()
+      } catch (error) {
+        console.warn('[双格重绘] 切换任务前保存历史失败', error)
+      }
+      parseController?.abort()
+      parseController = new AbortController()
+      const signal = parseController.signal
+      set({ parsing: true, error: null, parseMessage: '提炼金句…', statusMessage: '开始提炼金句' })
+
+      try {
+        const previousDraft = get().draft
+        const reuseBlank =
+          Boolean(previousDraft.historyId) &&
+          previousDraft.copy.length === 0 &&
+          !previousDraft.source &&
+          !previousDraft.textSource
+        const identity = reuseBlank
+          ? { historyId: previousDraft.historyId, draftId: previousDraft.draftId }
+          : createHistoryIdentity()
+        const draftId = identity.draftId
+        if (previousDraft.draftId !== draftId && !previousDraft.historyId) {
+          try {
+            await clearRedrawImages(previousDraft.draftId)
+          } catch (error) {
+            console.warn('[双格重绘] 清理空白草稿图片失败', error)
+          }
+        }
+        set({
+          sourceImages: {},
+          panels: {},
+          panelMeta: {},
+          panelPrompts: {},
+          composed: {},
+          composedQa: {},
+          cover: { status: 'idle', attempts: 0 },
+          generatingDone: 0,
+          generatingTotal: 0,
+          publishBusy: false,
+          tagBusy: false,
+        })
+        set((state) => ({
+          draft: {
+            ...state.draft,
+            draftId,
+            historyId: identity.historyId,
+            url: '',
+            urlInput: '',
+            source: null,
+            textSource: { title: inputTitle, rawText },
+            copy: [],
+            briefs: [],
+            selected: [],
+            credit: { originalAuthor: '', originalUrl: '', note: '' },
+            manualQa: { copy: false, character: false, leak: false, visual: false, publish: false },
+            publish: null,
+            warnings: [],
+            generation: { panels: {} },
+          },
+        }))
+        if (get().characterRefs.length > 0) {
+          await saveCharacterRefs(draftId, get().characterRefs, get().draft.characterTextGenerated)
+        }
+
+        const warnings: string[] = []
+        if (truncated) warnings.push(`粘贴文案超过 ${GOLDEN_TEXT_MAX} 字，已截断超长部分`)
+        set({ parseMessage: `提炼金句（${rawText.length} 字）…` })
+        const golden = await extractGoldenCopy({ rawText, title: inputTitle || undefined, signal })
+        if (signal.aborted) throw new Error('已停止解析')
+        warnings.push(...golden.warnings)
+        const copy: RedrawCopyItem[] = golden.quotes.map((quote) => ({
+          index: quote.index,
+          top: quote.top,
+          bottom: quote.bottom,
+        }))
+        if (copy.length === 0) throw new Error('没有提炼出可用金句')
+        const finalTitle = inputTitle || golden.title || copy[0]?.top || '未命名工作流'
+
+        set((state) => ({
+          draft: {
+            ...state.draft,
+            textSource: { title: finalTitle, rawText },
+            copy,
+            briefs: fallbackBriefs(copy),
+            selected: copy.map((item) => item.index),
+          },
+        }))
+
+        let briefs = fallbackBriefs(copy)
+        if (isEndpointConfigured(ENDPOINTS.text)) {
+          set({ briefBusy: true, parseMessage: `已提炼 ${copy.length} 组金句，生成分镜…` })
+          try {
+            const briefResult = await buildPanelBriefs({
+              panels: copy,
+              character: characterPromptOf(get().draft) || '参考角色参考图',
+              style: get().draft.stylePrompt,
+              signal,
+            })
+            briefs = briefResult.briefs
+            warnings.push(...briefResult.warnings)
+          } catch (error) {
+            if (signal.aborted) throw error
+            warnings.push(`分镜提示词生成失败，已用占位描述：${messageOf(error)}`)
+          }
+        }
+        if (signal.aborted) throw new Error('已停止解析')
+
+        let publish: PublishPlan | null = null
+        if (isEndpointConfigured(ENDPOINTS.text)) {
+          set({ publishBusy: true, parseMessage: '生成 9 平台标题与标签…' })
+          try {
+            const result = await buildPublishPlan({
+              copy,
+              briefs,
+              source: null,
+              character: characterPromptOf(get().draft) || '参考角色参考图',
+              style: get().draft.stylePrompt,
+              signal,
+            })
+            const derivedSeries = deriveSeriesTags(copy, null)
+            publish = {
+              platforms: result.platforms,
+              cover: result.cover ?? fallbackCoverPlan(copy),
+              seriesTag: {
+                zh: result.seriesTags?.zh || derivedSeries.zh,
+                en: result.seriesTags?.en || derivedSeries.en,
+              },
+              activePlatform: 'xhs',
+              generatedAt: new Date().toISOString(),
+              model: result.model,
+              warnings: result.warnings,
+            }
+            warnings.push(...result.warnings)
+          } catch (error) {
+            if (signal.aborted) throw error
+            warnings.push(`发布文案生成失败，已用本地兜底模板：${messageOf(error)}`)
+            const fallback = fallbackPublishPlan(copy, null)
+            publish = {
+              platforms: fallback.platforms,
+              cover: fallback.cover,
+              seriesTag: fallback.seriesTag,
+              activePlatform: 'xhs',
+              generatedAt: new Date().toISOString(),
+              model: '兜底模板',
+              warnings: ['发布文案使用本地兜底模板'],
+            }
+          }
+        }
+        if (signal.aborted) throw new Error('已停止解析')
+
+        const statusMessage = publish
+          ? `金句提炼完成：${copy.length} 组 · 9 平台发布文案`
+          : `金句提炼完成：${copy.length} 组`
+        set((state) => {
+          const generation = state.draft.generation ?? { panels: {} }
+          return {
+            draft: {
+              ...state.draft,
+              textSource: { title: finalTitle, rawText },
+              briefs,
+              publish,
+              warnings: [...state.draft.warnings, ...warnings],
+              generation: publish
+                ? {
+                    ...generation,
+                    publishBasedOn: { copy: copySignature(copy), brief: briefsSignature(briefs) },
+                  }
+                : generation,
+            },
+            parsing: false,
+            ocrBusy: false,
+            briefBusy: false,
+            publishBusy: false,
+            parseMessage: '',
+            statusMessage,
+          }
+        })
+        persist()
+        await checkpointHistory('parsed')
+      } catch (error) {
+        if (signal.aborted) {
+          set({
+            parsing: false,
+            ocrBusy: false,
+            briefBusy: false,
+            publishBusy: false,
+            parseMessage: '',
+            statusMessage: '已停止解析',
+          })
+          return
+        }
+        set({
+          parsing: false,
+          ocrBusy: false,
+          briefBusy: false,
+          publishBusy: false,
+          parseMessage: '',
+          error: messageOf(error),
+        })
+      } finally {
+        parseController = null
+      }
+    },
+
+    parseLinkText: async (input) => {
+      const target = parseLinkInput(input)
+      if (target.error || !target.url) {
+        set({ error: target.error || '没有识别到链接' })
+        return
+      }
+      get().stopGenerate()
+      try {
+        await flushHistorySync()
+        await ensureCurrentHistory()
+      } catch (error) {
+        console.warn('[双格重绘] 切换任务前保存历史失败', error)
+      }
+      parseController?.abort()
+      parseController = new AbortController()
+      const signal = parseController.signal
+      set({ parsing: true, error: null, parseMessage: '检查解析服务…', statusMessage: '开始解析链接内容' })
+
+      try {
+        const health = await checkLinkHealth(signal)
+        set({ health })
+        if (!health.ego) throw new Error('解析服务不可用：需要先安装并启动 ego-browser')
+        const { jobId } = await createLinkJob(target.url, signal)
+        activeJobId = jobId
+        const snapshot = await pollLinkJob(jobId, {
+          signal,
+          onSnapshot: (item) => set({ parseMessage: item.message ? `${item.phase} · ${item.message}` : item.phase }),
+        })
+        activeJobId = null
+        if (snapshot.status !== 'done' || !snapshot.result) {
+          throw new Error(snapshot.error || '链接解析失败')
+        }
+        const source = snapshot.result.source
+        const warnings: string[] = []
+        if (source.imageUrls.length === 0) warnings.push('链接没有原图，仅使用标题/正文/标签提炼')
+
+        const previousDraft = get().draft
+        const reuseBlank =
+          Boolean(previousDraft.historyId) &&
+          previousDraft.copy.length === 0 &&
+          !previousDraft.source &&
+          !previousDraft.textSource
+        const identity = reuseBlank
+          ? { historyId: previousDraft.historyId, draftId: previousDraft.draftId }
+          : createHistoryIdentity()
+        const draftId = identity.draftId
+        if (previousDraft.draftId !== draftId && !previousDraft.historyId) {
+          try {
+            await clearRedrawImages(previousDraft.draftId)
+          } catch (error) {
+            console.warn('[双格重绘] 清理空白草稿图片失败', error)
+          }
+        }
+
+        set({
+          sourceImages: {},
+          panels: {},
+          panelMeta: {},
+          panelPrompts: {},
+          composed: {},
+          composedQa: {},
+          cover: { status: 'idle', attempts: 0 },
+          generatingDone: 0,
+          generatingTotal: 0,
+          publishBusy: false,
+          tagBusy: false,
+        })
+        set((state) => ({
+          draft: {
+            ...state.draft,
+            draftId,
+            historyId: identity.historyId,
+            url: target.url,
+            urlInput: target.url,
+            source,
+            textSource: { title: source.title || '', rawText: '' },
+            copy: [],
+            briefs: [],
+            selected: [],
+            credit: { originalAuthor: '', originalUrl: '', note: '' },
+            manualQa: { copy: false, character: false, leak: false, visual: false, publish: false },
+            publish: null,
+            warnings: [],
+            generation: { panels: {} },
+          },
+        }))
+
+        const urls = source.imageUrls.slice(0, REDRAW_GENERATION.maxSourceImages)
+        let dataUrls: string[] = []
+        if (urls.length > 0) {
+          set({ parseMessage: `下载原图 0/${urls.length}` })
+          const downloaded = await downloadSourceImages(urls, signal)
+          dataUrls = downloaded.dataUrls
+          warnings.push(...downloaded.warnings)
+          if (signal.aborted) throw new Error('已停止解析')
+          const sourceMap: Record<number, string> = {}
+          for (const [index, dataUrl] of dataUrls.entries()) {
+            if (dataUrl) sourceMap[index] = dataUrl
+          }
+          set({ sourceImages: sourceMap })
+          await saveSourceImages(draftId, dataUrls)
+        }
+        if (get().characterRefs.length > 0) {
+          await saveCharacterRefs(draftId, get().characterRefs, get().draft.characterTextGenerated)
+        }
+
+        const imageInputs = dataUrls.map((value) => value || '')
+        const hasImages = imageInputs.some((value) => value.startsWith('data:image/'))
+        let ocrItems: Array<{ top: string; bottom: string }> = []
+        if (hasImages && isEndpointConfigured(ENDPOINTS.text)) {
+          set({ ocrBusy: true, parseMessage: `识别原图文字 0/${imageInputs.length}` })
+          try {
+            const ocr = await parseTwoPanelCopyBatch({
+              images: imageInputs,
+              signal,
+              onProgress: (done, total) => set({ parseMessage: `识别原图文字 ${done}/${total}` }),
+            })
+            ocrItems = ocr.items
+            warnings.push(...ocr.warnings)
+          } catch (error) {
+            if (signal.aborted) throw error
+            warnings.push(`原图文字识别失败，仅使用链接正文：${messageOf(error)}`)
+          }
+          set({ ocrBusy: false })
+        } else if (hasImages) {
+          warnings.push('未配置文本模型：跳过原图文字识别，仅使用链接标题/正文/标签')
+        }
+        if (signal.aborted) throw new Error('已停止解析')
+
+        const mergedRaw = buildLinkRawText({ source, ocrItems })
+        if (!mergedRaw.trim()) throw new Error('链接没有可提炼的文字内容')
+        const rawChars = Array.from(mergedRaw)
+        const truncated = rawChars.length > GOLDEN_TEXT_MAX
+        const rawText = truncated ? rawChars.slice(0, GOLDEN_TEXT_MAX).join('') : mergedRaw
+        if (truncated) warnings.push(`合并素材超过 ${GOLDEN_TEXT_MAX} 字，已截断超长部分`)
+
+        set({ parseMessage: `提炼金句（合并素材 ${rawText.length} 字）…` })
+        const golden = await extractGoldenCopy({ rawText, title: source.title || undefined, signal })
+        if (signal.aborted) throw new Error('已停止解析')
+        warnings.push(...golden.warnings)
+        const copy: RedrawCopyItem[] = golden.quotes.map((quote) => ({
+          index: quote.index,
+          top: quote.top,
+          bottom: quote.bottom,
+        }))
+        if (copy.length === 0) throw new Error('没有提炼出可用金句')
+        const finalTitle = source.title.trim() || golden.title || copy[0]?.top || '未命名工作流'
+
+        set((state) => ({
+          draft: {
+            ...state.draft,
+            textSource: { title: finalTitle, rawText },
+            copy,
+            briefs: fallbackBriefs(copy),
+            selected: copy.map((item) => item.index),
+          },
+        }))
+
+        let briefs = fallbackBriefs(copy)
+        if (isEndpointConfigured(ENDPOINTS.text)) {
+          set({ briefBusy: true, parseMessage: `已提炼 ${copy.length} 组金句，生成分镜…` })
+          try {
+            const briefResult = await buildPanelBriefs({
+              panels: copy,
+              character: characterPromptOf(get().draft) || '参考角色参考图',
+              style: get().draft.stylePrompt,
+              signal,
+            })
+            briefs = briefResult.briefs
+            warnings.push(...briefResult.warnings)
+          } catch (error) {
+            if (signal.aborted) throw error
+            warnings.push(`分镜提示词生成失败，已用占位描述：${messageOf(error)}`)
+          }
+        }
+        if (signal.aborted) throw new Error('已停止解析')
+
+        let publish: PublishPlan | null = null
+        if (isEndpointConfigured(ENDPOINTS.text)) {
+          set({ publishBusy: true, parseMessage: '生成 9 平台标题与标签…' })
+          try {
+            const result = await buildPublishPlan({
+              copy,
+              briefs,
+              source,
+              character: characterPromptOf(get().draft) || '参考角色参考图',
+              style: get().draft.stylePrompt,
+              signal,
+            })
+            const derivedSeries = deriveSeriesTags(copy, source)
+            publish = {
+              platforms: result.platforms,
+              cover: result.cover ?? fallbackCoverPlan(copy),
+              seriesTag: {
+                zh: result.seriesTags?.zh || derivedSeries.zh,
+                en: result.seriesTags?.en || derivedSeries.en,
+              },
+              activePlatform: 'xhs',
+              generatedAt: new Date().toISOString(),
+              model: result.model,
+              warnings: result.warnings,
+            }
+            warnings.push(...result.warnings)
+          } catch (error) {
+            if (signal.aborted) throw error
+            warnings.push(`发布文案生成失败，已用本地兜底模板：${messageOf(error)}`)
+            const fallback = fallbackPublishPlan(copy, source)
+            publish = {
+              platforms: fallback.platforms,
+              cover: fallback.cover,
+              seriesTag: fallback.seriesTag,
+              activePlatform: 'xhs',
+              generatedAt: new Date().toISOString(),
+              model: '兜底模板',
+              warnings: ['发布文案使用本地兜底模板'],
+            }
+          }
+        }
+        if (signal.aborted) throw new Error('已停止解析')
+
+        const statusMessage = publish
+          ? `链接内容提炼完成：${copy.length} 组 · 9 平台发布文案`
+          : `链接内容提炼完成：${copy.length} 组`
+        set((state) => {
+          const generation = state.draft.generation ?? { panels: {} }
+          return {
+            draft: {
+              ...state.draft,
+              textSource: { title: finalTitle, rawText },
+              briefs,
+              publish,
+              warnings: [...state.draft.warnings, ...warnings],
+              generation: publish
+                ? {
+                    ...generation,
+                    publishBasedOn: { copy: copySignature(copy), brief: briefsSignature(briefs) },
+                  }
+                : generation,
+            },
+            parsing: false,
+            ocrBusy: false,
+            briefBusy: false,
+            publishBusy: false,
+            parseMessage: '',
+            statusMessage,
+          }
+        })
+        persist()
+        await checkpointHistory('parsed')
+      } catch (error) {
+        if (signal.aborted) {
+          set({
+            parsing: false,
+            ocrBusy: false,
+            briefBusy: false,
+            publishBusy: false,
+            tagBusy: false,
+            parseMessage: '',
+            statusMessage: '已停止解析',
+          })
+          return
+        }
+        set({
+          parsing: false,
+          ocrBusy: false,
+          briefBusy: false,
+          publishBusy: false,
+          parseMessage: '',
+          error: messageOf(error),
+        })
+      } finally {
+        parseController = null
+        activeJobId = null
+      }
+    },
+
     stopParse: () => {
       parseController?.abort()
       if (activeJobId) void cancelLinkJob(activeJobId)
       activeJobId = null
-      set({ parsing: false, ocrBusy: false, briefBusy: false, parseMessage: '', statusMessage: '已停止解析' })
+      set({
+        parsing: false,
+        ocrBusy: false,
+        briefBusy: false,
+        publishBusy: false,
+        tagBusy: false,
+        parseMessage: '',
+        statusMessage: '已停止解析',
+      })
+    },
+
+    setUrlInput: (value) => {
+      set((state) => ({ draft: { ...state.draft, urlInput: value } }))
+      persist()
+    },
+
+    createWorkflow: async () => {
+      const state = get()
+      if (workflowBusy()) {
+        set({ error: '当前有任务进行中，完成或停止后再新建工作流' })
+        return
+      }
+      await flushHistorySync()
+      parseController?.abort()
+      parseController = null
+      const previousDraft = state.draft
+      const identity = createHistoryIdentity()
+      const draftId = identity.draftId
+      if (previousDraft.draftId !== draftId && !previousDraft.historyId) {
+        try {
+          await clearRedrawImages(previousDraft.draftId)
+        } catch (error) {
+          console.warn('[双格重绘] 清理空白草稿图片失败', error)
+        }
+      }
+      if (state.characterRefs.length > 0) {
+        try {
+          await saveCharacterRefs(draftId, state.characterRefs, previousDraft.characterTextGenerated)
+        } catch (error) {
+          console.warn('[双格重绘] 保存角色参考图失败', error)
+        }
+      }
+      const draft: RedrawDraft = {
+        ...createDefaultDraft(),
+        draftId,
+        historyId: identity.historyId,
+        characterMode: previousDraft.characterMode,
+        characterCardId: previousDraft.characterCardId,
+        characterName: previousDraft.characterName,
+        characterDescription: previousDraft.characterDescription,
+        characterPrompt: previousDraft.characterPrompt,
+        characterLabel: previousDraft.characterLabel,
+        characterTextGenerated: previousDraft.characterTextGenerated,
+        stylePrompt: previousDraft.stylePrompt,
+        updatedAt: new Date().toISOString(),
+      }
+      set({
+        draft,
+        sourceImages: {},
+        panels: {},
+        panelMeta: {},
+        panelPrompts: {},
+        composed: {},
+        composedQa: {},
+        cover: { status: 'idle', attempts: 0 },
+        parsing: false,
+        parseMessage: '',
+        ocrBusy: false,
+        briefBusy: false,
+        publishBusy: false,
+        tagBusy: false,
+        generating: false,
+        generatingDone: 0,
+        generatingTotal: 0,
+        composing: false,
+        exporting: false,
+        statusMessage: '已新建工作流',
+        error: null,
+        historyOpen: false,
+      })
+      saveRedrawDraft(draft)
+      await checkpointHistory('created')
     },
 
     updateCopy: (index, patch) => {
@@ -919,13 +1547,17 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
       }
       set({ briefBusy: true, error: null, statusMessage: '重新生成分镜提示词…' })
       try {
-        const briefs = await buildPanelBriefs({
+        const briefResult = await buildPanelBriefs({
           panels: state.draft.copy,
-          character: state.draft.characterPrompt || state.draft.characterDescription || '参考角色参考图',
+          character: characterPromptOf(state.draft) || '参考角色参考图',
           style: state.draft.stylePrompt,
         })
         set((current) => ({
-          draft: { ...current.draft, briefs },
+          draft: {
+            ...current.draft,
+            briefs: briefResult.briefs,
+            warnings: [...current.draft.warnings, ...briefResult.warnings],
+          },
           briefBusy: false,
           statusMessage: '分镜提示词已更新',
         }))
@@ -1274,7 +1906,17 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
         const panelMeta = { ...state.panelMeta }
         delete panelMeta[topKey]
         delete panelMeta[bottomKey]
-        return { panels, composed, composedQa, panelMeta }
+        const generation = state.draft.generation ?? { panels: {} }
+        const snapshots = { ...generation.panels }
+        delete snapshots[snapshotKeyForPanel(topKey)]
+        delete snapshots[snapshotKeyForPanel(bottomKey)]
+        return {
+          panels,
+          composed,
+          composedQa,
+          panelMeta,
+          draft: { ...state.draft, generation: { ...generation, panels: snapshots } },
+        }
       })
       await runPanelTasks([
         { imageIndex, panel: 'top' },
@@ -1319,7 +1961,13 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
       set((state) => {
         const panels = { ...state.panels }
         delete panels[key]
-        return { panels }
+        const generation = state.draft.generation ?? { panels: {} }
+        const snapshots = { ...generation.panels }
+        delete snapshots[panelSnapshotKey(imageIndex, panel)]
+        return {
+          panels,
+          draft: { ...state.draft, generation: { ...generation, panels: snapshots } },
+        }
       })
       await runPanelTasks([{ imageIndex, panel }])
     },
@@ -1353,16 +2001,23 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
       } catch (error) {
         console.warn('[双格重绘] 清空本地图片失败', error)
       }
-      set({
-        panels: {},
-        composed: {},
-        composedQa: {},
-        panelMeta: {},
-        panelPrompts: {},
-        cover: { status: 'idle', attempts: 0 },
-        generatingDone: 0,
-        generatingTotal: 0,
-        statusMessage: '已清空单格、成图与封面，保留来源图、文案和形象参考图',
+      set((state) => {
+        const generation = state.draft.generation ?? { panels: {} }
+        return {
+          panels: {},
+          composed: {},
+          composedQa: {},
+          panelMeta: {},
+          panelPrompts: {},
+          cover: { status: 'idle', attempts: 0 },
+          generatingDone: 0,
+          generatingTotal: 0,
+          draft: {
+            ...state.draft,
+            generation: { ...generation, panels: {}, cover: undefined },
+          },
+          statusMessage: '已清空单格、成图与封面，保留来源图、文案和形象参考图',
+        }
       })
       persist()
       await checkpointHistory('cleared')
@@ -1464,15 +2119,25 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
           model: result.model,
           warnings: result.warnings,
         }
-        set((current) => ({
-          draft: {
-            ...current.draft,
-            publish,
-            warnings: [...current.draft.warnings, ...result.warnings],
-          },
-          publishBusy: false,
-          statusMessage: platform ? `${platformSpec(platform).label} 文案已更新` : '9 平台发布文案已更新',
-        }))
+        set((current) => {
+          const generation = current.draft.generation ?? { panels: {} }
+          return {
+            draft: {
+              ...current.draft,
+              publish,
+              warnings: [...current.draft.warnings, ...result.warnings],
+              generation: {
+                ...generation,
+                publishBasedOn: {
+                  copy: copySignature(current.draft.copy),
+                  brief: briefsSignature(current.draft.briefs),
+                },
+              },
+            },
+            publishBusy: false,
+            statusMessage: platform ? `${platformSpec(platform).label} 文案已更新` : '9 平台发布文案已更新',
+          }
+        })
         persist()
       } catch (error) {
         set({ publishBusy: false, error: messageOf(error) })
@@ -1703,10 +2368,25 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
         })
         const draftId = get().draft.draftId
         await saveCoverPanel(draftId, result.dataUrl)
-        set((current) => ({
-          cover: { ...current.cover, status: 'done', panel: result.dataUrl, prompt, error: undefined },
-          statusMessage: '封面已生成，正在合成…',
-        }))
+        set((current) => {
+          const generation = current.draft.generation ?? { panels: {} }
+          return {
+            cover: { ...current.cover, status: 'done', panel: result.dataUrl, prompt, error: undefined },
+            draft: {
+              ...current.draft,
+              generation: {
+                ...generation,
+                cover: {
+                  prompt,
+                  title: publish.cover.title,
+                  subtitle: publish.cover.subtitle,
+                  generatedAt: new Date().toISOString(),
+                },
+              },
+            },
+            statusMessage: '封面已生成，正在合成…',
+          }
+        })
         await get().composeCover()
         if (get().draft.draftId === draftId) {
           set({ statusMessage: '封面已生成' })
@@ -1726,6 +2406,33 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
       } finally {
         activeControllers = activeControllers.filter((item) => item !== controller)
       }
+    },
+
+    adaptCoverAndRegenerate: async () => {
+      const state = get()
+      if (state.cover.status === 'generating') return
+      if (state.characterRefs.length === 0) {
+        set({ error: '先选择角色卡、上传参考图或生成形象参考图' })
+        return
+      }
+      if (!isLimbLimitedCharacter(characterPromptOf(state.draft))) {
+        await get().generateCover()
+        return
+      }
+      const publish = ensurePublishPlan(state.draft)
+      const cover = publish.cover
+      const action = adaptLimbLimitedText(cover.action)
+      const gesture = adaptLimbLimitedText(cover.gesture)
+      if (action !== cover.action || gesture !== cover.gesture) {
+        set((current) => ({
+          draft: {
+            ...current.draft,
+            publish: { ...publish, cover: { ...cover, action, gesture } },
+          },
+        }))
+        persist()
+      }
+      await get().generateCover()
     },
 
     composeCover: async () => {

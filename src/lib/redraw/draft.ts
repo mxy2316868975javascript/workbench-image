@@ -22,11 +22,38 @@ export interface RedrawManualQa {
   publish: boolean
 }
 
+export interface RedrawTextSource {
+  title: string
+  rawText: string
+}
+
+export interface PanelGenerationSnapshot {
+  prompt: string
+  copy: string
+  brief: string
+  generatedAt: string
+}
+
+export interface CoverGenerationSnapshot {
+  prompt: string
+  title: string
+  subtitle: string
+  generatedAt: string
+}
+
+export interface RedrawGenerationSnapshots {
+  panels: Record<string, PanelGenerationSnapshot>
+  cover?: CoverGenerationSnapshot
+  publishBasedOn?: { copy: string; brief: string }
+}
+
 export interface RedrawDraft {
   draftId: string
   historyId: string
   url: string
+  urlInput: string
   source: LinkSource | null
+  textSource: RedrawTextSource | null
   copy: RedrawCopyItem[]
   briefs: PanelBriefItem[]
   selected: number[]
@@ -42,6 +69,7 @@ export interface RedrawDraft {
   manualQa: RedrawManualQa
   publish: PublishPlan | null
   warnings: string[]
+  generation?: RedrawGenerationSnapshots
   updatedAt: string
 }
 
@@ -50,7 +78,9 @@ export function createDefaultDraft(): RedrawDraft {
     draftId: 'redraw:scratch',
     historyId: '',
     url: '',
+    urlInput: '',
     source: null,
+    textSource: null,
     copy: [],
     briefs: [],
     selected: [],
@@ -66,8 +96,62 @@ export function createDefaultDraft(): RedrawDraft {
     manualQa: { copy: false, character: false, leak: false, visual: false, publish: false },
     publish: null,
     warnings: [],
+    generation: { panels: {} },
     updatedAt: new Date().toISOString(),
   }
+}
+
+function normalizeGeneration(raw: unknown): RedrawGenerationSnapshots {
+  const panels: Record<string, PanelGenerationSnapshot> = {}
+  const result: RedrawGenerationSnapshots = { panels }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result
+  const record = raw as Record<string, unknown>
+  if (record.panels && typeof record.panels === 'object' && !Array.isArray(record.panels)) {
+    for (const [key, value] of Object.entries(record.panels as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue
+      const item = value as Record<string, unknown>
+      if (
+        typeof item.prompt === 'string' &&
+        item.prompt.trim() &&
+        typeof item.copy === 'string' &&
+        typeof item.brief === 'string' &&
+        typeof item.generatedAt === 'string' &&
+        item.generatedAt
+      ) {
+        panels[key] = {
+          prompt: item.prompt,
+          copy: item.copy,
+          brief: item.brief,
+          generatedAt: item.generatedAt,
+        }
+      }
+    }
+  }
+  if (record.cover && typeof record.cover === 'object' && !Array.isArray(record.cover)) {
+    const cover = record.cover as Record<string, unknown>
+    if (
+      typeof cover.prompt === 'string' &&
+      cover.prompt.trim() &&
+      typeof cover.title === 'string' &&
+      typeof cover.subtitle === 'string' &&
+      typeof cover.generatedAt === 'string' &&
+      cover.generatedAt
+    ) {
+      result.cover = {
+        prompt: cover.prompt,
+        title: cover.title,
+        subtitle: cover.subtitle,
+        generatedAt: cover.generatedAt,
+      }
+    }
+  }
+  if (record.publishBasedOn && typeof record.publishBasedOn === 'object' && !Array.isArray(record.publishBasedOn)) {
+    const based = record.publishBasedOn as Record<string, unknown>
+    if (typeof based.copy === 'string' && typeof based.brief === 'string') {
+      result.publishBasedOn = { copy: based.copy, brief: based.brief }
+    }
+  }
+  return result
 }
 
 export function normalizeBriefs(value: unknown): PanelBriefItem[] {
@@ -90,12 +174,27 @@ export function normalizeDraft(raw: unknown): RedrawDraft {
   const base = createDefaultDraft()
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base
   const record = raw as Partial<RedrawDraft>
+  const url = typeof record.url === 'string' ? record.url : ''
+  const textSourceRaw =
+    record.textSource && typeof record.textSource === 'object' && !Array.isArray(record.textSource)
+      ? (record.textSource as unknown as Record<string, unknown>)
+      : null
+  const textSource: RedrawTextSource | null =
+    textSourceRaw && typeof textSourceRaw.rawText === 'string'
+      ? {
+          title: typeof textSourceRaw.title === 'string' ? textSourceRaw.title : '',
+          rawText: textSourceRaw.rawText,
+        }
+      : null
   return {
     ...base,
     ...record,
     draftId: typeof record.draftId === 'string' && record.draftId ? record.draftId : base.draftId,
     historyId: typeof record.historyId === 'string' ? record.historyId : '',
-    url: typeof record.url === 'string' ? record.url : '',
+    url,
+    urlInput: typeof record.urlInput === 'string' ? record.urlInput : url,
+    source: record.source && typeof record.source === 'object' && !Array.isArray(record.source) ? record.source : null,
+    textSource,
     copy: Array.isArray(record.copy) ? record.copy : [],
     briefs: normalizeBriefs(record.briefs),
     selected: Array.isArray(record.selected) ? record.selected : [],
@@ -108,6 +207,7 @@ export function normalizeDraft(raw: unknown): RedrawDraft {
         : null,
     stylePrompt:
       typeof record.stylePrompt === 'string' && record.stylePrompt.trim() ? record.stylePrompt : base.stylePrompt,
+    generation: normalizeGeneration(record.generation),
   }
 }
 
@@ -183,4 +283,8 @@ export function buildDraftPrompts(draft: RedrawDraft, characterRefCount: number)
       bottom: promptForPanel(draft, characterRefCount, item, brief, 'bottom'),
     }
   })
+}
+
+export function panelSnapshotKey(imageIndex: number, panel: RedrawPanelName): string {
+  return `${imageIndex}:${panel}`
 }

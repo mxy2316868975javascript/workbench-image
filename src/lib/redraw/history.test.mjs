@@ -67,7 +67,7 @@ const counts = {
 test('标题优先来源标题，回退首格文案与未命名', () => {
   assert.equal(historyTitleOf(draft), '心理学上有一个真相')
   assert.equal(historyTitleOf({ ...draft, source: null }), '心理学上有一个真相')
-  assert.equal(historyTitleOf({ ...draft, source: null, copy: [] }), '未命名任务')
+  assert.equal(historyTitleOf({ ...draft, source: null, copy: [] }), '未命名工作流')
 })
 
 test('摘要统计生成/合成/封面/发布数量并截断到文案总数', () => {
@@ -157,9 +157,67 @@ test('列表按 updatedAt 倒序，动作标签完整', () => {
   assert.deepEqual(Object.keys(HISTORY_ACTION_LABELS).sort(), [
     'cleared',
     'cover',
+    'created',
     'edited',
     'exported',
     'generated',
     'parsed',
   ])
+})
+
+test('粘贴文案任务：标题取 textSource，inputType 为 text', () => {
+  const textDraft = {
+    ...draft,
+    source: null,
+    url: '',
+    textSource: { title: '停止内耗的 13 句话', rawText: '原文内容' },
+  }
+  assert.equal(historyTitleOf(textDraft), '停止内耗的 13 句话')
+  const summary = buildHistorySummary({
+    id: 'h2',
+    imageDraftId: 'redraw:h2',
+    createdAt: 1,
+    updatedAt: 2,
+    draft: textDraft,
+    counts: { ...counts, lastAction: 'parsed' },
+  })
+  assert.equal(summary.inputType, 'text')
+  assert.equal(summary.title, '停止内耗的 13 句话')
+  assert.equal(summary.platform, '')
+  const record = sanitizeHistoryRecord({
+    id: 'h2',
+    imageDraftId: 'redraw:h2',
+    createdAt: 1,
+    updatedAt: 2,
+    draft: textDraft,
+    summary: { inputType: 'bad' },
+  })
+  assert.equal(record?.summary.inputType, 'text')
+  assert.equal(record?.summary.title, '停止内耗的 13 句话')
+})
+
+test('链接提炼任务同时有 source 与 textSource 时仍归类为链接来源', () => {
+  const linkTextDraft = {
+    ...draft,
+    textSource: { title: '另一个标题', rawText: '合并素材原文' },
+  }
+  const summary = buildHistorySummary({
+    id: 'h3',
+    imageDraftId: 'redraw:h3',
+    createdAt: 1,
+    updatedAt: 2,
+    draft: linkTextDraft,
+    counts: { ...counts, lastAction: 'parsed' },
+  })
+  assert.equal(summary.inputType, 'link')
+  assert.equal(summary.title, '心理学上有一个真相')
+  assert.equal(summary.platform, 'xhs')
+  assert.equal(summary.author, '演示作者')
+  const record = sanitizeHistoryRecord({
+    id: 'h3',
+    imageDraftId: 'redraw:h3',
+    draft: linkTextDraft,
+    summary: { inputType: 'text' },
+  })
+  assert.equal(record?.summary.inputType, 'text')
 })

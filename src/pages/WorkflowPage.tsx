@@ -1,4 +1,4 @@
-import { Check, Copy, History, Workflow } from 'lucide-react'
+import { Check, Copy, History, Plus, Workflow } from 'lucide-react'
 import { useState } from 'react'
 import { Badge, Button, PageHeader } from '@/components/ui'
 import { RedrawWorkbench } from '@/features/redraw'
@@ -11,6 +11,18 @@ export function WorkflowPage() {
   const [copied, setCopied] = useState(false)
   const historyCount = useRedrawWorkflow((state) => state.history.length)
   const openHistoryDrawer = useRedrawWorkflow((state) => state.openHistoryDrawer)
+  const createWorkflow = useRedrawWorkflow((state) => state.createWorkflow)
+  const workflowBusy = useRedrawWorkflow(
+    (state) =>
+      state.parsing ||
+      state.ocrBusy ||
+      state.briefBusy ||
+      state.publishBusy ||
+      state.tagBusy ||
+      state.generating ||
+      state.composing ||
+      state.exporting,
+  )
 
   async function copyPrompt() {
     const ok = await copyText(PROMPT_TEMPLATE)
@@ -37,6 +49,15 @@ export function WorkflowPage() {
           <div className="flex items-center gap-2">
             <Button
               size="sm"
+              variant="primary"
+              disabled={workflowBusy}
+              leftIcon={<Plus className="h-3.5 w-3.5" />}
+              onClick={() => void createWorkflow()}
+            >
+              新建工作流
+            </Button>
+            <Button
+              size="sm"
               variant="secondary"
               leftIcon={<History className="h-3.5 w-3.5" />}
               onClick={openHistoryDrawer}
@@ -57,7 +78,7 @@ export function WorkflowPage() {
 
       <RedrawWorkbench />
 
-      <section className="mx-auto w-full max-w-[1120px] px-6 pb-12 pt-8">
+      <section className="mx-auto w-full max-w-[1420px] px-6 pb-12 pt-8">
         <details className="overflow-hidden rounded-2xl border border-line bg-panel">
           <summary className="cursor-pointer select-none px-4 py-3 text-xs font-medium text-ink-2 hover:text-ink">
             流程手册（静态说明 · {WORKFLOW_STEPS.length} 步 · 参数总表 · 提示词模板 · 常见坑）

@@ -368,11 +368,11 @@ function fallbackPlatformCopy(
     .flatMap((item) => [item.top, item.bottom])
     .filter(Boolean)
     .slice(0, 4)
-  const body = truncateBody(
-    `${topLines.join('。')}。这些焦虑和情绪的内耗，其实都有迹可循。收藏起来，焦虑的时候翻出来看看，也转给需要的朋友。`,
-    spec.bodyMax,
-    spec.language,
-  )
+  const ending =
+    source === null
+      ? '把这段话收藏起来，也转给需要的朋友。'
+      : '这些焦虑和情绪的内耗，其实都有迹可循。收藏起来，焦虑的时候翻出来看看，也转给需要的朋友。'
+  const body = truncateBody(`${topLines.join('。')}。${ending}`, spec.bodyMax, spec.language)
   return {
     platform: spec.id,
     language: 'zh',

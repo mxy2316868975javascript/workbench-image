@@ -187,7 +187,13 @@ export function RedrawHistoryDrawer() {
                         </Badge>
                       </div>
                       <div className="rdx-history-meta">
-                        <span>{item.platform ? platformLabel(item.platform) : '未解析'}</span>
+                        <span>
+                          {item.inputType === 'text'
+                            ? '粘贴文案'
+                            : item.platform
+                              ? platformLabel(item.platform)
+                              : '未解析'}
+                        </span>
                         {item.author ? <span>{item.author}</span> : null}
                         <span>{formatShortDateTime(item.updatedAt)}</span>
                       </div>
