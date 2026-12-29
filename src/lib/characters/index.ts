@@ -17,7 +17,12 @@ export {
   DEFAULT_CALIBRATE_ROUNDS,
   DEFAULT_CALIBRATE_THRESHOLD,
 } from './calibrate'
-export { buildDolphinDraft, DOLPHIN_SHOT_IDS } from './dolphin'
+export {
+  buildDolphinDraft,
+  DOLPHIN_SHOT_IDS,
+  isUnmodifiedLegacyDolphin,
+  isUnmodifiedVintageDolphin,
+} from './dolphin'
 export {
   createCharacterShot,
   createThreeViewShots,

@@ -198,3 +198,20 @@ test('未解析来源的任务；stale 摘要仍写入 QA 与 manifest', () => {
   assert.equal('textSource' in manifest, false)
   assert.deepEqual(manifest.stale, { panels: [], cover: false, publish: true })
 })
+
+test('提问起稿任务：来源分析写入提问，manifest 标记 question', () => {
+  const questionData = {
+    ...data,
+    source: null,
+    title: '为什么越睡越累？',
+    question: '为什么越睡越累？',
+  }
+  const source = buildSourceAnalysisMarkdown(questionData)
+  assert.ok(source.includes('- 来源：提问起稿'))
+  assert.ok(source.includes('- 提问：为什么越睡越累？'))
+  assert.ok(!source.includes('- 未解析到链接信息'))
+  const manifest = JSON.parse(buildManifestJson(questionData, ['images/01.png']))
+  assert.equal(manifest.inputType, 'question')
+  assert.equal(manifest.question, '为什么越睡越累？')
+  assert.equal(manifest.source, null)
+})

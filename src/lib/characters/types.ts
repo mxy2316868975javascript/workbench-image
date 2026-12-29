@@ -105,6 +105,8 @@ export interface CharacterDraft {
   generation: GenerationOptions
   /** 是否已经补过三视图槽位；用户删掉后不再自动复活 */
   threeViewsInitialized: boolean
+  /** 双格工作流是否使用角色卡自带画风覆盖默认风格 */
+  redrawUseOwnStyle?: boolean
 }
 
 export interface CharacterCard extends CharacterDraft {

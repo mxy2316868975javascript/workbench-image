@@ -163,7 +163,41 @@ test('列表按 updatedAt 倒序，动作标签完整', () => {
     'exported',
     'generated',
     'parsed',
+    'question',
   ])
+  assert.equal(HISTORY_ACTION_LABELS.question, '提问起稿')
+})
+
+test('提问起稿摘要：标题优先提问，inputType=question，不被旧任务判定命中', () => {
+  const questionDraft = {
+    ...draft,
+    source: null,
+    url: '',
+    question: '为什么越睡越累？'.repeat(10),
+  }
+  assert.equal(historyTitleOf(questionDraft), `${'为什么越睡越累？'.repeat(5)}…`)
+  const summary = buildHistorySummary({
+    id: 'h3',
+    imageDraftId: 'redraw:h3',
+    createdAt: 1,
+    updatedAt: 2,
+    draft: questionDraft,
+    counts: { ...counts, lastAction: 'question' },
+  })
+  assert.equal(summary.inputType, 'question')
+  assert.equal(summary.title, `${'为什么越睡越累？'.repeat(5)}…`)
+  assert.equal(isLegacyRedrawRecord({ draft: questionDraft, summary: { inputType: 'question' } }), false)
+  const record = sanitizeHistoryRecord({
+    id: 'h3',
+    imageDraftId: 'redraw:h3',
+    createdAt: 1,
+    updatedAt: 2,
+    draft: questionDraft,
+    summary: { inputType: 'question', lastAction: 'question' },
+  })
+  assert.equal(record?.summary.inputType, 'question')
+  assert.equal(record?.summary.lastAction, 'question')
+  assert.equal(record?.draft.question, questionDraft.question)
 })
 
 test('旧任务判定：textSource 或旧 inputType=text 均命中，正常链接任务不命中', () => {

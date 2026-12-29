@@ -27,6 +27,7 @@ import {
   type PanelBrief,
   type PanelBriefItem,
 } from '@/lib/redraw/briefs'
+import { auditRedrawCharacter, type CharacterQaResult } from '@/lib/redraw/character-qa'
 import { type ComposeQa, type CoverQa, composeRedrawCover, composeRedrawImage } from '@/lib/redraw/compose'
 import {
   characterPromptOf,
@@ -42,6 +43,8 @@ import {
   type RedrawManualQa,
   type RedrawPanelName,
   sourceImageIndexOf,
+  stylePromptOf,
+  styleReferenceEnabled,
 } from '@/lib/redraw/draft'
 import { generateRedrawCharacterRef, generateRedrawCover, generateRedrawImage } from '@/lib/redraw/generate'
 import {
@@ -67,6 +70,7 @@ import {
   type PublishPlatformId,
   platformSpec,
 } from '@/lib/redraw/publish'
+import { buildQuestionCopyItems, type QuestionCopyPair } from '@/lib/redraw/question'
 import { briefsSignature, copySignature, panelBriefSignature } from '@/lib/redraw/snapshots'
 import {
   buildSourceCopyItems,
@@ -119,6 +123,12 @@ export interface RedrawCoverState {
   attempts: number
 }
 
+export interface RedrawCharacterQaState {
+  status: 'running' | 'done' | 'error'
+  result?: CharacterQaResult
+  error?: string
+}
+
 interface PanelTask {
   imageIndex: number
   panel: RedrawPanelName
@@ -134,6 +144,7 @@ interface RedrawWorkflowState {
   panelPrompts: Record<number, string>
   composed: Record<number, string>
   composedQa: Record<number, ComposeQa>
+  characterQa: Record<number, RedrawCharacterQaState>
   cover: RedrawCoverState
   characters: CharacterCard[]
   health: LinkHealth | null
@@ -160,6 +171,7 @@ interface RedrawWorkflowState {
   stopParse: () => void
   setUrlInput: (value: string) => void
   createWorkflow: () => Promise<void>
+  createWorkflowFromQuestion: (input: { question: string; pairs: QuestionCopyPair[] }) => Promise<string | null>
   updateCopy: (index: number, patch: Partial<RedrawCopyItem>) => void
   updateBrief: (index: number, panel: RedrawPanelName, patch: Partial<PanelBrief>) => void
   reOcrImage: (sourceImageIndex: number) => Promise<void>
@@ -186,6 +198,7 @@ interface RedrawWorkflowState {
   clearPanels: () => Promise<void>
   composeImage: (imageIndex: number) => Promise<void>
   composeAll: () => Promise<void>
+  runCharacterQa: (imageIndexes?: number[]) => Promise<void>
   regeneratePublish: (platform?: PublishPlatformId) => Promise<void>
   optimizeTags: (platform?: PublishPlatformId | null) => Promise<void>
   updateSeriesTag: (language: 'zh' | 'en', tag: string) => void
@@ -445,6 +458,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
       panelPrompts: {} as Record<number, string>,
       composed: restored.composed,
       composedQa: {} as Record<number, ComposeQa>,
+      characterQa: {} as Record<number, RedrawCharacterQaState>,
       cover,
     }
   }
@@ -493,12 +507,15 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
       statusMessage: `开始生成 ${tasks.length} 格`,
     })
 
+    const useStyleReference = styleReferenceEnabled(draft)
     let styleRef = ''
-    try {
-      styleRef = await fetchAssetDataUrl(REDRAW_ASSETS.styleRef)
-    } catch (error) {
-      set({ generating: false, error: `风格参考图加载失败：${messageOf(error)}` })
-      return
+    if (useStyleReference) {
+      try {
+        styleRef = await fetchAssetDataUrl(REDRAW_ASSETS.styleRef)
+      } catch (error) {
+        set({ generating: false, error: `风格参考图加载失败：${messageOf(error)}` })
+        return
+      }
     }
 
     const characterRefCount = snapshot.characterRefs.length
@@ -536,7 +553,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
               dataUrl,
               name: `character-${index + 1}.webp`,
             })),
-            { dataUrl: styleRef, name: 'style-ref.jpg' },
+            ...(useStyleReference && styleRef ? [{ dataUrl: styleRef, name: 'style-ref.jpg' }] : []),
           ],
           signal: controller.signal,
           label: `第 ${task.imageIndex + 1} 张·${task.panel === 'top' ? '上格' : '下格'}`,
@@ -620,6 +637,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
     panelPrompts: {},
     composed: {},
     composedQa: {},
+    characterQa: {},
     cover: { status: 'idle', attempts: 0 },
     characters: [],
     health: null,
@@ -744,6 +762,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
           panelPrompts: {},
           composed: {},
           composedQa: {},
+          characterQa: {},
           cover: { status: 'idle', attempts: 0 },
           generatingDone: 0,
           generatingTotal: 0,
@@ -822,7 +841,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
             const briefResult = await buildPanelBriefs({
               panels: copy,
               character: characterPromptOf(get().draft) || '参考角色参考图',
-              style: get().draft.stylePrompt,
+              style: stylePromptOf(get().draft),
               signal,
             })
             briefs = briefResult.briefs
@@ -843,7 +862,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
               briefs,
               source,
               character: characterPromptOf(get().draft) || '参考角色参考图',
-              style: get().draft.stylePrompt,
+              style: stylePromptOf(get().draft),
               signal,
             })
             const derivedSeries = deriveSeriesTags(copy, source)
@@ -949,14 +968,15 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
     },
 
     createWorkflow: async () => {
-      const state = get()
       if (workflowBusy()) {
         set({ error: '当前有任务进行中，完成或停止后再新建工作流' })
         return
       }
       await flushHistorySync()
+      await ensureCurrentHistory()
       parseController?.abort()
       parseController = null
+      const state = get()
       const previousDraft = state.draft
       const identity = createHistoryIdentity()
       const draftId = identity.draftId
@@ -986,6 +1006,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
         characterLabel: previousDraft.characterLabel,
         characterTextGenerated: previousDraft.characterTextGenerated,
         stylePrompt: previousDraft.stylePrompt,
+        styleOverride: previousDraft.styleOverride ?? null,
         updatedAt: new Date().toISOString(),
       }
       set({
@@ -996,6 +1017,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
         panelPrompts: {},
         composed: {},
         composedQa: {},
+        characterQa: {},
         cover: { status: 'idle', attempts: 0 },
         parsing: false,
         parseMessage: '',
@@ -1014,6 +1036,113 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
       })
       saveRedrawDraft(draft)
       await checkpointHistory('created')
+    },
+
+    createWorkflowFromQuestion: async ({ question, pairs }) => {
+      const questionText = question.trim()
+      const copy = buildQuestionCopyItems(pairs)
+      if (!questionText) {
+        const message = '请输入提问或主题'
+        set({ error: message })
+        return message
+      }
+      if (copy.length === 0) {
+        const message = '至少保留一组完整的上格和下格'
+        set({ error: message })
+        return message
+      }
+      const before = get()
+      if (workflowBusy() || before.historyBusyId) {
+        const message = '当前有任务进行中，完成或停止后再新建工作流'
+        set({ error: message })
+        return message
+      }
+      try {
+        await flushHistorySync()
+        await ensureCurrentHistory()
+        parseController?.abort()
+        parseController = null
+        const state = get()
+        const previousDraft = state.draft
+        const reuseBlank =
+          Boolean(previousDraft.historyId) &&
+          previousDraft.copy.length === 0 &&
+          !previousDraft.source &&
+          !previousDraft.question?.trim()
+        const identity = reuseBlank
+          ? { historyId: previousDraft.historyId, draftId: previousDraft.draftId }
+          : createHistoryIdentity()
+        const draftId = identity.draftId
+        if (previousDraft.draftId !== draftId && !previousDraft.historyId) {
+          try {
+            await clearRedrawImages(previousDraft.draftId)
+          } catch (error) {
+            console.warn('[双格重绘] 清理空白草稿图片失败', error)
+          }
+        }
+        if (state.characterRefs.length > 0) {
+          try {
+            await saveCharacterRefs(draftId, state.characterRefs, previousDraft.characterTextGenerated)
+          } catch (error) {
+            console.warn('[双格重绘] 保存角色参考图失败', error)
+          }
+        }
+        const draft: RedrawDraft = {
+          ...createDefaultDraft(),
+          draftId,
+          historyId: identity.historyId,
+          question: questionText,
+          copy,
+          briefs: fallbackBriefs(copy),
+          selected: copy.map((item) => item.index),
+          characterMode: previousDraft.characterMode,
+          characterCardId: previousDraft.characterCardId,
+          characterName: previousDraft.characterName,
+          characterDescription: previousDraft.characterDescription,
+          characterPrompt: previousDraft.characterPrompt,
+          characterLabel: previousDraft.characterLabel,
+          characterTextGenerated: previousDraft.characterTextGenerated,
+          stylePrompt: previousDraft.stylePrompt,
+          styleOverride: previousDraft.styleOverride ?? null,
+          updatedAt: new Date().toISOString(),
+        }
+        set({
+          draft,
+          sourceImages: {},
+          panels: {},
+          panelMeta: {},
+          panelPrompts: {},
+          composed: {},
+          composedQa: {},
+          characterQa: {},
+          cover: { status: 'idle', attempts: 0 },
+          parsing: false,
+          parseMessage: '',
+          ocrBusy: false,
+          briefBusy: false,
+          publishBusy: false,
+          tagBusy: false,
+          generating: false,
+          generatingDone: 0,
+          generatingTotal: 0,
+          composing: false,
+          exporting: false,
+          statusMessage: '已按提问新建工作流',
+          error: null,
+          historyOpen: false,
+        })
+        saveRedrawDraft(draft)
+        await checkpointHistory('question')
+        void get()
+          .regenerateBriefs()
+          .then(() => checkpointHistory('question'))
+          .catch(() => undefined)
+        return null
+      } catch (error) {
+        const message = messageOf(error)
+        set({ error: message })
+        return message
+      }
     },
 
     updateCopy: (index, patch) => {
@@ -1164,6 +1293,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
           panelPrompts: nextPanelPrompts,
           composed: nextComposed,
           composedQa: nextComposedQa,
+          characterQa: {},
           ocrBusy: false,
         })
         persist()
@@ -1184,7 +1314,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
         const briefResult = await buildPanelBriefs({
           panels: state.draft.copy,
           character: characterPromptOf(state.draft) || '参考角色参考图',
-          style: state.draft.stylePrompt,
+          style: stylePromptOf(state.draft),
         })
         set((current) => ({
           draft: {
@@ -1244,6 +1374,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
           characterPrompt: buildCharacterPromptText({ mode, name: '', description: '' }),
           characterLabel: '',
           characterTextGenerated: false,
+          styleOverride: null,
         },
       }))
       persist()
@@ -1255,6 +1386,27 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
         await seedBuiltinCharacters()
         const cards = await listCharacters()
         set({ characters: cards, characterLoading: false })
+        const current = get().draft
+        if (current.characterMode === 'card' && current.characterCardId) {
+          const card = cards.find((item) => item.id === current.characterCardId)
+          if (card) {
+            const override =
+              card.redrawUseOwnStyle === true && card.style.trim()
+                ? { prompt: card.style.trim(), useStyleReference: false }
+                : null
+            const changed = JSON.stringify(current.styleOverride ?? null) !== JSON.stringify(override)
+            if (changed) {
+              set((state) => ({
+                draft: {
+                  ...state.draft,
+                  styleOverride: override,
+                  characterPrompt: buildCharacterPrompt(card, { includeLineStyle: false }),
+                },
+              }))
+              persist()
+            }
+          }
+        }
       } catch (error) {
         set({ characterLoading: false, error: `读取角色卡失败：${messageOf(error)}` })
       }
@@ -1280,12 +1432,11 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
         if (refs.length === 0) {
           throw new Error('这个角色卡没有参考图，先在角色卡里补一张参考图')
         }
-        const characterPrompt = buildCharacterPromptText({
-          mode: 'card',
-          name: card.name,
-          description: '',
-          cardText: buildCharacterPrompt(card),
-        })
+        const characterPrompt = buildCharacterPrompt(card, { includeLineStyle: false })
+        const styleOverride =
+          card.redrawUseOwnStyle === true && card.style.trim()
+            ? { prompt: card.style.trim(), useStyleReference: false }
+            : null
         await saveCharacterRefs(get().draft.draftId, refs, false)
         set((state) => ({
           characterRefs: refs,
@@ -1299,6 +1450,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
             characterPrompt,
             characterLabel: `角色卡 · ${card.name}`,
             characterTextGenerated: false,
+            styleOverride,
           },
         }))
         persist()
@@ -1329,6 +1481,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
             characterPrompt,
             characterLabel: `上传图${characterName.trim() ? ` · ${characterName.trim()}` : ''}`,
             characterTextGenerated: false,
+            styleOverride: null,
           },
         }))
         persist()
@@ -1433,7 +1586,9 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
     },
 
     resetStylePrompt: () => {
-      set((state) => ({ draft: { ...state.draft, stylePrompt: DEFAULT_STYLE_PROMPT } }))
+      set((state) => ({
+        draft: { ...state.draft, stylePrompt: DEFAULT_STYLE_PROMPT, styleOverride: null },
+      }))
       persist()
     },
 
@@ -1641,6 +1796,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
           panels: {},
           composed: {},
           composedQa: {},
+          characterQa: {},
           panelMeta: {},
           panelPrompts: {},
           cover: { status: 'idle', attempts: 0 },
@@ -1680,6 +1836,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
           composedQa: { ...current.composedQa, [imageIndex]: result.qa },
         }))
         await saveComposedImage(draftId, imageIndex, result.dataUrl)
+        if (isEndpointConfigured(ENDPOINTS.text)) void get().runCharacterQa([imageIndex])
       } catch (error) {
         if (get().draft.draftId === draftId) {
           set({ error: `第 ${imageIndex + 1} 张合成失败：${messageOf(error)}` })
@@ -1709,6 +1866,56 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
       }
     },
 
+    runCharacterQa: async (imageIndexes) => {
+      const state = get()
+      if (!isEndpointConfigured(ENDPOINTS.text)) {
+        set({ error: '未配置文本模型，无法运行角色质检' })
+        return
+      }
+      const targets = (imageIndexes ?? Object.keys(state.composed).map(Number)).filter(
+        (index) => Number.isInteger(index) && Boolean(state.composed[index]),
+      )
+      if (targets.length === 0) {
+        set({ statusMessage: '还没有可质检的成图' })
+        return
+      }
+      const draftId = state.draft.draftId
+      const character = characterPromptOf(state.draft)
+      const referenceImages = state.characterRefs.slice(0, 2)
+      for (const index of targets) {
+        if (get().draft.draftId !== draftId) return
+        if (get().characterQa[index]?.status === 'running') continue
+        const image = get().composed[index]
+        if (!image) continue
+        set((current) => ({
+          characterQa: { ...current.characterQa, [index]: { status: 'running' } },
+        }))
+        try {
+          const result = await auditRedrawCharacter({ image, referenceImages, character })
+          if (get().draft.draftId !== draftId) return
+          set((current) => ({
+            characterQa: { ...current.characterQa, [index]: { status: 'done', result } },
+            draft: result.passed
+              ? current.draft
+              : {
+                  ...current.draft,
+                  characterQaFeedback: {
+                    ...current.draft.characterQaFeedback,
+                    [index]: result.suggestion,
+                  },
+                },
+            statusMessage: result.passed ? `第 ${index + 1} 张角色质检通过` : `第 ${index + 1} 张角色质检发现问题`,
+          }))
+          if (!result.passed) persist({ skipHistory: true })
+        } catch (error) {
+          if (get().draft.draftId !== draftId) return
+          set((current) => ({
+            characterQa: { ...current.characterQa, [index]: { status: 'error', error: messageOf(error) } },
+          }))
+        }
+      }
+    },
+
     regeneratePublish: async (platform) => {
       const state = get()
       if (state.publishBusy) return
@@ -1728,7 +1935,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
           briefs: state.draft.briefs,
           source: state.draft.source,
           character: characterPromptOf(state.draft),
-          style: state.draft.stylePrompt,
+          style: stylePromptOf(state.draft),
           platform: platform ?? null,
           seriesTags: currentPublish.seriesTag,
         })
@@ -1988,7 +2195,8 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
         statusMessage: '生成封面…',
       }))
       try {
-        const styleRef = await fetchAssetDataUrl(REDRAW_ASSETS.styleRef)
+        const useStyleReference = styleReferenceEnabled(draft)
+        const styleRef = useStyleReference ? await fetchAssetDataUrl(REDRAW_ASSETS.styleRef) : ''
         const result = await generateRedrawCover({
           prompt,
           referenceImages: [
@@ -1996,7 +2204,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
               dataUrl,
               name: `character-${index + 1}.webp`,
             })),
-            { dataUrl: styleRef, name: 'style-ref.jpg' },
+            ...(useStyleReference && styleRef ? [{ dataUrl: styleRef, name: 'style-ref.jpg' }] : []),
           ],
           signal: controller.signal,
         })
@@ -2257,6 +2465,7 @@ export const useRedrawWorkflow = create<RedrawWorkflowState>((set, get) => {
               panelPrompts: {},
               composed: {},
               composedQa: {},
+              characterQa: {},
               cover: { status: 'idle', attempts: 0 },
               generatingDone: 0,
               generatingTotal: 0,

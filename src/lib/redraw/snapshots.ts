@@ -49,7 +49,11 @@ function clean(reasons: StaleReason[]): StaleEvaluation {
 }
 
 export function panelBriefSignature(brief: PanelBrief | undefined): string {
-  return JSON.stringify(brief ? [brief.description, brief.expression, brief.action, brief.gesture] : null)
+  return JSON.stringify(
+    brief
+      ? [brief.shot ?? '', brief.staging ?? '', brief.description, brief.expression, brief.action, brief.gesture]
+      : null,
+  )
 }
 
 export function copySignature(copy: RedrawCopyItem[]): string {
@@ -62,10 +66,14 @@ export function briefsSignature(briefs: PanelBriefItem[]): string {
       .sort((a, b) => a.index - b.index)
       .map((item) => [
         item.index,
+        item.top.shot ?? '',
+        item.top.staging ?? '',
         item.top.description,
         item.top.expression,
         item.top.action,
         item.top.gesture,
+        item.bottom.shot ?? '',
+        item.bottom.staging ?? '',
         item.bottom.description,
         item.bottom.expression,
         item.bottom.action,

@@ -26,18 +26,34 @@ const panels = [
 
 test('旧草稿的字符串分镜迁移成 description', () => {
   const brief = normalizePanelBrief('  海豚站在木桌前  ')
-  assert.deepEqual(brief, { description: '海豚站在木桌前', expression: '', action: '', gesture: '' })
+  assert.deepEqual(brief, {
+    description: '海豚站在木桌前',
+    expression: '',
+    action: '',
+    gesture: '',
+    shot: '',
+    staging: '',
+  })
 })
 
-test('新分镜对象保留四项并去掉空白', () => {
+test('新分镜对象保留景别与造型字段并去掉空白', () => {
   const brief = normalizePanelBrief({
     description: ' 角色摊开书页 ',
     expression: ' 笃定 ',
     action: ' 举手 ',
     gesture: ' 指向上方 ',
+    shot: ' 全身侧身 ',
+    staging: ' 戴潜水镜，旁边一只小海星，纸尿裤印花清晰 ',
     extra: '忽略',
   })
-  assert.deepEqual(brief, { description: '角色摊开书页', expression: '笃定', action: '举手', gesture: '指向上方' })
+  assert.deepEqual(brief, {
+    description: '角色摊开书页',
+    expression: '笃定',
+    action: '举手',
+    gesture: '指向上方',
+    shot: '全身侧身',
+    staging: '戴潜水镜，旁边一只小海星，纸尿裤印花清晰',
+  })
 })
 
 test('空值或非法值回退到默认分镜', () => {
@@ -71,10 +87,63 @@ test('兼容 items 包装与旧版字符串字段', () => {
   assert.equal(briefs[1]?.bottom.gesture, '托腮')
 })
 
-test('兜底分镜覆盖所有图片', () => {
+test('兜底分镜覆盖所有图片并带景别与造型默认值', () => {
   const briefs = fallbackBriefs(panels)
   assert.equal(briefs.length, 2)
   assert.ok(briefs.every((item) => item.top.description && item.bottom.gesture))
+  assert.ok(briefs.every((item) => item.top.shot && item.bottom.staging))
+})
+
+test('分镜校验：相邻景别重复与连续三格造型完全相同会被识别', () => {
+  const repeatedShot = [
+    {
+      index: 0,
+      top: {
+        shot: '全身正面',
+        staging: '无额外配饰',
+        description: '角色站在窗边看向外面的雨',
+        expression: '眉头微皱',
+        action: '侧身面向左侧窗台，上身前倾',
+        gesture: '前肢抵住窗框',
+      },
+      bottom: {
+        shot: '全身正面',
+        staging: '戴围巾',
+        description: '角色蹲在门口整理贝壳',
+        expression: '嘴角上扬',
+        action: '蹲下身体面向门口',
+        gesture: '前肢环抱贝壳',
+      },
+    },
+  ]
+  const shotIssues = validatePanelBriefs(repeatedShot)
+  assert.equal(shotIssues.ok, false)
+  assert.equal(shotIssues.repeatedShots.length, 1)
+  assert.ok(shotIssues.messages.some((message) => message.includes('景别/视角重复')))
+
+  const sameStaging = Array.from({ length: 2 }, (_, imageIndex) => ({
+    index: imageIndex,
+    top: {
+      shot: imageIndex === 0 ? '全身正面' : '半身特写',
+      staging: '无额外配饰',
+      description: `第${imageIndex + 1}张上格在窗边看雨`,
+      expression: '眼睛看向窗外',
+      action: '身体前倾靠近窗台',
+      gesture: '前肢指向窗外',
+    },
+    bottom: {
+      shot: imageIndex === 0 ? '半身特写' : '全身侧身',
+      staging: '无额外配饰',
+      description: `第${imageIndex + 1}张下格坐在桌边`,
+      expression: '嘴角抿紧',
+      action: '侧身坐在木椅上',
+      gesture: '前肢放在桌面',
+    },
+  }))
+  const stagingIssues = validatePanelBriefs(sameStaging)
+  assert.equal(stagingIssues.ok, false)
+  assert.ok(stagingIssues.repeatedStagings.some((item) => item.panels.length >= 3))
+  assert.ok(stagingIssues.messages.some((message) => message.includes('造型/配角完全相同')))
 })
 
 test('兜底分镜使用可画面部细节和肢体无关手势，不再出现手指类词', () => {

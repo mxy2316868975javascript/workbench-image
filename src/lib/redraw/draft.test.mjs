@@ -17,6 +17,8 @@ const {
   promptForCover,
   promptForPanel,
   sourceImageIndexOf,
+  stylePromptOf,
+  styleReferenceEnabled,
 } = await import('./draft.ts')
 
 const copy = [{ index: 0, top: '心理学上有一个真相', bottom: '只要你把该做的事情做了' }]
@@ -163,4 +165,47 @@ test('旧文案项迁移补齐来源字段并保留原 index，新来源字段�
   assert.equal(sourceImageIndexOf({ index: 5, top: '', bottom: '' }), 5)
   assert.equal(sourceImageIndexOf({ index: 5, top: '', bottom: '', sourceImageIndex: null }), null)
   assert.equal(normalizeCopyItems('bad').length, 0)
+})
+
+test('提问起稿字段：question 默认空串，迁移 trim 并保留 question 来源文案', () => {
+  const blank = createDefaultDraft()
+  assert.equal(blank.question, '')
+  assert.equal(normalizeDraft({ question: '  为什么越睡越累？  ' }).question, '为什么越睡越累？')
+  assert.equal(normalizeDraft({ question: 123 }).question, '')
+  const draft = normalizeDraft({
+    question: '为什么越睡越累？',
+    copy: [
+      {
+        index: 0,
+        top: '为什么越睡越累',
+        bottom: '不是睡得少，是睡前想太多',
+        sourceImageIndex: null,
+        sourceLayout: 'text',
+        origin: 'question',
+      },
+    ],
+  })
+  assert.equal(draft.copy[0]?.origin, 'question')
+  assert.equal(draft.copy[0]?.sourceLayout, 'text')
+  assert.equal(draft.copy[0]?.sourceImageIndex, null)
+  assert.equal('origin' in normalizeCopyItems([{ index: 0, top: 'a', bottom: 'b', origin: 'bad' }])[0], true)
+  assert.equal(normalizeCopyItems([{ index: 0, top: 'a', bottom: 'b', origin: 'bad' }])[0]?.origin, 'original')
+})
+
+test('角色自带画风覆盖：normalizeDraft 保留并优先于工作流默认风格', () => {
+  const draft = normalizeDraft({
+    stylePrompt: '工作流默认风格',
+    styleOverride: { prompt: '亮面卡通风', useStyleReference: false },
+  })
+  assert.deepEqual(draft.styleOverride, { prompt: '亮面卡通风', useStyleReference: false })
+  assert.equal(stylePromptOf(draft), '亮面卡通风')
+  assert.equal(styleReferenceEnabled(draft), false)
+
+  const legacy = normalizeDraft({ stylePrompt: '工作流默认风格' })
+  assert.equal(legacy.styleOverride, null)
+  assert.equal(stylePromptOf(legacy), '工作流默认风格')
+  assert.equal(styleReferenceEnabled(legacy), true)
+
+  const invalid = normalizeDraft({ styleOverride: { prompt: '  ', useStyleReference: true } })
+  assert.equal(invalid.styleOverride, null)
 })

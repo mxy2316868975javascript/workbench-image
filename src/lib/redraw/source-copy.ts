@@ -70,13 +70,18 @@ function fallbackBottom(index: number): string {
   return FALLBACK_BOTTOMS[index % FALLBACK_BOTTOMS.length] ?? FALLBACK_BOTTOMS[0] ?? '把这句话收藏起来，慢慢消化。'
 }
 
+/** 来源文案只做空白归一，不按字数截断，保留原文完整句子。 */
+export function normalizeCopyText(value: string): string {
+  return value.replace(/\s+/g, ' ').trim()
+}
+
 function normalizePair(pair: PairDraft, seed: number): PairDraft | null {
-  const top = clipCopyText(pair.top, REDRAW_COPY_TOP_MAX)
+  const top = normalizeCopyText(pair.top)
   if (!top) return null
   let inferredBottom = pair.inferredBottom === true
-  let bottom = clipCopyText(pair.bottom, REDRAW_COPY_BOTTOM_MAX)
+  let bottom = normalizeCopyText(pair.bottom)
   if (!bottom) {
-    bottom = clipCopyText(fallbackBottom(seed), REDRAW_COPY_BOTTOM_MAX)
+    bottom = normalizeCopyText(fallbackBottom(seed))
     inferredBottom = true
   }
   return { top, bottom, inferredBottom }
@@ -124,21 +129,21 @@ export function fallbackPairsForAnalysis(analysis: SourceImageAnalysis): PairDra
   const fragments = blocks.flatMap((block) => splitFragments(block.text))
   if (fragments.length === 0) return []
   if (analysis.layout === 'single' || analysis.layout === 'two-panel') {
-    const top = clipCopyText(fragments[0] ?? '', REDRAW_COPY_TOP_MAX)
+    const top = normalizeCopyText(fragments[0] ?? '')
     if (!top) return []
     const rest = fragments.slice(1).join(' ')
-    const rawBottom = clipCopyText(rest, REDRAW_COPY_BOTTOM_MAX)
-    const bottom = rawBottom || clipCopyText(fallbackBottom(0), REDRAW_COPY_BOTTOM_MAX)
+    const rawBottom = normalizeCopyText(rest)
+    const bottom = rawBottom || normalizeCopyText(fallbackBottom(0))
     return [{ top, bottom, inferredBottom: !rawBottom }]
   }
   const pairs: PairDraft[] = []
   for (let index = 0; index < fragments.length; index += 2) {
-    const top = clipCopyText(fragments[index] ?? '', REDRAW_COPY_TOP_MAX)
+    const top = normalizeCopyText(fragments[index] ?? '')
     if (!top) continue
-    const rawBottom = clipCopyText(fragments.slice(index + 1, index + 2).join(' '), REDRAW_COPY_BOTTOM_MAX)
+    const rawBottom = normalizeCopyText(fragments.slice(index + 1, index + 2).join(' '))
     pairs.push({
       top,
-      bottom: rawBottom || clipCopyText(fallbackBottom(pairs.length), REDRAW_COPY_BOTTOM_MAX),
+      bottom: rawBottom || normalizeCopyText(fallbackBottom(pairs.length)),
       inferredBottom: !rawBottom,
     })
   }
@@ -149,24 +154,24 @@ function fallbackPairsForText(text: string): PairDraft[] {
   const fragments = splitFragments(text.replace(/#[^\s#]+/g, ' '))
   if (fragments.length === 0) return []
   if (fragments.length === 1) {
-    const top = clipCopyText(fragments[0] ?? '', REDRAW_COPY_TOP_MAX)
+    const top = normalizeCopyText(fragments[0] ?? '')
     if (!top) return []
     return [
       {
         top,
-        bottom: clipCopyText(fallbackBottom(0), REDRAW_COPY_BOTTOM_MAX),
+        bottom: normalizeCopyText(fallbackBottom(0)),
         inferredBottom: true,
       },
     ]
   }
   const pairs: PairDraft[] = []
   for (let index = 0; index < fragments.length; index += 2) {
-    const top = clipCopyText(fragments[index] ?? '', REDRAW_COPY_TOP_MAX)
+    const top = normalizeCopyText(fragments[index] ?? '')
     if (!top) continue
-    const rawBottom = clipCopyText(fragments.slice(index + 1, index + 2).join(' '), REDRAW_COPY_BOTTOM_MAX)
+    const rawBottom = normalizeCopyText(fragments.slice(index + 1, index + 2).join(' '))
     pairs.push({
       top,
-      bottom: rawBottom || clipCopyText(fallbackBottom(pairs.length), REDRAW_COPY_BOTTOM_MAX),
+      bottom: rawBottom || normalizeCopyText(fallbackBottom(pairs.length)),
       inferredBottom: !rawBottom,
     })
   }
@@ -259,7 +264,7 @@ function buildConversionPrompt(input: ConversionRequest): { prompt: string; trun
 规则：
 - ${sourceRule}
 - 单格、多格、长图内容可以按语义拆成 1 到多组，尽量保留原文全部关键信息和事实，不遗漏、不打乱原顺序。
-- top 是上格短金句，最多 ${REDRAW_COPY_TOP_MAX} 字；bottom 是下格承接、解释或行动提示，最多 ${REDRAW_COPY_BOTTOM_MAX} 字，不能是 top 的重复。
+- top 是上格金句，bottom 是下格承接、解释或行动提示，不能是 top 的重复；必须完整表达原句，不要按字数截断句子或省略关键信息。
 - 如果某张来源图只有一句或文字很少：top 直接使用原句，bottom 可以补写一句承接、解释或行动提示，并把 inferredBottom 设为 true。
 - 必须忠实原文，禁止编造原文没有的数据、研究、专家或结论。
 - 不要输出话题标签、emoji、作者署名；原文是中文就输出中文，是英文就输出英文。

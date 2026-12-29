@@ -3,10 +3,19 @@
 import type { LinkSource } from '../link/types.ts'
 import { isLegacyTextDraft, normalizeDraft, type RedrawDraft } from './draft.ts'
 
-export type RedrawHistoryAction = 'created' | 'parsed' | 'generated' | 'cover' | 'cleared' | 'exported' | 'edited'
+export type RedrawHistoryAction =
+  | 'created'
+  | 'question'
+  | 'parsed'
+  | 'generated'
+  | 'cover'
+  | 'cleared'
+  | 'exported'
+  | 'edited'
 
 export const HISTORY_ACTION_LABELS: Record<RedrawHistoryAction, string> = {
   created: '新建工作流',
+  question: '提问起稿',
   parsed: '解析完成',
   generated: '生成完成',
   cover: '封面已生成',
@@ -26,7 +35,7 @@ export interface RedrawHistorySummary {
   title: string
   author: string
   platform: LinkSource['platform'] | ''
-  inputType: 'link' | ''
+  inputType: 'link' | 'question' | ''
   url: string
   contentId: string
   totalImages: number
@@ -76,6 +85,11 @@ export function isHistoryAction(value: unknown): value is RedrawHistoryAction {
 export function historyTitleOf(draft: RedrawDraft): string {
   const sourceTitle = draft.source?.title?.trim()
   if (sourceTitle) return sourceTitle
+  const question = typeof draft.question === 'string' ? draft.question.trim() : ''
+  if (question) {
+    const chars = Array.from(question)
+    return chars.length > 40 ? `${chars.slice(0, 40).join('')}…` : question
+  }
   const first = draft.copy.find((item) => item.top.trim() || item.bottom.trim())
   return first?.top.trim() || first?.bottom.trim() || '未命名工作流'
 }
@@ -96,7 +110,7 @@ export function buildHistorySummary(input: HistorySummaryInput): RedrawHistorySu
     title: historyTitleOf(draft),
     author: draft.source?.author?.trim() ?? '',
     platform: draft.source?.platform ?? '',
-    inputType: draft.source ? 'link' : '',
+    inputType: draft.source ? 'link' : draft.question?.trim() ? 'question' : '',
     url: draft.source?.url || draft.url || '',
     contentId: draft.source?.contentId ?? '',
     totalImages: draft.copy.length,
@@ -158,7 +172,10 @@ function sanitizeSummary(
     title: readString(record.title, base.title) || base.title,
     author: readString(record.author, base.author),
     platform: record.platform === 'xhs' || record.platform === 'douyin' ? record.platform : base.platform,
-    inputType: record.inputType === 'link' || record.inputType === '' ? record.inputType : base.inputType,
+    inputType:
+      record.inputType === 'link' || record.inputType === 'question' || record.inputType === ''
+        ? record.inputType
+        : base.inputType,
     url: readString(record.url, base.url),
     contentId: readString(record.contentId, base.contentId),
     totalImages: Math.max(0, readNumber(record.totalImages, base.totalImages)),

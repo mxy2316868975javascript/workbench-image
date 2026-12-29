@@ -124,6 +124,7 @@ export async function analyzeSourceImage(input: {
 
 要求：
 - blocks 按从上到下、从左到右的阅读顺序列出全部正文文字，保持原文、原标点，不要改写、不要总结、不要翻译。
+- 文字块必须完整：长标题和长句要逐字全部输出，不要按字数截断或省略句子。
 - 不要提取作者署名、账号、水印、平台标识、页码和装饰性文字。
 - 只有 two-panel 版式需要给每个块标 role："top" 或 "bottom"；其他版式不要标 role。
 - 图里没有正文文字时，layout 用 "none"，blocks 为空数组。

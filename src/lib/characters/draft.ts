@@ -207,6 +207,7 @@ export function normalizeDraft(draft: CharacterDraft): CharacterDraft {
     })),
     generation: cloneGeneration(draft.generation),
     threeViewsInitialized: draft.threeViewsInitialized === true,
+    redrawUseOwnStyle: draft.redrawUseOwnStyle === true,
   }
 }
 

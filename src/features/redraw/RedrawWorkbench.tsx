@@ -623,6 +623,7 @@ export function RedrawWorkbench() {
     generatingTotal: s.generatingTotal,
     composing: s.composing,
     exporting: s.exporting,
+    question: s.draft.question,
     copy: s.draft.copy,
     briefs: s.draft.briefs,
     characterRefs: s.characterRefs,
@@ -683,6 +684,8 @@ export function RedrawWorkbench() {
     }
   }
 
+  const questionText = s.draft.question.trim()
+
   return (
     <section className="rdx-workbench" aria-label="双格图文工作台">
       <div className="rdx-toolbar">
@@ -692,7 +695,13 @@ export function RedrawWorkbench() {
           ) : (
             <span className="rdx-dot" aria-hidden="true" />
           )}
-          <span>{s.parseMessage || s.statusMessage || '粘贴链接开始：解析原图与两格文案，选形象，生成，导出。'}</span>
+          <span>
+            {s.parseMessage ||
+              s.statusMessage ||
+              (questionText
+                ? '来自提问起稿：已填入双格文案与分镜，下一步选形象并生成。'
+                : '粘贴链接开始：解析原图与两格文案，选形象，生成，导出。')}
+          </span>
         </div>
         <div className="rdx-toolbar-meta">
           <Badge tone="accent">复古图鉴版</Badge>
@@ -725,62 +734,20 @@ export function RedrawWorkbench() {
             title="内容来源"
             icon={<Link2 className="h-4 w-4" />}
             badge={
-              <Badge tone={s.parsing ? 'info' : source ? 'success' : 'muted'}>
-                {s.parsing ? '处理中' : source ? '已解析' : '未开始'}
+              <Badge tone={s.parsing ? 'info' : questionText || source ? 'success' : 'muted'}>
+                {s.parsing ? '处理中' : questionText ? '来自提问' : source ? '已解析' : '未开始'}
               </Badge>
             }
           >
-            <div className="rdx-link-row">
-              <Input
-                value={s.draft.urlInput}
-                onChange={(event) => s.setUrlInput(event.target.value)}
-                placeholder="粘贴小红书 / 抖音链接或整段分享文案"
-                aria-label="链接"
-                onKeyDown={(event) => {
-                  if (event.key !== 'Enter' || s.parsing) return
-                  void s.parseLink(s.draft.urlInput)
-                }}
-              />
-              {s.parsing ? (
-                <Button variant="secondary" onClick={s.stopParse} leftIcon={<Square className="h-3.5 w-3.5" />}>
-                  停止
-                </Button>
-              ) : (
-                <Button
-                  variant="primary"
-                  onClick={() => void s.parseLink(s.draft.urlInput)}
-                  leftIcon={<ScanText className="h-3.5 w-3.5" />}
-                >
-                  解析链接
-                </Button>
-              )}
-            </div>
-            <p className="rdx-hint">
-              {s.health
-                ? s.health.ego
-                  ? `解析服务在线 · ${s.health.platforms.map((platform) => platformLabel(platform)).join(' / ')} · 自动识别版式并拆解为上下双格`
-                  : '解析服务离线：需要本机安装并启动 ego-browser'
-                : '解析依赖本机 /api/link 管道（dev/preview）与 ego-browser；静态部署不可用。'}
-            </p>
-            {source ? (
+            {questionText ? (
               <div className="rdx-source">
                 <div className="rdx-source-main">
-                  <h3>{source.title || '未命名来源'}</h3>
-                  <p>
-                    {platformLabel(source.platform)} · {source.author || '未知作者'} ·{' '}
-                    {formatShortDateTime(source.publishedAt) || '未知时间'} · {source.imageUrls.length} 张原图
-                  </p>
-                  {source.caption ? <p className="rdx-source-caption">{source.caption}</p> : null}
-                </div>
-                <div className="rdx-source-stats">
-                  <span>赞 {source.stats.likes ?? '—'}</span>
-                  <span>藏 {source.stats.collects ?? '—'}</span>
-                  <span>评 {source.stats.comments ?? '—'}</span>
-                  <span>转 {source.stats.shares ?? '—'}</span>
+                  <h3>来自提问</h3>
+                  <p className="rdx-source-caption">{questionText}</p>
                 </div>
                 {s.draft.warnings.length > 0 ? (
                   <details className="rdx-details" open>
-                    <summary>解析警告（{s.draft.warnings.length}）</summary>
+                    <summary>提示与警告（{s.draft.warnings.length}）</summary>
                     <ul className="rdx-warnings">
                       {s.draft.warnings.map((warning) => (
                         <li key={warning}>{warning}</li>
@@ -789,7 +756,70 @@ export function RedrawWorkbench() {
                   </details>
                 ) : null}
               </div>
-            ) : null}
+            ) : (
+              <>
+                <div className="rdx-link-row">
+                  <Input
+                    value={s.draft.urlInput}
+                    onChange={(event) => s.setUrlInput(event.target.value)}
+                    placeholder="粘贴小红书 / 抖音链接或整段分享文案"
+                    aria-label="链接"
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Enter' || s.parsing) return
+                      void s.parseLink(s.draft.urlInput)
+                    }}
+                  />
+                  {s.parsing ? (
+                    <Button variant="secondary" onClick={s.stopParse} leftIcon={<Square className="h-3.5 w-3.5" />}>
+                      停止
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="primary"
+                      onClick={() => void s.parseLink(s.draft.urlInput)}
+                      leftIcon={<ScanText className="h-3.5 w-3.5" />}
+                    >
+                      解析链接
+                    </Button>
+                  )}
+                </div>
+                <p className="rdx-hint">
+                  {s.health
+                    ? s.health.ego
+                      ? `解析服务在线 · ${s.health.platforms.map((platform) => platformLabel(platform)).join(' / ')} · 自动识别版式并拆解为上下双格`
+                      : '解析服务离线：需要本机安装并启动 ego-browser'
+                    : '解析依赖本机 /api/link 管道（dev/preview）与 ego-browser；静态部署不可用。'}
+                </p>
+                {source ? (
+                  <div className="rdx-source">
+                    <div className="rdx-source-main">
+                      <h3>{source.title || '未命名来源'}</h3>
+                      <p>
+                        {platformLabel(source.platform)} · {source.author || '未知作者'} ·{' '}
+                        {formatShortDateTime(source.publishedAt) || '未知时间'} · {source.imageUrls.length} 张原图
+                      </p>
+                      {source.caption ? <p className="rdx-source-caption">{source.caption}</p> : null}
+                    </div>
+                    <div className="rdx-source-stats">
+                      <span>赞 {source.stats.likes ?? '—'}</span>
+                      <span>藏 {source.stats.collects ?? '—'}</span>
+                      <span>评 {source.stats.comments ?? '—'}</span>
+                      <span>转 {source.stats.shares ?? '—'}</span>
+                    </div>
+                    {s.draft.warnings.length > 0 ? (
+                      <details className="rdx-details" open>
+                        <summary>解析警告（{s.draft.warnings.length}）</summary>
+                        <ul className="rdx-warnings">
+                          {s.draft.warnings.map((warning) => (
+                            <li key={warning}>{warning}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : null}
+                  </div>
+                ) : null}
+              </>
+            )}
           </SectionCard>
 
           <SectionCard
@@ -823,7 +853,7 @@ export function RedrawWorkbench() {
           >
             {copy.length === 0 ? (
               <p className="rdx-empty">
-                解析链接后，这里会出现自动拆解的上下双格文案和插画简述；原图双格保持原样，单格和多格自动拆分，文案和简述都可以改。
+                解析链接或使用「提问起稿」后，这里会出现上下双格文案和插画简述；原图双格保持原样，单格和多格自动拆分，文案和简述都可以改。
               </p>
             ) : (
               <>
@@ -852,7 +882,13 @@ export function RedrawWorkbench() {
                     const sourceImageIndex = sourceImageIndexOf(item)
                     const sourceSrc = sourceImageIndex === null ? '' : (s.sourceImages[sourceImageIndex] ?? '')
                     const originLabel =
-                      item.origin === 'link-text' ? '来自链接文字' : item.origin === 'split' ? '自动拆解' : '原图双格'
+                      item.origin === 'link-text'
+                        ? '来自链接文字'
+                        : item.origin === 'split'
+                          ? '自动拆解'
+                          : item.origin === 'question'
+                            ? '来自提问'
+                            : '原图双格'
                     return (
                       <div key={item.index} className={cn('rdx-copy-row', !checked && 'rdx-dim')}>
                         <div className="rdx-copy-thumb">
@@ -866,7 +902,13 @@ export function RedrawWorkbench() {
                               <img src={sourceSrc} alt={`原图 ${sourceImageIndex + 1}`} />
                             </button>
                           ) : (
-                            <span className="rdx-thumb-empty">{sourceImageIndex === null ? '链接文案' : '无图'}</span>
+                            <span className="rdx-thumb-empty">
+                              {sourceImageIndex === null
+                                ? item.origin === 'question'
+                                  ? '提问初稿'
+                                  : '链接文案'
+                                : '无图'}
+                            </span>
                           )}
                           <span className="rdx-index-badge">#{item.index + 1}</span>
                         </div>
@@ -896,7 +938,29 @@ export function RedrawWorkbench() {
                                     onChange={(event) =>
                                       s.updateBrief(item.index, panel, { description: event.target.value })
                                     }
-                                    placeholder="角色动作 + 3–5 个象征物"
+                                    placeholder="角色动作 + 2–3 个象征物 + 状态细节"
+                                  />
+                                </div>
+                                <div className="rdx-mini-field">
+                                  <span>{panelLabel}景别视角</span>
+                                  <Textarea
+                                    rows={1}
+                                    aria-label={`第 ${item.index + 1} 张${panelLabel}景别视角`}
+                                    value={briefItem?.shot ?? ''}
+                                    onChange={(event) => s.updateBrief(item.index, panel, { shot: event.target.value })}
+                                    placeholder="全身侧身 / 半身特写 / 微俯视"
+                                  />
+                                </div>
+                                <div className="rdx-mini-field">
+                                  <span>{panelLabel}造型与配角</span>
+                                  <Textarea
+                                    rows={2}
+                                    aria-label={`第 ${item.index + 1} 张${panelLabel}造型与配角`}
+                                    value={briefItem?.staging ?? ''}
+                                    onChange={(event) =>
+                                      s.updateBrief(item.index, panel, { staging: event.target.value })
+                                    }
+                                    placeholder="临时配饰 / 状态 / 小跟班；没有写无额外配饰"
                                   />
                                 </div>
                                 <div className="rdx-perf-grid">
@@ -1152,7 +1216,11 @@ export function RedrawWorkbench() {
             step="04"
             title="风格与模板"
             icon={<Palette className="h-4 w-4" />}
-            badge={<Badge tone="muted">固定模板</Badge>}
+            badge={
+              <Badge tone={s.draft.styleOverride ? 'info' : 'muted'}>
+                {s.draft.styleOverride ? '角色自带画风' : '固定模板'}
+              </Badge>
+            }
           >
             <div className="rdx-spec-chips">
               <span>
@@ -1166,12 +1234,18 @@ export function RedrawWorkbench() {
               <span>Songti SC Black</span>
               <span>#3B2A1E</span>
             </div>
+            {s.draft.styleOverride ? (
+              <p className="rdx-hint">
+                当前角色自带画风，覆盖工作流默认风格；羊皮纸底、双线框与上下双格留白版式保持不变。
+              </p>
+            ) : null}
             <details className="rdx-details">
-              <summary>风格提示词（可编辑）</summary>
+              <summary>{s.draft.styleOverride ? '风格提示词（当前角色自带）' : '风格提示词（可编辑）'}</summary>
               <div className="rdx-style-box">
                 <Textarea
                   rows={7}
-                  value={s.draft.stylePrompt}
+                  value={s.draft.styleOverride?.prompt ?? s.draft.stylePrompt}
+                  readOnly={Boolean(s.draft.styleOverride)}
                   onChange={(event) => s.setStylePrompt(event.target.value)}
                   aria-label="风格提示词"
                 />
@@ -1182,7 +1256,7 @@ export function RedrawWorkbench() {
                     onClick={s.resetStylePrompt}
                     leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
                   >
-                    恢复默认复古图鉴风格
+                    {s.draft.styleOverride ? '清除角色画风并恢复默认复古图鉴风格' : '恢复默认复古图鉴风格'}
                   </Button>
                 </div>
               </div>
@@ -1426,15 +1500,26 @@ export function RedrawWorkbench() {
             }
             actions={
               composedIndexes.length > 0 ? (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  loading={s.composing}
-                  onClick={() => void s.composeAll()}
-                  leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-                >
-                  全部重新合成
-                </Button>
+                <div className="rdx-actions-row">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={composedIndexes.some((index) => s.characterQa[index]?.status === 'running')}
+                    onClick={() => void s.runCharacterQa()}
+                    leftIcon={<ScanText className="h-3.5 w-3.5" />}
+                  >
+                    运行角色质检
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={s.composing}
+                    onClick={() => void s.composeAll()}
+                    leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                  >
+                    全部重新合成
+                  </Button>
+                </div>
               ) : null
             }
           >
@@ -1450,12 +1535,45 @@ export function RedrawWorkbench() {
                         <th>尺寸</th>
                         <th>边框</th>
                         <th>标题</th>
+                        <th>角色审核</th>
                         <th>问题</th>
                       </tr>
                     </thead>
                     <tbody>
                       {composedIndexes.map((index) => {
                         const qa = s.composedQa[index]
+                        const characterQa = s.characterQa[index]
+                        const characterIssues =
+                          characterQa?.result && !characterQa.result.passed
+                            ? [...characterQa.result.missing, ...characterQa.result.detailIssues]
+                            : []
+                        const characterCell =
+                          characterQa?.status === 'running' ? (
+                            '检查中…'
+                          ) : characterQa?.status === 'error' ? (
+                            `失败：${characterQa.error ?? '未知错误'}`
+                          ) : characterQa?.result ? (
+                            characterQa.result.passed ? (
+                              '通过'
+                            ) : (
+                              <>
+                                <span>需补：{characterIssues.join('；') || '细节不足'}</span>
+                                {characterQa.result.suggestion ? (
+                                  <span className="rdx-hint"> 建议：{characterQa.result.suggestion}</span>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className="rdx-retry"
+                                  disabled={s.generating || !selected.includes(index)}
+                                  onClick={() => void s.regenerateImage(index)}
+                                >
+                                  按问题重做
+                                </button>
+                              </>
+                            )
+                          ) : (
+                            '—'
+                          )
                         if (!qa) {
                           return (
                             <tr key={index}>
@@ -1463,6 +1581,7 @@ export function RedrawWorkbench() {
                               <td>—</td>
                               <td>—</td>
                               <td>—</td>
+                              <td className="rdx-table-issues">{characterCell}</td>
                               <td>未检查</td>
                             </tr>
                           )
@@ -1475,6 +1594,7 @@ export function RedrawWorkbench() {
                             <td>{sizeOk ? `${qa.width}×${qa.height}` : `${qa.width}×${qa.height} 不符`}</td>
                             <td>{qa.border.ok ? '通过' : '异常'}</td>
                             <td>{titleOk ? '通过' : '异常'}</td>
+                            <td className="rdx-table-issues">{characterCell}</td>
                             <td className="rdx-table-issues">{qa.issues.length > 0 ? qa.issues.join('；') : '—'}</td>
                           </tr>
                         )

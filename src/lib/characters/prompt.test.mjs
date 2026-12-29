@@ -102,3 +102,13 @@ test('persona 不进入图片提示词', () => {
   assert.ok(!image.includes('嘴硬心软'))
   assert.ok(!image.includes('内容边界'))
 })
+
+test('buildCharacterPrompt 支持排除线条字段，供双格工作流统一画风', () => {
+  const withStyle = buildCharacterPrompt(card)
+  assert.match(withStyle, /线条：3D 卡通/)
+  const identityOnly = buildCharacterPrompt(card, { includeLineStyle: false })
+  assert.ok(!identityOnly.includes('线条：'))
+  assert.ok(!identityOnly.includes('3D 卡通'))
+  assert.match(identityOnly, /服装：红色卫衣/)
+  assert.match(identityOnly, /禁改：黑帽、金色 M/)
+})

@@ -327,6 +327,7 @@ export function sanitizeCard(value: unknown): CharacterCard | null {
     shots: readShots(value.shots),
     generation: sanitizeGenerationOptions(value.generation),
     threeViewsInitialized: value.threeViewsInitialized === true,
+    redrawUseOwnStyle: value.redrawUseOwnStyle === true,
     coverImageId: typeof value.coverImageId === 'string' && value.coverImageId ? value.coverImageId : null,
     referenceImageIds: readStringArray(value.referenceImageIds, MAX_REFERENCES, 64),
     favorite: value.favorite === true,

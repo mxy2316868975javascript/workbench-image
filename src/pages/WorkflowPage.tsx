@@ -1,7 +1,7 @@
-import { Check, Copy, History, Plus, Workflow } from 'lucide-react'
+import { Check, Copy, History, Plus, Sparkles, Workflow } from 'lucide-react'
 import { useState } from 'react'
 import { Badge, Button, PageHeader } from '@/components/ui'
-import { RedrawWorkbench } from '@/features/redraw'
+import { QuestionDraftDialog, RedrawWorkbench } from '@/features/redraw'
 import { useRedrawWorkflow } from '@/features/redraw/useRedrawWorkflow'
 import { copyText } from '@/lib/clipboard'
 import { WorkflowGuide } from './workflow/WorkflowGuide'
@@ -9,9 +9,17 @@ import { PROMPT_TEMPLATE, WORKFLOW_STEPS } from './workflow/workflowData'
 
 export function WorkflowPage() {
   const [copied, setCopied] = useState(false)
+  const [questionOpen, setQuestionOpen] = useState(false)
   const historyCount = useRedrawWorkflow((state) => state.history.length)
   const openHistoryDrawer = useRedrawWorkflow((state) => state.openHistoryDrawer)
   const createWorkflow = useRedrawWorkflow((state) => state.createWorkflow)
+  const createWorkflowFromQuestion = useRedrawWorkflow((state) => state.createWorkflowFromQuestion)
+  const characterContext = useRedrawWorkflow((state) =>
+    [state.draft.characterLabel, state.draft.characterName, state.draft.characterDescription]
+      .map((value) => value.trim())
+      .filter((value, index, list) => Boolean(value) && list.indexOf(value) === index)
+      .join('\n'),
+  )
   const workflowBusy = useRedrawWorkflow(
     (state) =>
       state.parsing ||
@@ -59,6 +67,15 @@ export function WorkflowPage() {
             <Button
               size="sm"
               variant="secondary"
+              disabled={workflowBusy}
+              leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+              onClick={() => setQuestionOpen(true)}
+            >
+              提问起稿
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
               leftIcon={<History className="h-3.5 w-3.5" />}
               onClick={openHistoryDrawer}
             >
@@ -77,6 +94,13 @@ export function WorkflowPage() {
       />
 
       <RedrawWorkbench />
+
+      <QuestionDraftDialog
+        open={questionOpen}
+        onClose={() => setQuestionOpen(false)}
+        characterContext={characterContext}
+        onConfirm={createWorkflowFromQuestion}
+      />
 
       <section className="mx-auto w-full max-w-[1420px] px-6 pb-12 pt-8">
         <details className="overflow-hidden rounded-2xl border border-line bg-panel">

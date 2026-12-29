@@ -89,6 +89,41 @@ test('无封面打包：内容图、报告、9 平台文件与 manifest 齐全',
   assert.ok(manifest.files.includes('manifest.json'))
 })
 
+test('提问起稿打包：标题取提问，manifest 标记 question 且来源报告写入提问', async () => {
+  const draft = {
+    ...makeDraft(),
+    source: null,
+    question: '为什么越睡越累？',
+    copy: [
+      {
+        index: 0,
+        top: '为什么越睡越累',
+        bottom: '不是睡得少，是睡前一直想事',
+        origin: 'question',
+        sourceLayout: 'text',
+      },
+    ],
+  }
+  const built = await buildRedrawPackageZip({
+    draft,
+    characterRefCount: 0,
+    composed: { 0: PNG },
+    composedQa: {},
+    cover: {},
+    panelStatus: { 0: { top: '成功', bottom: '成功' } },
+    exportedAt: '2026-12-27T00:00:00.000Z',
+  })
+  assert.ok(built.filename.includes('为什么越睡越累'))
+  const files = await filesOf(built.blob)
+  const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']))
+  assert.equal(manifest.inputType, 'question')
+  assert.equal(manifest.question, '为什么越睡越累？')
+  assert.equal(manifest.source, null)
+  const source = new TextDecoder().decode(files['reports/source-analysis.md'])
+  assert.ok(source.includes('- 来源：提问起稿'))
+  assert.ok(source.includes('- 提问：为什么越睡越累？'))
+})
+
 test('含封面打包：00-cover.png 排首位、封面提示词与 imageCount=2', async () => {
   const built = await buildRedrawPackageZip({
     draft: makeDraft(),

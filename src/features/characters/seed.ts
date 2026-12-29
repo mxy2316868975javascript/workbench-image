@@ -6,7 +6,11 @@ import {
   buildProfessionalLeadDraft,
   buildProfessionalSpecialistDraft,
   buildTwinTailsDraft,
+  type CharacterCard,
   type CharacterDraft,
+  DOLPHIN_SHOT_IDS,
+  isUnmodifiedLegacyDolphin,
+  isUnmodifiedVintageDolphin,
   listCharacters,
   type PreparedImage,
   saveCharacter,
@@ -65,14 +69,98 @@ const SEEDS: SeedDefinition[] = [
     build: buildAtuanDraft,
   },
   {
-    key: 'seed:character:dolphin:v1',
+    key: 'seed:character:dolphin:v3',
     name: '豚啵啵',
-    image: 'seed/dolphin/cover.png',
+    image: 'seed/dolphin/cover.jpg',
+    references: [
+      {
+        image: 'seed/dolphin/three-view-sheet.jpg',
+        shotId: DOLPHIN_SHOT_IDS.threeViewSheet,
+        label: '三视图与细节设定板',
+      },
+      {
+        image: 'seed/dolphin/expression-pose-sheet.jpg',
+        shotId: DOLPHIN_SHOT_IDS.expressionPoseSheet,
+        label: '表情动作设定板',
+      },
+    ],
     build: buildDolphinDraft,
   },
 ]
 
+const DOLPHIN_SEED_KEY = 'seed:character:dolphin:v3'
+const LEGACY_DOLPHIN_V1_KEY = 'seed:character:dolphin:v1'
+const LEGACY_DOLPHIN_V2_KEY = 'seed:character:dolphin:v2'
+
 let running: Promise<number> | null = null
+
+async function prepareSeedAssets(seed: Pick<SeedDefinition, 'name' | 'image' | 'references'>): Promise<{
+  cover: PreparedImage
+  addReferences: PreparedImage[]
+}> {
+  const response = await fetch(`${import.meta.env.BASE_URL}${seed.image}`)
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  const blob = await response.blob()
+  const cover = await prepareImageBlob(blob, undefined, { maxEdge: 1024 })
+
+  // 参考图逐张注入；某张失败时保留角色卡和其余参考图，避免整张卡注入失败。
+  const addReferences: PreparedImage[] = []
+  for (const reference of seed.references ?? []) {
+    try {
+      const refResponse = await fetch(`${import.meta.env.BASE_URL}${reference.image}`)
+      if (!refResponse.ok) throw new Error(`HTTP ${refResponse.status}`)
+      const refBlob = await refResponse.blob()
+      const prepared = await prepareImageBlob(refBlob, undefined, { maxEdge: 1024 })
+      prepared.shotId = reference.shotId ?? null
+      prepared.label = reference.label ?? null
+      addReferences.push(prepared)
+    } catch (cause) {
+      console.warn(`[角色卡] 内置角色「${seed.name}」参考图「${reference.image}」注入失败`, cause)
+    }
+  }
+  return { cover, addReferences }
+}
+
+async function migrateLegacyDolphin(cards: CharacterCard[]): Promise<{ migrated: boolean; failed: boolean }> {
+  const db = await getDB()
+  if (await db.get('settings', DOLPHIN_SEED_KEY)) return { migrated: false, failed: false }
+  const hasLegacyKey =
+    Boolean(await db.get('settings', LEGACY_DOLPHIN_V1_KEY)) || Boolean(await db.get('settings', LEGACY_DOLPHIN_V2_KEY))
+  if (!hasLegacyKey) return { migrated: false, failed: false }
+
+  const existing = cards.find((card) => card.name === '豚啵啵')
+  if (!existing) {
+    // 旧版豚啵啵已被用户删除，不再自动复活
+    await db.put('settings', true, DOLPHIN_SEED_KEY)
+    return { migrated: false, failed: false }
+  }
+  if (!isUnmodifiedLegacyDolphin(existing) && !isUnmodifiedVintageDolphin(existing)) {
+    await db.put('settings', true, DOLPHIN_SEED_KEY)
+    console.info('[角色卡] 豚啵啵角色卡已被用户修改，保留原卡，跳过内置卡自动升级')
+    return { migrated: false, failed: false }
+  }
+
+  const seed = SEEDS.find((item) => item.key === DOLPHIN_SEED_KEY)
+  if (!seed) return { migrated: false, failed: false }
+  try {
+    const { cover, addReferences } = await prepareSeedAssets(seed)
+    await saveCharacter({
+      id: existing.id,
+      draft: seed.build(),
+      cover,
+      removeCover: true,
+      addReferences,
+      removeReferenceIds: existing.referenceImageIds,
+      addAssets: [],
+      removeAssetImageIds: [],
+    })
+    await db.put('settings', true, DOLPHIN_SEED_KEY)
+    return { migrated: true, failed: false }
+  } catch (cause) {
+    console.warn('[角色卡] 豚啵啵内置卡自动升级失败', cause)
+    return { migrated: false, failed: true }
+  }
+}
 
 async function runSeed(): Promise<number> {
   const db = await getDB()
@@ -80,35 +168,19 @@ async function runSeed(): Promise<number> {
   const names = new Set(cards.map((card) => card.name))
   let added = 0
 
+  const migration = await migrateLegacyDolphin(cards)
+  if (migration.migrated) added += 1
+
   for (const seed of SEEDS) {
     if (await db.get('settings', seed.key)) continue
+    if (migration.failed && seed.key === DOLPHIN_SEED_KEY) continue
     if (names.has(seed.name)) {
       await db.put('settings', true, seed.key)
       continue
     }
 
     try {
-      const response = await fetch(`${import.meta.env.BASE_URL}${seed.image}`)
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const blob = await response.blob()
-      const cover = await prepareImageBlob(blob, undefined, { maxEdge: 1024 })
-
-      // 参考图逐张注入；某张失败时保留角色卡和其余参考图，避免整张卡注入失败。
-      const addReferences: PreparedImage[] = []
-      for (const reference of seed.references ?? []) {
-        try {
-          const refResponse = await fetch(`${import.meta.env.BASE_URL}${reference.image}`)
-          if (!refResponse.ok) throw new Error(`HTTP ${refResponse.status}`)
-          const refBlob = await refResponse.blob()
-          const prepared = await prepareImageBlob(refBlob, undefined, { maxEdge: 1024 })
-          prepared.shotId = reference.shotId ?? null
-          prepared.label = reference.label ?? null
-          addReferences.push(prepared)
-        } catch (cause) {
-          console.warn(`[角色卡] 内置角色「${seed.name}」参考图「${reference.image}」注入失败`, cause)
-        }
-      }
-
+      const { cover, addReferences } = await prepareSeedAssets(seed)
       await saveCharacter({
         id: null,
         draft: seed.build(),

@@ -136,8 +136,8 @@ test('全双格来源直接产出原样双格，不调用拆解模型', async ()
         { order: 2, role: 'bottom', text: '第一组下格' },
       ]),
       analysis(1, 'two-panel', [
-        { order: 1, role: 'top', text: '第二组上格是一个特别特别长的标题文字需要被裁剪掉' },
-        { order: 2, role: 'bottom', text: '第二组下格' },
+        { order: 1, role: 'top', text: '第二组上格是一个特别特别长的标题文字需要完整保留不能截断' },
+        { order: 2, role: 'bottom', text: '第二组下格也是完整保留的长句，不能按字数裁剪' },
       ]),
     ],
   })
@@ -149,7 +149,8 @@ test('全双格来源直接产出原样双格，不调用拆解模型', async ()
   assert.equal(result.copy[0]?.origin, 'original')
   assert.equal(result.copy[0]?.inferredBottom, false)
   assert.equal(result.copy[1]?.sourceImageIndex, 1)
-  assert.ok(Array.from(result.copy[1]?.top ?? '').length <= 22)
+  assert.equal(result.copy[1]?.top, '第二组上格是一个特别特别长的标题文字需要完整保留不能截断')
+  assert.equal(result.copy[1]?.bottom, '第二组下格也是完整保留的长句，不能按字数裁剪')
   assert.deepEqual(result.warnings, [])
 })
 
@@ -207,7 +208,7 @@ test('图片全无文字时按链接标题/正文/标签拆双格；完全没有
   )
 })
 
-test('去重、13 组上限与字数裁剪', async () => {
+test('去重、13 组上限与完整保留长文案', async () => {
   const analyses = []
   for (let index = 0; index < 15; index += 1) {
     const top = index === 1 ? '重复上格' : `第${index}组上格`

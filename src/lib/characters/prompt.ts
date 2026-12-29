@@ -1,7 +1,7 @@
 import { CHARACTER_COLOR_ROLE_LABELS, type CharacterDraft, type CharacterShot } from './types.ts'
 
 /** 角色卡文本块；顺序固定，字段为空时跳过。 */
-export function buildCharacterPrompt(card: CharacterDraft): string {
+export function buildCharacterPrompt(card: CharacterDraft, options: { includeLineStyle?: boolean } = {}): string {
   const lines: string[] = []
 
   const push = (label: string, value: string) => {
@@ -28,7 +28,7 @@ export function buildCharacterPrompt(card: CharacterDraft): string {
 
   push('服装', card.outfit)
   push('标志物', card.markers)
-  push('线条', card.lineStyle)
+  if (options.includeLineStyle !== false) push('线条', card.lineStyle)
 
   const locks = card.locks.map((item) => item.trim()).filter(Boolean)
   if (locks.length > 0) lines.push(`禁改：${locks.join('、')}`)

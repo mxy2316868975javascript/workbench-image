@@ -31,6 +31,8 @@ export interface RedrawPackageData {
   title: string
   exportedAt: string
   source: LinkSource | null
+  /** 提问起稿的用户输入；链接来源任务为空 */
+  question?: string
   copy: RedrawPackageCopyItem[]
   briefs: PanelBriefItem[]
   prompts: RedrawPackageCopyItem[]
@@ -145,6 +147,9 @@ export function buildSourceAnalysisMarkdown(data: RedrawPackageData): string {
     )
     lines.push(`- 标签：${source.tags.length > 0 ? source.tags.join('、') : '—'}`)
     lines.push(`- 正文：${source.caption || '—'}`)
+  } else if (data.question?.trim()) {
+    lines.push('- 来源：提问起稿')
+    lines.push(`- 提问：${data.question.trim()}`)
   } else {
     lines.push('- 未解析到链接信息')
   }
@@ -329,7 +334,8 @@ export function buildManifestJson(data: RedrawPackageData, files: string[]): str
       version: 1,
       exportedAt: data.exportedAt,
       title: data.title,
-      inputType: data.source ? 'link' : 'unknown',
+      inputType: data.source ? 'link' : data.question?.trim() ? 'question' : 'unknown',
+      ...(data.question?.trim() ? { question: data.question.trim() } : {}),
       source: data.source
         ? {
             platform: data.source.platform,

@@ -74,6 +74,42 @@ test('单格提示词：表演字段为空时也带默认表演指令', () => {
   assert.ok(prompt.includes('手势：按角色肢体结构完成清晰的指向或互动动作'))
 })
 
+test('单格提示词：多参考图说明、景别造型、细节丰富度与质检反馈被拼入', () => {
+  const prompt = buildPanelPrompt({
+    characterPrompt: '豚啵啵',
+    characterRefCount: 3,
+    brief: '角色抱着贝壳站在浪花旁。',
+    shot: '全身侧身，微俯视',
+    staging: '戴潜水镜，旁边一只小海星',
+    feedback: '缺少背鳍和纸尿裤印花',
+    stylePrompt: DEFAULT_STYLE_PROMPT,
+  })
+  assert.ok(prompt.includes('多张角色参考图是同一角色的封面、三视图设定板或表情动作设定板'))
+  assert.ok(prompt.includes('镜头与构图：全身侧身，微俯视'))
+  assert.ok(prompt.includes('角色造型与配角：戴潜水镜，旁边一只小海星'))
+  assert.ok(prompt.includes('角色细节要求：按角色设定逐项画出标志物'))
+  assert.ok(prompt.includes('不要简化成纯色块、无描边剪影'))
+  assert.ok(prompt.includes('上一版角色质检问题：缺少背鳍和纸尿裤印花'))
+  assert.ok(prompt.includes('参考图 4 是复古博物图鉴风格参考'))
+})
+
+test('封面提示词加入风格优先级、多参考图说明与细节要求', () => {
+  const prompt = buildCoverPrompt({
+    characterPrompt: '豚啵啵',
+    characterRefCount: 3,
+    title: '测试',
+    expression: '开心',
+    action: '挥手',
+    gesture: '前肢举起',
+    props: ['贝壳'],
+    composition: '',
+    stylePrompt: DEFAULT_STYLE_PROMPT,
+  })
+  assert.ok(prompt.includes('画风、材质表现和旧纸质感以风格段为准'))
+  assert.ok(prompt.includes('多张角色参考图是同一角色'))
+  assert.ok(prompt.includes('角色细节要求：按角色设定逐项画出标志物'))
+})
+
 test('封面提示词：保留封面要求，同时加入参考图覆盖与肢体适配约束', () => {
   const prompt = buildCoverPrompt({
     characterPrompt: dolphinCard,
@@ -93,4 +129,42 @@ test('封面提示词：保留封面要求，同时加入参考图覆盖与肢�
   assert.ok(prompt.includes('角色参考图只用于角色长相、比例、配色和标志物'))
   assert.ok(prompt.includes('没有手指的角色不要硬画人类手指'))
   assert.ok(prompt.includes('张嘴大笑'))
+})
+
+test('角色自带画风：不附带风格参考图说明，保留羊皮纸双格版式并严格按风格段绘制', () => {
+  const glossy = 'Clean glossy digital cartoon illustration, bright saturated colors.'
+  const panel = buildPanelPrompt({
+    characterPrompt: '豚啵啵',
+    characterRefCount: 3,
+    brief: '角色抱着贝壳站在浪花旁。',
+    shot: '全身侧身',
+    staging: '戴潜水镜',
+    stylePrompt: glossy,
+    styleReference: false,
+  })
+  assert.ok(panel.includes('不使用额外风格参考图'))
+  assert.ok(!panel.includes('是复古博物图鉴风格参考'))
+  assert.ok(!panel.includes('用复古图鉴的墨线淡彩方式重绘'))
+  assert.ok(panel.includes(glossy))
+  assert.ok(panel.includes('只保留做旧羊皮纸底和边框'))
+  assert.ok(panel.includes('背景与边框仍保留做旧羊皮纸底和双线框'))
+  assert.ok(panel.includes('角色参考图只用于角色长相、比例、配色和标志物'))
+
+  const cover = buildCoverPrompt({
+    characterPrompt: '豚啵啵',
+    characterRefCount: 3,
+    title: '测试',
+    expression: '开心',
+    action: '挥手',
+    gesture: '前肢举起',
+    props: ['贝壳'],
+    composition: '',
+    stylePrompt: glossy,
+    styleReference: false,
+  })
+  assert.ok(cover.includes('不使用额外风格参考图'))
+  assert.ok(!cover.includes('是复古博物图鉴风格参考'))
+  assert.ok(cover.includes(glossy))
+  assert.ok(cover.includes('只保留做旧羊皮纸底和边框'))
+  assert.ok(cover.includes('背景仍保留做旧羊皮纸底和双线框'))
 })

@@ -8,7 +8,7 @@ import { type CharacterMode, generationBlankRatios } from './template.ts'
 
 export type RedrawSourceLayout = 'two-panel' | 'single' | 'multi' | 'text' | 'link-text'
 
-export type RedrawCopyOrigin = 'original' | 'split' | 'link-text'
+export type RedrawCopyOrigin = 'original' | 'split' | 'link-text' | 'question'
 
 export interface RedrawCopyItem {
   index: number
@@ -52,7 +52,9 @@ export function normalizeCopyItems(value: unknown): RedrawCopyItem[] {
       ? (rawLayout as RedrawSourceLayout)
       : 'two-panel'
     const origin: RedrawCopyOrigin =
-      record.origin === 'split' || record.origin === 'link-text' ? record.origin : 'original'
+      record.origin === 'split' || record.origin === 'link-text' || record.origin === 'question'
+        ? record.origin
+        : 'original'
     items.push({
       index,
       top: typeof record.top === 'string' ? record.top : '',
@@ -96,11 +98,20 @@ export interface RedrawGenerationSnapshots {
   publishBasedOn?: { copy: string; brief: string }
 }
 
+export interface RedrawStyleOverride {
+  /** 角色卡自带的画风提示词，覆盖工作流默认 stylePrompt */
+  prompt: string
+  /** 是否继续附带工作流的风格参考图 */
+  useStyleReference: boolean
+}
+
 export interface RedrawDraft {
   draftId: string
   historyId: string
   url: string
   urlInput: string
+  /** 提问起稿的用户输入；链接来源任务为空字符串 */
+  question: string
   source: LinkSource | null
   copy: RedrawCopyItem[]
   briefs: PanelBriefItem[]
@@ -113,11 +124,15 @@ export interface RedrawDraft {
   characterLabel: string
   characterTextGenerated: boolean
   stylePrompt: string
+  /** 角色自带画风覆盖；null 或缺省时使用工作流默认 stylePrompt */
+  styleOverride?: RedrawStyleOverride | null
   credit: { originalAuthor: string; originalUrl: string; note: string }
   manualQa: RedrawManualQa
   publish: PublishPlan | null
   warnings: string[]
   generation?: RedrawGenerationSnapshots
+  /** 角色质检失败后按图片记录的补充要求，重生成时拼进提示词 */
+  characterQaFeedback?: Record<number, string>
   updatedAt: string
 }
 
@@ -127,6 +142,7 @@ export function createDefaultDraft(): RedrawDraft {
     historyId: '',
     url: '',
     urlInput: '',
+    question: '',
     source: null,
     copy: [],
     briefs: [],
@@ -139,11 +155,13 @@ export function createDefaultDraft(): RedrawDraft {
     characterLabel: '',
     characterTextGenerated: false,
     stylePrompt: DEFAULT_STYLE_PROMPT,
+    styleOverride: null,
     credit: { originalAuthor: '', originalUrl: '', note: '' },
     manualQa: { copy: false, character: false, leak: false, visual: false, publish: false },
     publish: null,
     warnings: [],
     generation: { panels: {} },
+    characterQaFeedback: {},
     updatedAt: new Date().toISOString(),
   }
 }
@@ -223,6 +241,26 @@ export function isLegacyTextDraft(raw: unknown): boolean {
   return value !== null && value !== undefined
 }
 
+function normalizeStyleOverride(value: unknown): RedrawStyleOverride | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  const prompt = typeof record.prompt === 'string' ? record.prompt.trim() : ''
+  if (!prompt) return null
+  return { prompt, useStyleReference: record.useStyleReference === true }
+}
+
+function normalizeQaFeedback(value: unknown): Record<number, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const result: Record<number, string> = {}
+  for (const [rawKey, rawValue] of Object.entries(value as Record<string, unknown>)) {
+    const key = Number(rawKey)
+    if (!Number.isInteger(key) || typeof rawValue !== 'string') continue
+    const text = rawValue.trim()
+    if (text) result[key] = text
+  }
+  return result
+}
+
 export function normalizeDraft(raw: unknown): RedrawDraft {
   const base = createDefaultDraft()
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base
@@ -236,6 +274,7 @@ export function normalizeDraft(raw: unknown): RedrawDraft {
     historyId: typeof record.historyId === 'string' ? record.historyId : '',
     url,
     urlInput: typeof record.urlInput === 'string' ? record.urlInput : url,
+    question: typeof record.question === 'string' ? record.question.trim() : '',
     source: record.source && typeof record.source === 'object' && !Array.isArray(record.source) ? record.source : null,
     copy: normalizeCopyItems(record.copy),
     briefs: normalizeBriefs(record.briefs),
@@ -249,7 +288,9 @@ export function normalizeDraft(raw: unknown): RedrawDraft {
         : null,
     stylePrompt:
       typeof record.stylePrompt === 'string' && record.stylePrompt.trim() ? record.stylePrompt : base.stylePrompt,
+    styleOverride: normalizeStyleOverride(record.styleOverride),
     generation: normalizeGeneration(record.generation),
+    characterQaFeedback: normalizeQaFeedback(record.characterQaFeedback),
   }
 }
 
@@ -262,6 +303,14 @@ export function characterPromptOf(draft: RedrawDraft): string {
       description: draft.characterDescription,
     })
   )
+}
+
+export function stylePromptOf(draft: RedrawDraft): string {
+  return draft.styleOverride?.prompt || draft.stylePrompt
+}
+
+export function styleReferenceEnabled(draft: RedrawDraft): boolean {
+  return draft.styleOverride ? draft.styleOverride.useStyleReference : true
 }
 
 export function ensurePublishPlan(draft: RedrawDraft): PublishPlan {
@@ -295,7 +344,11 @@ export function promptForPanel(
     expression: briefItem?.expression,
     action: briefItem?.action,
     gesture: briefItem?.gesture,
-    stylePrompt: draft.stylePrompt,
+    shot: briefItem?.shot,
+    staging: briefItem?.staging,
+    feedback: draft.characterQaFeedback?.[copy.index],
+    stylePrompt: stylePromptOf(draft),
+    styleReference: styleReferenceEnabled(draft),
     topBlankRatio: ratios.topBlankRatio,
     illustrationTopRatio: ratios.illustrationTopRatio,
   })
@@ -312,7 +365,8 @@ export function promptForCover(draft: RedrawDraft, characterRefCount: number, co
     gesture: cover.gesture,
     props: cover.props,
     composition: cover.composition,
-    stylePrompt: draft.stylePrompt,
+    stylePrompt: stylePromptOf(draft),
+    styleReference: styleReferenceEnabled(draft),
   })
 }
 
