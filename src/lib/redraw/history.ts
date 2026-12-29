@@ -1,5 +1,6 @@
 /** 双格重绘历史记录：任务级完整快照（草稿 JSON + 图片所属 draftId）与列表摘要。 */
 
+import { linkProjectKey } from '../link/project-key.ts'
 import type { LinkSource } from '../link/types.ts'
 import { isLegacyTextDraft, normalizeDraft, type RedrawDraft } from './draft.ts'
 
@@ -15,7 +16,7 @@ export type RedrawHistoryAction =
 
 export const HISTORY_ACTION_LABELS: Record<RedrawHistoryAction, string> = {
   created: '新建工作流',
-  question: '提问起稿',
+  question: '一句话起稿',
   parsed: '解析完成',
   generated: '生成完成',
   cover: '封面已生成',
@@ -38,6 +39,8 @@ export interface RedrawHistorySummary {
   inputType: 'link' | 'question' | ''
   url: string
   contentId: string
+  /** 同链接去重键：platform+contentId > platform+resolvedUrl > platform+url */
+  linkKey?: string
   totalImages: number
   generatedImages: number
   composedImages: number
@@ -94,6 +97,91 @@ export function historyTitleOf(draft: RedrawDraft): string {
   return first?.top.trim() || first?.bottom.trim() || '未命名工作流'
 }
 
+/** 同链接历史记录匹配键；无 source 的提问/文章记录返回空字符串，不参与去重。 */
+export function historyLinkKeyOf(draft: Pick<RedrawDraft, 'url' | 'source'>): string {
+  const source = draft.source
+  if (!source?.platform) return ''
+  return linkProjectKey({
+    platform: source.platform,
+    contentId: source.contentId,
+    resolvedUrl: source.resolvedUrl,
+    url: source.url || draft.url || '',
+  })
+}
+
+export function historyRecordDraftId(record: Pick<RedrawHistoryRecord, 'imageDraftId' | 'draft'>): string {
+  return record.imageDraftId || record.draft.draftId || ''
+}
+
+export interface HistoryDedupePlan {
+  keepIds: string[]
+  removeIds: string[]
+  removeDraftIds: string[]
+}
+
+function historyCompleteness(record: RedrawHistoryRecord): number {
+  return (
+    record.summary.composedImages * 100 +
+    record.summary.generatedImages * 10 +
+    (record.summary.coverGenerated ? 5 : 0) +
+    (record.summary.hasPublish ? 2 : 0)
+  )
+}
+
+/** 按链接分组：当前工作区记录优先保留，否则保留最近更新（同时间保留内容更完整）的一条。 */
+export function planRedrawHistoryDedupe(
+  records: RedrawHistoryRecord[],
+  options: { preferId?: string } = {},
+): HistoryDedupePlan {
+  const groups = new Map<string, RedrawHistoryRecord[]>()
+  const keep = new Set<string>()
+  for (const record of records) {
+    const key = historyLinkKeyOf(record.draft)
+    if (!key) {
+      keep.add(record.id)
+      continue
+    }
+    const group = groups.get(key) ?? []
+    group.push(record)
+    groups.set(key, group)
+  }
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      keep.add(group[0]?.id ?? '')
+      continue
+    }
+    const preferred = options.preferId ? group.find((item) => item.id === options.preferId) : undefined
+    const winner =
+      preferred ??
+      [...group].sort(
+        (a, b) =>
+          b.updatedAt - a.updatedAt || historyCompleteness(b) - historyCompleteness(a) || b.createdAt - a.createdAt,
+      )[0]
+    if (winner) keep.add(winner.id)
+  }
+  const removeIds: string[] = []
+  const keepDraftIds = new Set<string>()
+  for (const record of records) {
+    const id = record.id
+    if (keep.has(id)) {
+      const draftId = historyRecordDraftId(record)
+      if (draftId) keepDraftIds.add(draftId)
+    }
+  }
+  const removeDraftIds = new Set<string>()
+  for (const record of records) {
+    if (keep.has(record.id)) continue
+    removeIds.push(record.id)
+    const draftId = historyRecordDraftId(record)
+    if (draftId && !keepDraftIds.has(draftId)) removeDraftIds.add(draftId)
+  }
+  return {
+    keepIds: records.filter((record) => keep.has(record.id)).map((record) => record.id),
+    removeIds,
+    removeDraftIds: [...removeDraftIds],
+  }
+}
+
 export function createHistoryIdentity(): { historyId: string; draftId: string } {
   const raw =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -113,6 +201,7 @@ export function buildHistorySummary(input: HistorySummaryInput): RedrawHistorySu
     inputType: draft.source ? 'link' : draft.question?.trim() ? 'question' : '',
     url: draft.source?.url || draft.url || '',
     contentId: draft.source?.contentId ?? '',
+    linkKey: historyLinkKeyOf(draft),
     totalImages: draft.copy.length,
     generatedImages: Math.max(0, Math.min(draft.copy.length, Math.round(counts.generatedImages))),
     composedImages: Math.max(0, Math.min(draft.copy.length, Math.round(counts.composedImages))),
@@ -178,6 +267,7 @@ function sanitizeSummary(
         : base.inputType,
     url: readString(record.url, base.url),
     contentId: readString(record.contentId, base.contentId),
+    linkKey: base.linkKey || readString(record.linkKey),
     totalImages: Math.max(0, readNumber(record.totalImages, base.totalImages)),
     generatedImages: Math.max(0, readNumber(record.generatedImages, 0)),
     composedImages: Math.max(0, readNumber(record.composedImages, 0)),

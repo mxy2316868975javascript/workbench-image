@@ -1,16 +1,18 @@
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import { cn } from '@/lib/cn'
-import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
+import { isEndpointConfigured } from '@/lib/endpoints'
 import { APP_VERSION } from '@/lib/env'
 import { describeActivity } from '@/lib/model-activity'
 import { useActivityStore } from '@/store/activityStore'
+import { useEndpoints } from '@/store/endpointStore'
 import { TONE_DOT } from './ActivityPanel'
 
 export function StatusBar() {
   const { pathname } = useLocation()
-  const imageOk = isEndpointConfigured(ENDPOINTS.image)
-  const textOk = isEndpointConfigured(ENDPOINTS.text)
+  const endpoints = useEndpoints()
+  const imageOk = isEndpointConfigured(endpoints.image)
+  const textOk = isEndpointConfigured(endpoints.text)
   const open = useActivityStore((state) => state.open)
   const toggle = useActivityStore((state) => state.toggle)
   const entries = useActivityStore((state) => state.entries)
@@ -40,15 +42,15 @@ export function StatusBar() {
       </button>
 
       <div className="flex shrink-0 items-center gap-3">
-        <span className="flex items-center gap-1.5" title={ENDPOINTS.image.baseUrl || '图片端点未配置'}>
+        <span className="flex items-center gap-1.5" title={endpoints.image.baseUrl || '图片端点未配置'}>
           <span className={cn('h-1.5 w-1.5 rounded-full', imageOk ? 'bg-success' : 'bg-warn')} />
-          <span className="max-w-36 truncate text-ink-2">{ENDPOINTS.image.model || '图片模型未配'}</span>
+          <span className="max-w-36 truncate text-ink-2">{endpoints.image.model || '图片模型未配'}</span>
         </span>
 
         {!showImageOnly ? (
-          <span className="hidden items-center gap-1.5 sm:flex" title={ENDPOINTS.text.baseUrl || '文本端点未配置'}>
+          <span className="hidden items-center gap-1.5 sm:flex" title={endpoints.text.baseUrl || '文本端点未配置'}>
             <span className={cn('h-1.5 w-1.5 rounded-full', textOk ? 'bg-success' : 'bg-warn')} />
-            <span className="max-w-36 truncate text-ink-2">{ENDPOINTS.text.model || '文本模型未配'}</span>
+            <span className="max-w-36 truncate text-ink-2">{endpoints.text.model || '文本模型未配'}</span>
           </span>
         ) : null}
 

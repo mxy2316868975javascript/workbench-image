@@ -7,6 +7,7 @@ globalThis.__WORKBENCH_ENDPOINTS__ = {
 }
 
 const {
+  buildCoverPlanJson,
   buildPlatformEntries,
   buildPlatformsJson,
   buildPlatformsMarkdown,
@@ -59,7 +60,7 @@ test('兜底发布文案满足各平台上限与标签数量', () => {
     assert.ok(item.titles.length >= 3 && item.titles.length <= 5, spec.id)
     assert.ok(item.primaryTitle.length > 0 && item.primaryTitle.length <= spec.titleMax, spec.id)
     assert.ok(item.body.length > 0 && item.body.length <= spec.bodyMax, spec.id)
-    assert.ok(item.tags.length >= spec.tagMin && item.tags.length <= spec.tagMax, spec.id)
+    assert.equal(item.tags.length, 3, spec.id)
     assert.ok(
       item.tags.every((tag) => tag.startsWith('#') && !/\s/.test(tag)),
       spec.id,
@@ -125,21 +126,21 @@ test('平台文案归一化：标题截断、分数收敛、标签去重补齐�
   assert.equal(item.titles[3].type, '共鸣')
   assert.equal(item.primaryTitle.length, 20)
   assert.equal(item.body.length, 300)
-  assert.equal(item.tags.length, 12)
+  assert.equal(item.tags.length, 3)
   assert.ok(item.tags.every((tag) => tag.startsWith('#') && !tag.includes(' ')))
   assert.equal(new Set(item.tags).size, item.tags.length)
 })
 
 test('平台文案归一化：标签不足补到下限，空对象走兜底', () => {
   const sparse = fakeXhs({ tags: ['#心理学'], body: '', primaryTitle: '' })
-  assert.equal(sparse.tags.length, 10)
-  assert.equal(sparse.tagItems?.length, 10)
+  assert.equal(sparse.tags.length, 3)
+  assert.equal(sparse.tagItems?.length, 3)
   assert.ok(sparse.body.length > 0)
   assert.equal(sparse.primaryTitle, sparse.titles[0].text)
   const empty = normalizePlatformCopy(null, platformSpec('instagram'), copy, source)
   assert.equal(empty.platform, 'instagram')
   assert.equal(empty.language, 'en')
-  assert.ok(empty.tags.length >= 8 && empty.tags.length <= 15)
+  assert.equal(empty.tags.length, 3)
   assert.ok(empty.titles.length >= 3)
   assert.ok(empty.tagItems?.every((item) => /^#[a-z0-9_]+$/.test(item.tag)))
 })
@@ -162,7 +163,7 @@ test('平台文案归一化：对象标签保留分层/理由/原笔记，系列
     source,
     '#心理学上有一个真相',
   )
-  assert.ok(item.tagItems?.length && item.tagItems.length >= 10)
+  assert.equal(item.tagItems?.length, 3)
   assert.equal(item.tagItems?.[item.tagItems.length - 1].tag, '#心理学上有一个真相')
   assert.equal(item.tagItems?.[item.tagItems.length - 1].tier, 'series')
   const core = item.tagItems?.find((tag) => tag.tag === '#心理学')
@@ -175,11 +176,10 @@ test('平台文案归一化：对象标签保留分层/理由/原笔记，系列
   assert.equal(item.tags.includes('#模型系列'), false)
 })
 
-test('封面方案归一化：标题限 12 字，缺项兜底', () => {
+test('封面方案归一化：保留完整标题，缺项兜底', () => {
   const cover = normalizeCoverPlan(
     {
       title: '「真正让人内耗的从来不是做事本身」',
-      subtitle: '别再逼自己了',
       expression: '委屈',
       action: '抱膝坐在书堆旁',
       gesture: '指向标题',
@@ -189,13 +189,61 @@ test('封面方案归一化：标题限 12 字，缺项兜底', () => {
     },
     copy,
   )
-  assert.equal(cover.title.length, 12)
-  assert.equal(cover.subtitle, '别再逼自己了')
+  assert.equal(cover.title, '「真正让人内耗的从来不是做事本身」')
+  assert.equal('subtitle' in cover, false)
   assert.deepEqual(cover.props, ['沙漏', '指南针'])
+  assert.ok(cover.scene && cover.lighting && cover.layers && cover.staging)
   const fallback = fallbackCoverPlan(copy)
   assert.equal(fallback.title, '心理学上有一个真相')
   assert.ok(fallback.expression && fallback.action && fallback.gesture && fallback.ctrReason)
+  assert.deepEqual(fallback.props, [])
+  assert.ok(fallback.scene && fallback.lighting && fallback.layers && fallback.staging)
   assert.equal(normalizeCoverPlan({ title: '' }, copy).title, '心理学上有一个真相')
+})
+
+test('封面标题支持长问题且锁定标题优先、原样保留', () => {
+  const longTitle = '盘点那些一年一度的网红美食，你吃过几个？'
+  const normalized = normalizeCoverPlan({ title: longTitle }, copy)
+  assert.equal(normalized.title, longTitle)
+  const locked = normalizeCoverPlan({ title: '模型改写标题' }, copy, longTitle)
+  assert.equal(locked.title, longTitle)
+  const fallback = fallbackCoverPlan(copy, undefined, longTitle)
+  assert.equal(fallback.title, longTitle)
+  const publishFallback = fallbackPublishPlan(copy, source, undefined, undefined, longTitle)
+  assert.equal(publishFallback.cover.title, longTitle)
+})
+
+test('封面方案归一化保留场景/光影/层次/造型并接入系列规划', async () => {
+  const { fallbackSeriesPlan } = await import('./series-plan.ts')
+  const plan = fallbackSeriesPlan(copy)
+  const cover = normalizeCoverPlan(
+    {
+      title: '标题',
+      scene: '  旧木窗边的小书桌  ',
+      lighting: ' 左侧暖黄侧光 ',
+      layers: ' 前景桌沿遮挡，中景角色，背景窗棂 ',
+      staging: ' 围巾沾着水珠 ',
+    },
+    copy,
+  )
+  assert.equal(cover.scene, '旧木窗边的小书桌')
+  assert.equal(cover.lighting, '左侧暖黄侧光')
+  assert.equal(cover.layers, '前景桌沿遮挡，中景角色，背景窗棂')
+  assert.equal(cover.staging, '围巾沾着水珠')
+
+  const fromPlan = fallbackCoverPlan(copy, plan)
+  assert.ok(fromPlan.scene)
+  assert.ok(fromPlan.lighting)
+  assert.ok(fromPlan.staging)
+  assert.equal(fromPlan.emotionBeat, plan.cards[0].beatTop)
+})
+
+test('旧封面方案携带 subtitle 时归一化与封面 JSON 均彻底移除', () => {
+  const cover = normalizeCoverPlan({ title: '旧封面', subtitle: '旧副标题', expression: '平静' }, copy)
+  assert.equal('subtitle' in cover, false)
+  assert.equal(cover.title, '旧封面')
+  assert.equal(buildCoverPlanJson(cover).includes('subtitle'), false)
+  assert.equal(buildCoverPlanJson(cover).includes('旧副标题'), false)
 })
 
 test('发布产物：Markdown / JSON / 每平台文件 / 复制文本', () => {
@@ -211,6 +259,8 @@ test('发布产物：Markdown / JSON / 每平台文件 / 复制文本', () => {
   }
   const markdown = buildPlatformsMarkdown(plan)
   assert.ok(markdown.includes('## 封面方案'))
+  assert.ok(!markdown.includes('封面副标题'))
+  assert.ok(!markdown.includes('subtitle'))
   assert.ok(markdown.includes('## 小红书（xhs · 中文）'))
   assert.ok(markdown.includes('## Instagram（instagram · 英文）'))
   assert.ok(markdown.includes('### 标题候选'))
@@ -220,9 +270,10 @@ test('发布产物：Markdown / JSON / 每平台文件 / 复制文本', () => {
   const json = JSON.parse(buildPlatformsJson(plan))
   assert.equal(json.format, 'workbench-redraw-publish')
   assert.equal(json.version, 2)
+  assert.equal('subtitle' in json.cover, false)
   assert.deepEqual(json.seriesTags, seriesTag)
   assert.equal(Object.keys(json.platforms).length, 9)
-  assert.ok(json.platforms.xhs.tagItems.length >= 10)
+  assert.equal(json.platforms.xhs.tagItems.length, 3)
   assert.equal(json.platforms.xhs.tagItems[json.platforms.xhs.tagItems.length - 1].tier, 'series')
   const entries = buildPlatformEntries(plan)
   assert.equal(entries.length, 27)
@@ -256,7 +307,7 @@ test('未配置文本模型时 optimizePlatformTags 走本地分层兜底且不�
   assert.ok(single.warnings.some((warning) => warning.includes('未配置文本模型')))
   assert.equal(single.platforms.xhs, undefined)
   assert.ok(single.platforms.tiktok?.tagItems.length)
-  assert.ok(single.platforms.tiktok.tags.length >= 3 && single.platforms.tiktok.tags.length <= 5)
+  assert.equal(single.platforms.tiktok.tags.length, 3)
   assert.deepEqual(single.seriesTags, { en: '#psychologytruths' })
 
   const all = await optimizePlatformTags({ copy, briefs: [], source, publish: plan })
@@ -265,7 +316,7 @@ test('未配置文本模型时 optimizePlatformTags 走本地分层兜底且不�
   for (const spec of PUBLISH_PLATFORMS) {
     const item = all.platforms[spec.id]
     assert.ok(item, spec.id)
-    assert.ok(item.tags.length >= spec.tagMin && item.tags.length <= spec.tagMax, spec.id)
+    assert.equal(item.tags.length, 3, spec.id)
     assert.equal(item.tagItems.length, item.tags.length, spec.id)
     assert.equal(item.tagItems[item.tagItems.length - 1].tier, 'series', spec.id)
   }
@@ -292,4 +343,28 @@ test('正文超长时在句末或词边界截断，不硬切单词', () => {
   )
   assert.ok(zh.body.length <= 300)
   assert.ok(zh.body.endsWith('。') || zh.body.endsWith('…'))
+})
+
+test('封面方案新字段：保留情绪/前景/人物变化/配角并接入系列首卡', async () => {
+  const { fallbackSeriesPlan } = await import('./series-plan.ts')
+  const cover = normalizeCoverPlan(
+    {
+      title: '封面',
+      emotionBeat: '发现宝藏的惊喜',
+      foreground: '左下角托盘边缘虚化',
+      characterChange: '戴厨师帽、系围裙',
+      companion: '小水滴精灵（帮手）：举着奶贝',
+    },
+    copy,
+  )
+  assert.equal(cover.emotionBeat, '发现宝藏的惊喜')
+  assert.equal(cover.foreground, '左下角托盘边缘虚化')
+  assert.equal(cover.characterChange, '戴厨师帽、系围裙')
+  assert.equal(cover.companion, '小水滴精灵（帮手）：举着奶贝')
+  const plan = fallbackSeriesPlan(copy)
+  const fallback = fallbackCoverPlan(copy, plan)
+  assert.equal(fallback.emotionBeat, plan.cards[0].beatTop)
+  assert.ok(fallback.foreground)
+  assert.ok(fallback.characterChange)
+  assert.equal(fallback.companion, plan.cards[0].companion)
 })

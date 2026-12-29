@@ -109,13 +109,14 @@ export async function classifyCoverMode(input: {
   ]
   try {
     const result = await chatJson(
-      { baseUrl: ENDPOINTS.text.baseUrl },
+      { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
       {
         model: ENDPOINTS.text.model,
         messages,
         temperature: 0.1,
         maxTokens: 800,
         stream: true,
+        extra: { thinking: { type: 'disabled' } },
       },
       {
         baseMaxTokens: 800,

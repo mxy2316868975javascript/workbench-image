@@ -1,6 +1,7 @@
 /** 用视觉模型读取穿戴甲设计图，提取可编辑的款式规格和标题建议。 */
 
 import { AppError } from '../errors.ts'
+import { resizeDataUrl } from '../image-data.ts'
 import type { ChatContentPart } from '../openai'
 import { extractJson } from '../openai/extract-json.ts'
 import { syncNailPlans } from './plan.ts'
@@ -171,6 +172,7 @@ export async function analyzeNailDesign(input: {
   if (images.length === 0) {
     throw new AppError({ kind: 'validation', message: '请先上传至少一张设计图' })
   }
+  const resizedImages = await Promise.all(images.map((url) => resizeDataUrl(url, 1280, 0.85)))
   const { chatJson } = await import('../openai/json.ts')
   const content: ChatContentPart[] = [
     {
@@ -180,14 +182,14 @@ export async function analyzeNailDesign(input: {
         'Analyze the press-on nail design images below and output the requested JSON in English.',
       ].join('\n'),
     },
-    ...images.map((url) => ({
+    ...resizedImages.map((url) => ({
       type: 'image_url' as const,
       image_url: { url, detail: 'high' as const },
     })),
   ]
 
   const result = await chatJson(
-    { baseUrl: ENDPOINTS.text.baseUrl },
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     {
       model: ENDPOINTS.text.model,
       messages: [

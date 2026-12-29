@@ -1,4 +1,15 @@
-import { Activity, BookUser, Home, Info, Link2, type LucideIcon, Sparkles, Workflow } from 'lucide-react'
+import {
+  Activity,
+  BookUser,
+  Home,
+  Info,
+  Link2,
+  type LucideIcon,
+  Palette,
+  Settings,
+  Sparkles,
+  Workflow,
+} from 'lucide-react'
 import { Link, NavLink } from 'react-router-dom'
 import { cn } from '@/lib/cn'
 import { APP_NAME } from '@/lib/env'
@@ -10,6 +21,7 @@ const NAV_ITEMS = [
   { to: '/', label: '工作台', icon: Home, end: true },
   { to: '/links', label: '链接拆解', icon: Link2, end: true },
   { to: '/nails', label: '美甲', icon: Sparkles, end: true },
+  { to: '/styles', label: '风格生图', icon: Palette, end: true },
   { to: '/characters', label: '角色卡', icon: BookUser, end: false },
   { to: '/workflow', label: '工作流', icon: Workflow, end: true },
 ] as const
@@ -125,6 +137,17 @@ export function AppRail() {
             <RailIcon icon={Info} />
             <span className="tracking-[0.02em]">关于</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => openDialog('settings')}
+            title="设置"
+            aria-label="设置"
+            className={cn('cursor-pointer', railItemClass(false))}
+          >
+            <RailIcon icon={Settings} />
+            <span className="tracking-[0.02em]">设置</span>
+          </button>
         </div>
       </aside>
 
@@ -160,6 +183,15 @@ export function AppRail() {
           className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-subtle/55 hover:text-ink-2"
         >
           <Info className="h-4 w-4" strokeWidth={1.8} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openDialog('settings')}
+          aria-label="设置"
+          className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-subtle/55 hover:text-ink-2"
+        >
+          <Settings className="h-4 w-4" strokeWidth={1.8} />
         </button>
       </header>
     </>

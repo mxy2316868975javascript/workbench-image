@@ -13,6 +13,7 @@ import {
   REDRAW_PANEL,
   REDRAW_PANEL_POSITIONS,
   REDRAW_TITLE,
+  REDRAW_TITLE_SAFETY,
 } from './template.ts'
 
 export interface RedrawPackageCopyItem {
@@ -31,7 +32,7 @@ export interface RedrawPackageData {
   title: string
   exportedAt: string
   source: LinkSource | null
-  /** 提问起稿的用户输入；链接来源任务为空 */
+  /** 一句话起稿的用户输入；链接来源任务为空 */
   question?: string
   copy: RedrawPackageCopyItem[]
   briefs: PanelBriefItem[]
@@ -110,19 +111,20 @@ export function buildLayoutSpecJson(): string {
         maxWidth: REDRAW_TITLE.maxWidth,
         glyphHeight: REDRAW_TITLE.glyphHeight,
         wrapPolicy: '固定字号换行，不缩字',
+        verticalAlign: 'fixed-top-offset-overlay',
+        overlayHalo: true,
       },
+      titleSafety: { minTopGap: REDRAW_TITLE_SAFETY.minTopGap },
       generation: {
         model: 'gpt-image-2.6',
         size: REDRAW_GENERATION.size,
-        topBlankRatioSingleLine: REDRAW_GENERATION.shortTopBlankRatio,
-        topBlankRatioTwoLines: REDRAW_GENERATION.longTopBlankRatio,
+        layout: 'full-bleed-overlay',
         maxReferenceImages: REDRAW_GENERATION.maxReferenceImages,
         maxSourceImages: REDRAW_GENERATION.maxSourceImages,
       },
       cover: {
         panel: REDRAW_COVER.panel,
         title: REDRAW_COVER.title,
-        subtitle: REDRAW_COVER.subtitle,
         generation: REDRAW_COVER.generation,
       },
     },
@@ -148,8 +150,8 @@ export function buildSourceAnalysisMarkdown(data: RedrawPackageData): string {
     lines.push(`- 标签：${source.tags.length > 0 ? source.tags.join('、') : '—'}`)
     lines.push(`- 正文：${source.caption || '—'}`)
   } else if (data.question?.trim()) {
-    lines.push('- 来源：提问起稿')
-    lines.push(`- 提问：${data.question.trim()}`)
+    lines.push('- 来源：一句话起稿')
+    lines.push(`- 输入：${data.question.trim()}`)
   } else {
     lines.push('- 未解析到链接信息')
   }
@@ -214,7 +216,9 @@ export function buildCopyMarkdown(data: RedrawPackageData): string {
   lines.push(`- 字体：${REDRAW_TITLE.fontFamily}`)
   lines.push(`- 字号：${REDRAW_TITLE.fontSize}px，固定不缩放`)
   lines.push(`- 标题颜色：${REDRAW_TITLE.color}`)
-  lines.push(`- 标题顶距：${REDRAW_TITLE.topOffset}px`)
+  lines.push(
+    `- 标题布局：直接叠在满版插画顶部，顶端固定偏移、左右按墨迹居中（单行/多行统一固定基线），带浅色细描边/柔光`,
+  )
   lines.push('')
   return lines.join('\n')
 }
@@ -275,8 +279,15 @@ export function buildQaReportMarkdown(data: RedrawPackageData): string {
   lines.push('## 判定标准')
   lines.push('')
   lines.push('- 边框：左右 x=30–33 / 1051–1054；上格 y=19–22 / 683–686；下格 y=719–722 / 1383–1386，允许 ±3px。')
-  lines.push('- 标题：顶端距格顶 39px（允许 ±5px）；单行字高约 63px、两行约 143px（允许 ±8px）。')
-  lines.push('- 封面：单格 (30,19) 1025×1367；边框 y=19–22 / 1382–1385；标题 88px，顶端距格顶 60px。')
+  lines.push(
+    `- 标题：吸管体 ${REDRAW_TITLE.fontSize}px（字重 ${REDRAW_TITLE.fontWeight}）直接叠在满版插画上，顶端固定距格顶 ${REDRAW_TITLE.topOffset}px、左右按墨迹居中；单行字高约 ${REDRAW_TITLE.glyphHeight}px、两行约 ${REDRAW_TITLE.glyphHeight + REDRAW_TITLE.lineHeight}px（允许 ±14px）；标题带浅色细描边/柔光，不绘制标题框或色块底带；插画铺满整个单格，轻微比例差时居中裁掉边缘少量背景，偏差过大时完整 contain 并告警。`,
+  )
+  lines.push(
+    `- 封面：单格 (30,19) 1025×1367；边框 y=19–22 / 1382–1385；吸管体标题 ${REDRAW_COVER.title.fontSize}px，顶端距格顶 ${REDRAW_COVER.title.topOffset}px，直接叠在满版插画上。`,
+  )
+  lines.push(
+    '- 标题安全区：标题直接叠加在插画上，不再预留独立标题带；按实际墨迹位置、字高与字体加载状态校验，插画未铺满单格或检测置信度不足会记为异常。',
+  )
   lines.push('')
   return lines.join('\n')
 }

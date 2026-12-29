@@ -2,6 +2,7 @@ import '@xyflow/react/style.css'
 import { Eye, History, Link2, Play, Plus, RefreshCw, RotateCcw, Square } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { SettingsButton } from '@/app/layout/SettingsButton'
 import { Badge, Button, Input, PageHeader, Spinner } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import { resolveLinkProjectTarget } from '@/lib/link/project-key'
@@ -265,6 +266,7 @@ export function LinksPage() {
             >
               <Plus className="h-3.5 w-3.5" />
             </Button>
+            <SettingsButton size="sm" className="h-7 w-7" />
           </>
         }
       >

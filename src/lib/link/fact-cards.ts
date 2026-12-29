@@ -994,7 +994,7 @@ ${examplePages}`
   ].join('\n')
   const outputBudget = Math.min(16_000, Math.max(4_000, candidates.length * 240))
   const result = await chatJson(
-    { baseUrl: ENDPOINTS.text.baseUrl },
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     {
       model: ENDPOINTS.text.model,
       messages: [
@@ -1004,6 +1004,7 @@ ${examplePages}`
       temperature: 0.3,
       maxTokens: outputBudget,
       stream: true,
+      extra: { thinking: { type: 'disabled' } },
     },
     {
       baseMaxTokens: outputBudget,

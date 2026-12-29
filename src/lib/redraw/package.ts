@@ -207,7 +207,6 @@ export async function composeHistoryAssets(
         parchmentSrc: REDRAW_ASSETS.parchment,
         panelSrc: coverPanel,
         title: publish.cover.title,
-        subtitle: publish.cover.subtitle,
       })
       cover = { composed: result.dataUrl, qa: result.qa }
     } catch (error) {

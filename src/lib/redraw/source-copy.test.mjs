@@ -13,6 +13,7 @@ const {
   clipCopyText,
   extractTwoPanelPair,
   fallbackPairsForAnalysis,
+  normalizeCopyText,
   parseConvertedPairsJson,
   remapCopyIndexRecord,
   remapCopySlotRecord,
@@ -300,4 +301,25 @@ test('remapCopySlotRecord 与 remapCopyIndexRecord 按新旧索引平移', () =>
   assert.deepEqual(slots, { 6: '旧2上', 7: '旧2下' })
   const indexes = remapCopyIndexRecord({ 0: 'a', 2: 'b' }, map)
   assert.deepEqual(indexes, { 3: 'b' })
+})
+
+test('OCR 分块与文案归一化：中文/数字/标点之间不插入多余空格', () => {
+  const pair = extractTwoPanelPair(
+    analysis(0, 'two-panel', [
+      { order: 0, role: 'top', text: '1、 鲍师傅，' },
+      { order: 1, role: 'top', text: '点芋泥奶贝' },
+      { order: 2, role: 'bottom', text: '2025年' },
+      { order: 3, role: 'bottom', text: '10个必吃' },
+    ]),
+  )
+  assert.equal(normalizeCopyText(pair?.top ?? ''), '1、鲍师傅，点芋泥奶贝')
+  assert.equal(normalizeCopyText(pair?.bottom ?? ''), '2025年10个必吃')
+  assert.equal(normalizeCopyText('2025年 ：手机  推荐'), '2025年：手机 推荐')
+  assert.equal(normalizeCopyText('GPT Image  2026'), 'GPT Image 2026')
+})
+
+test('来源文案清理重复品牌/编号，保留正常编号与句子', () => {
+  assert.equal(normalizeCopyText('Holiland 5、好利来，点冰山熔岩'), '5、好利来，点冰山熔岩')
+  assert.equal(normalizeCopyText('幸福西饼6、幸福西饼，点榴莲千层'), '6、幸福西饼，点榴莲千层')
+  assert.equal(normalizeCopyText('1、鲍师傅，点芋泥奶贝'), '1、鲍师傅，点芋泥奶贝')
 })

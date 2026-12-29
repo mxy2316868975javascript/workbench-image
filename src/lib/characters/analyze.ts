@@ -1,4 +1,5 @@
 import { AppError, messageOf } from '../errors'
+import { resizeDataUrl } from '../image-data'
 import { type ChatContentPart, type ChatMessage, chatText, type OpenAIEndpoint } from '../openai'
 import type { XhsNote } from '../xhs'
 import { type CharacterImport, parseCharacterImport } from './import'
@@ -59,7 +60,7 @@ export interface AnalyzeNoteOptions {
 /** 把笔记正文和配图交给文本模型，产出可导入的角色卡 JSON。 */
 export async function analyzeNote(note: XhsNote, options: AnalyzeNoteOptions): Promise<CharacterImport> {
   if (!options.model.trim()) {
-    throw new AppError({ kind: 'validation', message: '请先在 .env 配置 VITE_TEXT_MODEL' })
+    throw new AppError({ kind: 'validation', message: '请先在「设置」或 .env 配置文本模型' })
   }
 
   const noteText = [
@@ -70,7 +71,8 @@ export async function analyzeNote(note: XhsNote, options: AnalyzeNoteOptions): P
   ].join('\n')
 
   const content: ChatContentPart[] = [{ type: 'text', text: `请分析这条笔记，输出角色卡 JSON。\n\n${noteText}` }]
-  for (const image of note.images.slice(0, 4)) {
+  const images = await Promise.all(note.images.slice(0, 4).map((image) => resizeDataUrl(image, 1024, 0.85)))
+  for (const image of images) {
     content.push({ type: 'image_url', image_url: { url: image } })
   }
 
@@ -86,6 +88,7 @@ export async function analyzeNote(note: XhsNote, options: AnalyzeNoteOptions): P
       messages,
       maxTokens: 8000,
       temperature: 0.4,
+      extra: { thinking: { type: 'disabled' } },
     },
     // 带图分析的首个 token 可能要等视觉预填充，连接超时放宽到 60 秒。
     { signal: options.signal, connectTimeoutMs: 60_000, idleTimeoutMs: 180_000 },

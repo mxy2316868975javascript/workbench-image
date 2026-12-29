@@ -1,14 +1,16 @@
 import { ArrowRight, Link2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { SettingsButton } from '@/app/layout/SettingsButton'
 import { listCharacters } from '@/lib/characters'
 import { formatShortDateTime } from '@/lib/date-time'
 import { listLinkImages } from '@/lib/db/linkImages'
 import { listLinkProjects } from '@/lib/db/linkRepo'
 import type { LinkProjectRecord } from '@/lib/db/types'
-import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
+import { isEndpointConfigured } from '@/lib/endpoints'
 import { messageOf } from '@/lib/errors'
 import { platformLabel } from '@/lib/link/types'
+import { useEndpoints } from '@/store/endpointStore'
 import './darkroom.css'
 
 function projectName(project: LinkProjectRecord): string {
@@ -125,15 +127,19 @@ export function HomePage() {
   }, [])
 
   const featured = projects?.[0] ?? null
+  const endpoints = useEndpoints()
   const { urls, loading } = useFeaturedImages(featured)
   const href = featured ? projectHref(featured) : '/links'
   const title = featured ? projectName(featured) : '还没有链接拆解'
-  const missing = [!isEndpointConfigured(ENDPOINTS.text) && '文本', !isEndpointConfigured(ENDPOINTS.image) && '图片']
+  const missing = [!isEndpointConfigured(endpoints.text) && '文本', !isEndpointConfigured(endpoints.image) && '图片']
     .filter(Boolean)
     .join('、')
 
   return (
     <div className="darkroom-home">
+      <div className="mb-2 hidden justify-end md:flex">
+        <SettingsButton />
+      </div>
       <figure>
         <Link to={href} className="darkroom-print" aria-label={featured ? `打开《${title}》` : '开始链接拆解'}>
           {urls.length === 2 ? (

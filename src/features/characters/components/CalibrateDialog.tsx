@@ -26,7 +26,7 @@ const ROUND_OPTIONS = [1, 2, 3, 4]
 
 /** 试拍出图：与 useShotGeneration 的请求体保持一致，取 completed 事件里的图。 */
 async function generateTrial(input: CalibrateGenerateInput): Promise<string> {
-  const endpoint = { baseUrl: ENDPOINTS.image.baseUrl, apiKey: '' }
+  const endpoint = { baseUrl: ENDPOINTS.image.baseUrl, apiKey: ENDPOINTS.image.apiKey }
   const references = input.referenceImages.map((dataUrl, index) => ({
     dataUrl,
     name: `calibrate-reference-${index + 1}.webp`,
@@ -62,7 +62,7 @@ async function generateTrial(input: CalibrateGenerateInput): Promise<string> {
 
 async function scoreTrial(input: CalibrateScoreInput): Promise<CalibrateScore | null> {
   const scored = await scoreImage(
-    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     ENDPOINTS.text.model,
     input.referenceImages,
     input.candidate,
@@ -81,7 +81,7 @@ async function repairTrial(input: {
   return repairCard(
     { draft: input.draft, issues: input.issues, referenceImages: input.referenceImages },
     {
-      endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+      endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
       model: ENDPOINTS.text.model,
       signal: input.signal,
     },

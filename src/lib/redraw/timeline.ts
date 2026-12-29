@@ -53,7 +53,7 @@ export interface RedrawTimelineInput {
   generatingTotal: number
   composing: boolean
   exporting: boolean
-  /** 提问起稿的来源问题；链接来源任务为空 */
+  /** 一句话起稿的输入原句；链接来源任务为空 */
   question?: string
   copy: RedrawCopyItem[]
   briefs: PanelBriefItem[]
@@ -116,7 +116,7 @@ export function deriveRedrawTimeline(input: RedrawTimelineInput): RedrawTimeline
   const doneFlags = [total > 0, briefsReady, hasCharacter, styleReady, hasPublish, composedCount > 0, qaDone, exported]
 
   const details = [
-    total > 0 ? (input.question?.trim() ? '来自提问' : '已获取内容') : '待输入链接',
+    total > 0 ? (input.question?.trim() ? '来自一句话' : '已获取内容') : '待输入链接',
     total > 0 ? `${total} 组文案` : '待解析',
     hasCharacter ? '已选形象' : '待选择',
     styleReady ? '固定模板' : '待设置',

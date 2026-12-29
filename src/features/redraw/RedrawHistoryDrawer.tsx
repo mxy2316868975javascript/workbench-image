@@ -57,6 +57,7 @@ export function RedrawHistoryDrawer() {
   const history = useRedrawWorkflow((state) => state.history)
   const open = useRedrawWorkflow((state) => state.historyOpen)
   const busyId = useRedrawWorkflow((state) => state.historyBusyId)
+  const batchBusy = useRedrawWorkflow((state) => state.historyBatchBusy)
   const currentId = useRedrawWorkflow((state) => state.draft.historyId)
   const parsing = useRedrawWorkflow((state) => state.parsing)
   const ocrBusy = useRedrawWorkflow((state) => state.ocrBusy)
@@ -70,11 +71,19 @@ export function RedrawHistoryDrawer() {
   const openHistoryRecord = useRedrawWorkflow((state) => state.openHistoryRecord)
   const exportHistoryRecord = useRedrawWorkflow((state) => state.exportHistoryRecord)
   const deleteHistoryRecord = useRedrawWorkflow((state) => state.deleteHistoryRecord)
+  const deleteHistoryRecords = useRedrawWorkflow((state) => state.deleteHistoryRecords)
 
   const [armedId, setArmedId] = useState<string | null>(null)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [batchArmed, setBatchArmed] = useState(false)
   const armTimer = useRef<number | null>(null)
+  const batchTimer = useRef<number | null>(null)
   const workflowBusy = parsing || ocrBusy || briefBusy || publishBusy || tagBusy || generating || composing || exporting
-  const actionsDisabled = workflowBusy || Boolean(busyId)
+  const actionsDisabled = workflowBusy || Boolean(busyId) || batchBusy
+  const selectedSet = new Set(selectedIds)
+  const validSelected = history.filter((item) => selectedSet.has(item.id))
+  const allSelected = history.length > 0 && validSelected.length === history.length
+  const selectionIncludesCurrent = Boolean(currentId) && validSelected.some((item) => item.id === currentId)
 
   useEffect(() => {
     if (!open) return
@@ -93,23 +102,43 @@ export function RedrawHistoryDrawer() {
   useEffect(() => {
     if (!open) {
       setArmedId(null)
+      setSelectedIds([])
+      setBatchArmed(false)
       if (armTimer.current !== null) {
         window.clearTimeout(armTimer.current)
         armTimer.current = null
+      }
+      if (batchTimer.current !== null) {
+        window.clearTimeout(batchTimer.current)
+        batchTimer.current = null
       }
     }
   }, [open])
 
   useEffect(() => {
+    setSelectedIds((previous) => previous.filter((id) => history.some((item) => item.id === id)))
+  }, [history])
+
+  useEffect(() => {
     return () => {
       if (armTimer.current !== null) window.clearTimeout(armTimer.current)
+      if (batchTimer.current !== null) window.clearTimeout(batchTimer.current)
     }
   }, [])
 
   if (!open) return null
 
+  function clearBatchArm() {
+    setBatchArmed(false)
+    if (batchTimer.current !== null) {
+      window.clearTimeout(batchTimer.current)
+      batchTimer.current = null
+    }
+  }
+
   function armDelete(id: string) {
     if (armedId === id) return
+    clearBatchArm()
     setArmedId(id)
     if (armTimer.current !== null) window.clearTimeout(armTimer.current)
     armTimer.current = window.setTimeout(() => {
@@ -125,6 +154,39 @@ export function RedrawHistoryDrawer() {
       armTimer.current = null
     }
     await deleteHistoryRecord(id)
+  }
+
+  function toggleSelected(id: string) {
+    clearBatchArm()
+    setSelectedIds((previous) => (previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id]))
+  }
+
+  function toggleSelectAll() {
+    clearBatchArm()
+    setSelectedIds(allSelected ? [] : history.map((item) => item.id))
+  }
+
+  function armBatchDelete() {
+    if (validSelected.length === 0) return
+    setArmedId(null)
+    if (armTimer.current !== null) {
+      window.clearTimeout(armTimer.current)
+      armTimer.current = null
+    }
+    if (batchArmed) return
+    setBatchArmed(true)
+    if (batchTimer.current !== null) window.clearTimeout(batchTimer.current)
+    batchTimer.current = window.setTimeout(() => {
+      setBatchArmed(false)
+      batchTimer.current = null
+    }, 3000)
+  }
+
+  async function confirmBatchDelete() {
+    const ids = validSelected.map((item) => item.id)
+    if (ids.length === 0) return
+    clearBatchArm()
+    await deleteHistoryRecords(ids)
   }
 
   return (
@@ -164,82 +226,117 @@ export function RedrawHistoryDrawer() {
             <p>粘贴链接解析完成后，会自动保存第一条完整任务快照（文案分镜、形象、成图、封面与 9 平台文案）。</p>
           </div>
         ) : (
-          <div className="rdx-history-list">
-            {history.map((item) => {
-              const isCurrent = item.id === currentId
-              const isBusy = busyId === item.id
-              const armed = armedId === item.id
-              const canExport = item.composedImages > 0
-              return (
-                <article key={item.id} className={cn('rdx-history-row', isCurrent && 'rdx-history-row-current')}>
-                  <div className="rdx-history-row-main">
-                    <HistoryThumb
-                      key={`${item.imageDraftId}-${item.composedImages}-${item.coverGenerated ? 'c' : 'n'}`}
-                      imageDraftId={item.imageDraftId}
-                      title={item.title}
-                    />
-                    <div className="rdx-history-info">
-                      <div className="rdx-history-title-line">
-                        <b title={item.title}>{item.title}</b>
-                        {isCurrent ? <Badge tone="accent">当前</Badge> : null}
-                        <Badge tone={item.lastAction === 'exported' ? 'success' : 'muted'}>
-                          {HISTORY_ACTION_LABELS[item.lastAction]}
-                        </Badge>
-                      </div>
-                      <div className="rdx-history-meta">
-                        <span>
-                          {item.platform
-                            ? platformLabel(item.platform)
-                            : item.inputType === 'question'
-                              ? '来自提问'
-                              : '未解析'}
-                        </span>
-                        {item.author ? <span>{item.author}</span> : null}
-                        <span>{formatShortDateTime(item.updatedAt)}</span>
-                      </div>
-                      <div className="rdx-history-summary">{summaryText(item)}</div>
-                      {item.lastExport ? (
-                        <div className="rdx-history-export-file" title={item.lastExport.filename}>
-                          已导出：{item.lastExport.filename}
+          <>
+            <div className="rdx-history-toolbar">
+              <label className="rdx-check">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  disabled={actionsDisabled || history.length === 0}
+                  onChange={toggleSelectAll}
+                />
+                全选
+              </label>
+              <span className="rdx-history-selected-count">已选 {validSelected.length} 条</span>
+              <Button
+                size="sm"
+                variant={batchArmed ? 'danger' : 'ghost'}
+                disabled={validSelected.length === 0 || actionsDisabled}
+                loading={batchBusy}
+                leftIcon={<Trash2 className="h-3.5 w-3.5" />}
+                onClick={() => (batchArmed ? void confirmBatchDelete() : armBatchDelete())}
+              >
+                {batchArmed
+                  ? `确认删除 ${validSelected.length} 条${selectionIncludesCurrent ? '（含当前）' : ''}`
+                  : '删除选中'}
+              </Button>
+            </div>
+            <div className="rdx-history-list">
+              {history.map((item) => {
+                const isCurrent = item.id === currentId
+                const isBusy = busyId === item.id
+                const armed = armedId === item.id
+                const canExport = item.composedImages > 0
+                return (
+                  <article key={item.id} className={cn('rdx-history-row', isCurrent && 'rdx-history-row-current')}>
+                    <div className="rdx-history-row-main">
+                      <label className="rdx-check rdx-history-check">
+                        <input
+                          type="checkbox"
+                          checked={selectedSet.has(item.id)}
+                          disabled={actionsDisabled}
+                          aria-label={`选择 ${item.title}`}
+                          onChange={() => toggleSelected(item.id)}
+                        />
+                      </label>
+                      <HistoryThumb
+                        key={`${item.imageDraftId}-${item.composedImages}-${item.coverGenerated ? 'c' : 'n'}`}
+                        imageDraftId={item.imageDraftId}
+                        title={item.title}
+                      />
+                      <div className="rdx-history-info">
+                        <div className="rdx-history-title-line">
+                          <b title={item.title}>{item.title}</b>
+                          {isCurrent ? <Badge tone="accent">当前</Badge> : null}
+                          <Badge tone={item.lastAction === 'exported' ? 'success' : 'muted'}>
+                            {HISTORY_ACTION_LABELS[item.lastAction]}
+                          </Badge>
                         </div>
-                      ) : null}
+                        <div className="rdx-history-meta">
+                          <span>
+                            {item.platform
+                              ? platformLabel(item.platform)
+                              : item.inputType === 'question'
+                                ? '来自一句话'
+                                : '未解析'}
+                          </span>
+                          {item.author ? <span>{item.author}</span> : null}
+                          <span>{formatShortDateTime(item.updatedAt)}</span>
+                        </div>
+                        <div className="rdx-history-summary">{summaryText(item)}</div>
+                        {item.lastExport ? (
+                          <div className="rdx-history-export-file" title={item.lastExport.filename}>
+                            已导出：{item.lastExport.filename}
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
-                  <div className="rdx-history-actions">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={isCurrent || actionsDisabled}
-                      loading={isBusy && !armed}
-                      leftIcon={<FolderOpen className="h-3.5 w-3.5" />}
-                      onClick={() => void openHistoryRecord(item.id)}
-                    >
-                      {isCurrent ? '当前任务' : '打开'}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={!canExport || actionsDisabled}
-                      loading={isBusy && canExport}
-                      leftIcon={<Download className="h-3.5 w-3.5" />}
-                      onClick={() => void exportHistoryRecord(item.id)}
-                    >
-                      导出
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant={armed ? 'danger' : 'ghost'}
-                      disabled={actionsDisabled}
-                      leftIcon={<Trash2 className="h-3.5 w-3.5" />}
-                      onClick={() => (armed ? void confirmDelete(item.id) : armDelete(item.id))}
-                    >
-                      {armed ? '确认删除' : '删除'}
-                    </Button>
-                  </div>
-                </article>
-              )
-            })}
-          </div>
+                    <div className="rdx-history-actions">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={isCurrent || actionsDisabled}
+                        loading={isBusy && !armed}
+                        leftIcon={<FolderOpen className="h-3.5 w-3.5" />}
+                        onClick={() => void openHistoryRecord(item.id)}
+                      >
+                        {isCurrent ? '当前任务' : '打开'}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={!canExport || actionsDisabled}
+                        loading={isBusy && canExport}
+                        leftIcon={<Download className="h-3.5 w-3.5" />}
+                        onClick={() => void exportHistoryRecord(item.id)}
+                      >
+                        导出
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={armed ? 'danger' : 'ghost'}
+                        disabled={actionsDisabled}
+                        leftIcon={<Trash2 className="h-3.5 w-3.5" />}
+                        onClick={() => (armed ? void confirmDelete(item.id) : armDelete(item.id))}
+                      >
+                        {armed ? '确认删除' : '删除'}
+                      </Button>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          </>
         )}
       </aside>
     </div>

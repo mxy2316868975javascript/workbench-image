@@ -104,7 +104,7 @@ export async function analyzeSourceImage(input: {
   const { chatJson } = await import('../openai/json.ts')
   const imageIndex = input.imageIndex ?? 0
   const result = await chatJson(
-    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     {
       model: ENDPOINTS.text.model,
       messages: [
@@ -125,7 +125,7 @@ export async function analyzeSourceImage(input: {
 要求：
 - blocks 按从上到下、从左到右的阅读顺序列出全部正文文字，保持原文、原标点，不要改写、不要总结、不要翻译。
 - 文字块必须完整：长标题和长句要逐字全部输出，不要按字数截断或省略句子。
-- 不要提取作者署名、账号、水印、平台标识、页码和装饰性文字。
+- 不要提取作者署名、账号、水印、平台标识、页码、装饰性文字，以及品牌 logo、英文品牌名等非正文标识（例如店名前的 Holiland 等英文 logo；正文中文条目保留）。
 - 只有 two-panel 版式需要给每个块标 role："top" 或 "bottom"；其他版式不要标 role。
 - 图里没有正文文字时，layout 用 "none"，blocks 为空数组。
 - confidence 为 0 到 1 的识别置信度。

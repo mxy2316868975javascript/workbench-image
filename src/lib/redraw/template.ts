@@ -13,30 +13,35 @@ export const REDRAW_GAP = 33
 
 export const REDRAW_MARGINS = { left: 30, right: 26, top: 19, bottom: 22 } as const
 
+export const REDRAW_TITLE_FONT_ALIAS = 'Workbench Xiguan'
+export const REDRAW_TITLE_FONT_FAMILY =
+  '"Workbench Xiguan", "XiguanTi", "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", serif'
+export const REDRAW_TITLE_FONT_WEIGHT = 500
+
 export const REDRAW_TITLE = {
-  fontFamily: '"Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", serif',
-  fontSize: 66,
-  fontWeight: 900,
+  fontFamily: REDRAW_TITLE_FONT_FAMILY,
+  fontSize: 56,
+  fontWeight: REDRAW_TITLE_FONT_WEIGHT,
   color: '#3B2A1E',
   /** 字形顶端距单格上沿的距离 */
   topOffset: 39,
   /** 两行标题的行距 */
-  lineHeight: 80,
+  lineHeight: 70,
   /** 标题最大宽度，超过就换行，不缩字号 */
   maxWidth: 945,
   /** 单行字形的期望高度；QA 用它判断字号是否一致 */
-  glyphHeight: 63,
+  glyphHeight: 50,
+} as const
+
+/** 标题安全区：保留标题距面板顶部的最小安全距离；minBottomGap 仅用于旧版标题带 QA 兼容。 */
+export const REDRAW_TITLE_SAFETY = {
+  minTopGap: 12,
+  minBottomGap: 12,
 } as const
 
 export const REDRAW_GENERATION = {
-  /** 单格请求尺寸：横版 3:2 */
-  size: '1536x1024',
-  /** 短标题（单行）顶部留空比例 */
-  shortTopBlankRatio: 0.22,
-  shortIllustrationTopRatio: 0.24,
-  /** 长标题（两行）顶部留空比例 */
-  longTopBlankRatio: 0.36,
-  longIllustrationTopRatio: 0.38,
+  /** 单格请求尺寸：横版 3:2（4K，长边 3840） */
+  size: '3840x2560',
   /** 参考图上限：最多 3 张角色 + 1 张风格 */
   maxReferenceImages: 4,
   /** 单次最多处理 18 张来源图 */
@@ -45,9 +50,16 @@ export const REDRAW_GENERATION = {
   concurrency: 2,
 } as const
 
+/** public 下静态资源路径：部署到子路径时跟随 Vite base，避免绝对路径 404。 */
+export function redrawPublicAsset(path: string): string {
+  const base = import.meta.env?.BASE_URL || '/'
+  return `${base.endsWith('/') ? base : `${base}/`}${path.replace(/^\/+/, '')}`
+}
+
 export const REDRAW_ASSETS = {
-  parchment: '/workflow/parchment.jpg',
-  styleRef: '/workflow/style-ref.jpg',
+  parchment: redrawPublicAsset('workflow/parchment.jpg'),
+  styleRef: redrawPublicAsset('workflow/style-ref.jpg'),
+  titleFont: redrawPublicAsset('fonts/XiguanTi-8821.otf'),
 } as const
 
 export type PanelPosition = 'top' | 'bottom'
@@ -68,68 +80,212 @@ export function panelRect(position: PanelPosition): Rect {
 
 const CLOSING_PUNCTUATION = new Set(Array.from('，。、；：！？）》」』】”’…,.;:!?)'))
 const OPENING_PUNCTUATION = new Set(Array.from('（《「『【“‘(['))
+const ASCII_WORD_CHAR = /[A-Za-z0-9]/
+const ASCII_TOKEN_SYMBOL = /[#&+_.'-]/
+const ASCII_DIGIT = /[0-9]/
+const CHINESE_NUMERAL = /[零一二三四五六七八九十百千万亿两]/
+const NUMBER_QUANTIFIER = new Set(
+  Array.from(
+    '家个只条张点分秒年月日岁元角位次份场件台套组批层页本册颗块杯碗盘瓶双对副盒箱包袋项笔步招种名头匹辆架艘座间句段篇章集期季周天升米克斤',
+  ),
+)
 
-/** 按最大宽度切行；行尾标点跟随上一行，行首开括号跟随下一行。 */
+/** 标题展示前的统一清理：折叠空白并清掉 OCR 拼接在标点旁的空格，不改变语义。 */
+export function normalizeTitleText(text: string): string {
+  return text
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([，。、；：！？）》」』】”’…—])\s*/gu, '$1')
+    .replace(/\s*([（《「『【“‘])\s*/gu, '$1')
+    .trim()
+}
+
+/** 清理 OCR/模型标题里的重复编号与重复品牌前缀，例如 Holiland 5、好利来。 */
+export function cleanDuplicatedTitlePrefix(raw: string): string {
+  let text = normalizeTitleText(raw)
+  const numbered = text.match(/^(.*?)(\d{1,3}\s*[、.．)）:：])\s*(.+)$/u)
+  if (numbered) {
+    const before = (numbered[1] ?? '').trim()
+    const marker = (numbered[2] ?? '').replace(/\s+/g, '')
+    const tail = (numbered[3] ?? '').trim()
+    if (before) {
+      const asciiOnly = /^[A-Za-z0-9\s.,&'-]+$/.test(before)
+      const duplicatedBrand = tail.startsWith(before)
+      if (asciiOnly || duplicatedBrand) text = `${marker}${tail}`
+    }
+  }
+  const repeatedNumber = text.match(/^(\d{1,3})\s*[、.．)）:：]\s*(\d{1,3})\s*[、.．)）:：]\s*(.+)$/u)
+  if (repeatedNumber && repeatedNumber[1] === repeatedNumber[2]) {
+    text = `${repeatedNumber[1]}、${repeatedNumber[3] ?? ''}`
+  }
+  const repeatedBrand = text.match(/^([\u3400-\u9fffA-Za-z0-9]{2,12})\s*\1(?=[，,、\s]|$)/u)
+  if (repeatedBrand && repeatedBrand[1]) text = text.slice(repeatedBrand[1].length).trim()
+  return text
+}
+
+/** 去掉标题最前面的编号，供模板按当前图片序号重新统一编号。 */
+export function stripLeadingTitleNumber(text: string): string {
+  return text.replace(/^\s*(?:\d{1,3}\s*[、.．)）:：]|[（(]\s*\d{1,3}\s*[)）])\s*/u, '')
+}
+
+function numberedPrefixLength(chars: string[]): number {
+  const match = chars.join('').match(/^\s*(?:\d{1,3}\s*[、.．)）:：]|[（(]\s*\d{1,3}\s*[)）])\s*/u)
+  return match ? Array.from(match[0]).length : 0
+}
+
+function isForbiddenTitleBreak(chars: string[], cut: number, prefixEnd: number): boolean {
+  if (cut <= 0 || cut >= chars.length) return false
+  const previous = chars[cut - 1] ?? ''
+  const next = chars[cut] ?? ''
+  if (prefixEnd > 0 && cut === prefixEnd) return true
+  if (OPENING_PUNCTUATION.has(previous)) return true
+  if (CLOSING_PUNCTUATION.has(next)) return true
+  const previousAscii = ASCII_WORD_CHAR.test(previous) || ASCII_TOKEN_SYMBOL.test(previous)
+  const nextAscii = ASCII_WORD_CHAR.test(next) || ASCII_TOKEN_SYMBOL.test(next)
+  if (previousAscii && nextAscii) return true
+  if (ASCII_DIGIT.test(previous) && ASCII_DIGIT.test(next)) return true
+  if ((ASCII_DIGIT.test(previous) || CHINESE_NUMERAL.test(previous)) && NUMBER_QUANTIFIER.has(next)) return true
+  if (CHINESE_NUMERAL.test(previous) && CHINESE_NUMERAL.test(next)) {
+    let right = cut
+    while (right < chars.length && CHINESE_NUMERAL.test(chars[right] ?? '')) right += 1
+    if (right < chars.length && NUMBER_QUANTIFIER.has(chars[right] ?? '')) return true
+  }
+  return false
+}
+
+/** 极端情况下所有合法断点都不可用（例如超长英文串）才逐字硬切，避免无结果。 */
+function hardWrapTitleLines(chars: string[], measure: (text: string) => number, maxWidth: number): string[] {
+  const lines: string[] = []
+  let current = ''
+  for (const char of chars) {
+    if (char === ' ' && !current) continue
+    const next = current + char
+    if (current && char !== ' ' && measure(next.trim()) > maxWidth) {
+      const trimmed = current.trim()
+      if (trimmed) lines.push(trimmed)
+      current = char === ' ' ? '' : char
+    } else {
+      current = next
+    }
+  }
+  const tail = current.trim()
+  if (tail) lines.push(tail)
+  return lines
+}
+
+function titleBreakPenalty(prev: string, next: string, breakAtSpace: boolean): number {
+  let penalty = 0
+  if (breakAtSpace) penalty -= 80_000
+  if (CLOSING_PUNCTUATION.has(prev)) penalty -= 20_000
+  if (OPENING_PUNCTUATION.has(next)) penalty -= 10_000
+  return penalty
+}
+
+function splitTitleLines(text: string, measure: (text: string) => number, maxWidth: number): string[] {
+  const normalized = text.replace(/\s+/g, ' ').trim()
+  if (!normalized) return []
+  const chars = Array.from(normalized)
+  const total = chars.length
+  const prefixEnd = numberedPrefixLength(chars)
+  const widthCache = new Map<string, number>()
+  const measureCached = (value: string): number => {
+    const cached = widthCache.get(value)
+    if (cached !== undefined) return cached
+    const width = measure(value)
+    widthCache.set(value, width)
+    return width
+  }
+  const skipSpaces = (position: number): number => {
+    let next = position
+    while (next < total && chars[next] === ' ') next += 1
+    return next
+  }
+  const canEndLine = (end: number): boolean => {
+    if (chars[end - 1] === ' ') return false
+    if (end >= total) return true
+    if (chars[end] === ' ') return true
+    return !isForbiddenTitleBreak(chars, end, prefixEnd)
+  }
+
+  const minLines = new Array<number>(total + 1).fill(Number.POSITIVE_INFINITY)
+  minLines[total] = 0
+  for (let position = total - 1; position >= 0; position -= 1) {
+    const start = skipSpaces(position)
+    if (start >= total) {
+      minLines[position] = 0
+      continue
+    }
+    for (let end = start + 1; end <= total; end += 1) {
+      if (!canEndLine(end)) continue
+      const line = chars.slice(start, end).join('').trim()
+      if (!line) continue
+      if (Array.from(line).length > 1 && measureCached(line) > maxWidth) continue
+      const restMin = minLines[end] ?? Number.POSITIVE_INFINITY
+      if (restMin === Number.POSITIVE_INFINITY) continue
+      minLines[position] = Math.min(minLines[position] ?? Number.POSITIVE_INFINITY, 1 + restMin)
+    }
+  }
+
+  const lineCount = minLines[0] ?? Number.POSITIVE_INFINITY
+  if (!Number.isFinite(lineCount) || lineCount <= 0) return hardWrapTitleLines(chars, measure, maxWidth)
+  const targetWidth = measureCached(normalized) / lineCount
+  const memo = new Map<number, { lines: string[]; cost: number } | null>()
+
+  const solve = (position: number): { lines: string[]; cost: number } | null => {
+    if (memo.has(position)) return memo.get(position) ?? null
+    const start = skipSpaces(position)
+    if (start >= total) {
+      const terminal = { lines: [] as string[], cost: 0 }
+      memo.set(position, terminal)
+      return terminal
+    }
+    let best: { lines: string[]; cost: number } | null = null
+    for (let end = start + 1; end <= total; end += 1) {
+      if (!canEndLine(end)) continue
+      const line = chars.slice(start, end).join('').trim()
+      if (!line) continue
+      const width = measureCached(line)
+      if (Array.from(line).length > 1 && width > maxWidth) continue
+      const restMin = minLines[end] ?? Number.POSITIVE_INFINITY
+      if (restMin === Number.POSITIVE_INFINITY) continue
+      if (1 + restMin !== (minLines[start] ?? Number.POSITIVE_INFINITY)) continue
+      const rest = solve(end)
+      if (!rest) continue
+      const nextStart = skipSpaces(end)
+      const isLast = nextStart >= total
+      const breakAtSpace = !isLast && chars[end] === ' '
+      const prevChar = chars[end - 1] ?? ''
+      const nextChar = isLast ? '' : (chars[nextStart] ?? '')
+      const penalty = isLast ? 0 : titleBreakPenalty(prevChar, nextChar, breakAtSpace)
+      const widthCost = (width - targetWidth) * (width - targetWidth)
+      const orphanPenalty = isLast && lineCount > 1 && Array.from(line).length <= 1 ? 500_000 : 0
+      const cost = widthCost + penalty + orphanPenalty + rest.cost
+      if (!best || cost < best.cost) best = { lines: [line, ...rest.lines], cost }
+    }
+    memo.set(position, best)
+    return best
+  }
+
+  const result = solve(0)
+  if (!result || result.lines.length === 0) return hardWrapTitleLines(chars, measure, maxWidth)
+  return result.lines
+}
+
+/** 按最大宽度均衡切行；数字/英文词/量词与标点不会被拆开。 */
 export function wrapTitleLines(
   text: string,
   measure: (text: string) => number,
   maxWidth: number = REDRAW_TITLE.maxWidth,
 ): string[] {
-  const normalized = text.replace(/\s+/g, ' ').trim()
-  if (!normalized) return []
-
-  const lines: string[] = []
-  let current = ''
-
-  for (const char of Array.from(normalized)) {
-    const next = current + char
-    if (!current || measure(next) <= maxWidth) {
-      current = next
-      continue
-    }
-    if (CLOSING_PUNCTUATION.has(char)) {
-      current = next
-      continue
-    }
-    let carry = ''
-    const last = current.slice(-1)
-    if (OPENING_PUNCTUATION.has(last) && current.length > 1) {
-      carry = last
-      current = current.slice(0, -1)
-    }
-    lines.push(current)
-    current = carry + char
-  }
-
-  if (current) lines.push(current)
-  return balanceTitleLines(lines)
+  return splitTitleLines(text, measure, maxWidth)
 }
 
-/** 末行只剩一两个字时，从上一行挪字下来，避免单字孤儿；闭合标点随前一个字一起下移。 */
-function balanceTitleLines(lines: string[]): string[] {
-  if (lines.length < 2) return lines
-  const result = [...lines]
-  for (let index = result.length - 1; index > 0; index -= 1) {
-    let current = result[index] ?? ''
-    let previous = result[index - 1] ?? ''
-    while (Array.from(current).length < 3 && Array.from(previous).length > 2) {
-      const chars = Array.from(previous)
-      let moveCount = 1
-      while (moveCount < chars.length && CLOSING_PUNCTUATION.has(chars[chars.length - moveCount] ?? '')) {
-        moveCount += 1
-      }
-      const firstChar = Array.from(current)[0]
-      if (firstChar && CLOSING_PUNCTUATION.has(firstChar)) break
-      const moving = chars.slice(chars.length - moveCount).join('')
-      const beforeMoving = chars[chars.length - moveCount - 1]
-      if (beforeMoving && OPENING_PUNCTUATION.has(beforeMoving)) break
-      previous = chars.slice(0, chars.length - moveCount).join('')
-      current = moving + current
-    }
-    result[index - 1] = previous
-    result[index] = current
-  }
-  return result
+/** 宽度感知的均衡断行：内容页与封面共用同一套规则。 */
+export function wrapBalancedTitleLines(
+  text: string,
+  measure: (text: string) => number,
+  maxWidth: number = REDRAW_COVER.title.maxWidth,
+): string[] {
+  return splitTitleLines(text, measure, maxWidth)
 }
 
 /** 估算单个字符宽度：中文全角按字号，数字字母按半角，空格更窄。 */
@@ -155,27 +311,6 @@ export function estimateTitleLines(text: string): string[] {
 
 export function estimateTitleLineCount(text: string): number {
   return Math.max(1, estimateTitleLines(text).length)
-}
-
-/** 单行走 22% 顶部留白，两行以上换成 36%，给固定字号的换行留出空间。 */
-export function generationBlankRatios(text: string): {
-  topBlankRatio: number
-  illustrationTopRatio: number
-  lineCount: number
-} {
-  const lineCount = estimateTitleLineCount(text)
-  if (lineCount > 1) {
-    return {
-      topBlankRatio: REDRAW_GENERATION.longTopBlankRatio,
-      illustrationTopRatio: REDRAW_GENERATION.longIllustrationTopRatio,
-      lineCount,
-    }
-  }
-  return {
-    topBlankRatio: REDRAW_GENERATION.shortTopBlankRatio,
-    illustrationTopRatio: REDRAW_GENERATION.shortIllustrationTopRatio,
-    lineCount,
-  }
 }
 
 export interface BorderEdgeExpectation {
@@ -216,29 +351,20 @@ export const REDRAW_COVER = {
   panel: { x: 30, y: 19, width: 1025, height: 1367 } as Rect,
   title: {
     fontFamily: REDRAW_TITLE.fontFamily,
-    fontSize: 88,
-    fontWeight: 900,
+    fontSize: 78,
+    fontWeight: REDRAW_TITLE_FONT_WEIGHT,
     color: '#3B2A1E',
     topOffset: 60,
-    lineHeight: 108,
+    lineHeight: 98,
     maxWidth: 945,
-    glyphHeight: 84,
-    maxChars: 12,
-  },
-  subtitle: {
-    fontSize: 42,
-    fontWeight: 600,
-    color: '#5C5449',
-    lineHeight: 58,
-    gap: 14,
-    maxWidth: 945,
+    glyphHeight: 70,
+    /** 封面标题最多行数（每行约 10 个中文字符） */
+    maxLines: 3,
   },
   generation: {
-    /** 优先 3:4（与封面单格同比例）；接口不接受时退回 1024x1536 */
-    size: '1080x1440',
+    /** 优先 3:4（与封面单格同比例，4K 长边 3840）；接口不接受时退回兼容尺寸 1024x1536 */
+    size: '2880x3840',
     fallbackSize: '1024x1536',
-    topBlankRatio: 0.3,
-    illustrationTopRatio: 0.33,
   },
   expectedBorder: {
     cols: [
@@ -254,10 +380,21 @@ export const REDRAW_COVER = {
 } as const
 
 export function coverTitleLineCount(text: string): number {
-  const lines = wrapTitleLines(
+  const lines = wrapBalancedTitleLines(
     text,
     (value) => approximateTitleWidth(value, REDRAW_COVER.title.fontSize),
     REDRAW_COVER.title.maxWidth,
   )
   return Math.max(1, lines.length)
+}
+
+/** 校验封面标题：非空且按当前模板宽度不超过 3 行，不做静默截断。 */
+export function validateCoverTitle(text: string): string[] {
+  const normalized = text.replace(/\s+/g, ' ').trim()
+  if (!normalized) return ['封面标题不能为空']
+  const lines = coverTitleLineCount(normalized)
+  if (lines > REDRAW_COVER.title.maxLines) {
+    return [`封面标题约 ${lines} 行，最多 ${REDRAW_COVER.title.maxLines} 行`]
+  }
+  return []
 }

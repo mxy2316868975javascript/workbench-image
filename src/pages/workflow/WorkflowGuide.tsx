@@ -211,7 +211,7 @@ export function WorkflowGuide() {
               <span>单格外框</span>
             </div>
             <div className="workflow-stat">
-              <strong>66px</strong>
+              <strong>56px</strong>
               <span>标题字号</span>
             </div>
             <div className="workflow-stat">
@@ -345,7 +345,7 @@ export function WorkflowGuide() {
                 <strong>边框</strong>：棕黑色双线古典框，方角，带轻微手绘抖动。
               </li>
               <li className="workflow-list-item">
-                <strong>字体</strong>：粗重宋体，深棕色，顶部居中。
+                <strong>字体</strong>：吸管体，深棕色，直接叠在满版插画顶部居中，加浅色细描边/柔光。
               </li>
               <li className="workflow-list-item">
                 <strong>线条</strong>：细密棕黑墨线，交叉排线和点刻阴影。
@@ -385,11 +385,11 @@ export function WorkflowGuide() {
           <StepSection step={steps[4]}>
             <p className="workflow-prose">
               一格一调，不一次生成整张。模型 <code>gpt-image-2.6</code>，接口 <code>/v1/images/edits</code>，尺寸{' '}
-              <code>1536×1024</code>，<code>n=1</code>，参考图 2–3 张。
+              <code>3840×2560</code>，<code>n=1</code>，参考图 2–3 张。
             </p>
             <ul className="workflow-list">
               <li className="workflow-list-item">每张只画一个格，画面里不出现任何文字。</li>
-              <li className="workflow-list-item">顶部 22% 留空，插画从 24% 高度以下开始。</li>
+              <li className="workflow-list-item">插画铺满整格，顶部约 20% 保持简洁背景供后期叠标题。</li>
               <li className="workflow-list-item">单张约 50–75 秒，可 2 张并行。</li>
             </ul>
             <CodeBlock
@@ -426,11 +426,12 @@ export function WorkflowGuide() {
 
           <StepSection step={steps[6]}>
             <p className="workflow-prose">
-              标题不交给模型画。用 Pillow 叠加 <code>Songti SC Black</code>（<code>Songti.ttc</code> 第 0 字重），固定{' '}
-              <code>66px</code>，颜色 <code>#3B2A1E</code>，每格顶部居中，字形顶端距格子上沿 <code>39px</code>。
+              标题不交给模型画。用 Pillow 叠加吸管体（<code>XiguanTi-8821.otf</code>，回退 <code>Songti SC</code>
+              ），固定 <code>56px</code>（封面 <code>78px</code>），颜色 <code>#3B2A1E</code>，标题顶端固定距格顶{' '}
+              <code>39px</code>（封面 <code>60px</code>），直接叠在满版插画上并加浅色细描边/柔光，左右按墨迹水平居中。
             </p>
             <ul className="workflow-list">
-              <li className="workflow-list-item">长标题保持 66px 换行，不缩小字号。</li>
+              <li className="workflow-list-item">长标题保持 56px 换行，不缩小字号。</li>
               <li className="workflow-list-item">
                 用 <code>font.getbbox</code> 计算水平居中与垂直位置。
               </li>
@@ -448,7 +449,10 @@ export function WorkflowGuide() {
             <p className="workflow-prose">先量，再看。程序和目视各查一遍。</p>
             <div className="workflow-checks">
               <CheckItem title="边框坐标">左右暗线落在 x=30..1054；上格 y=19..686；下格 y=719..1386。</CheckItem>
-              <CheckItem title="标题字高">四格实测 61–63px（字号 66），两张完全一致。</CheckItem>
+              <CheckItem title="标题字高">
+                标题统一 56px（实测单行字高约 50px，封面 78px/70px），直接叠在满版插画上，顶端固定距格顶 39px（封面
+                60px）。
+              </CheckItem>
               <CheckItem title="文案逐字">与原文一致，不加字、不改写、不多句号。</CheckItem>
               <CheckItem title="泄漏检查">画面里没有参考图文字、署名、品牌、水印或 logo。</CheckItem>
               <CheckItem title="角色一致">蓝眼睛、白肚皮、纸尿裤小海豚、蓝鳍尾巴；四格画法一致。</CheckItem>
@@ -480,7 +484,7 @@ export function WorkflowGuide() {
                 <code>生成记录.md</code>：模型、接口、参考图、尺寸、坐标和提示词。
               </li>
             </ul>
-            <p className="workflow-prose">后续 03–13 复用同一模板、同一字号；长标题两行时仍用 66px。</p>
+            <p className="workflow-prose">后续 03–13 复用同一模板、同一字号；长标题两行时仍用 56px。</p>
           </StepSection>
 
           <section id="specs" className="workflow-step" style={stepStyle('var(--stage-analyze)')}>

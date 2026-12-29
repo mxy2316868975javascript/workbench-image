@@ -1,5 +1,6 @@
 import { BookUser, Search, Sparkles, Wand2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { SettingsButton } from '@/app/layout/SettingsButton'
 import { useImageViewer, type ViewerImage } from '@/components/image-viewer'
 import { Badge, Button, EmptyState, Input, Modal, PageHeader, Spinner } from '@/components/ui'
 import { exportCharacterLibrary, importCharacterLibrary } from '@/lib/backup/characters'
@@ -216,6 +217,7 @@ export function CharactersPage() {
             <Button variant="primary" onClick={() => setImportOpen(true)} leftIcon={<Sparkles className="h-4 w-4" />}>
               从链接提取
             </Button>
+            <SettingsButton />
           </>
         }
       />

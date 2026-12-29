@@ -50,8 +50,8 @@ export function isLinkLlmConfigured(): boolean {
   return isEndpointConfigured(ENDPOINTS.text)
 }
 
-function textEndpoint(): { baseUrl: string } {
-  return { baseUrl: ENDPOINTS.text.baseUrl }
+function textEndpoint(): { baseUrl: string; apiKey?: string } {
+  return { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey }
 }
 
 function textModel(): string {
@@ -81,7 +81,6 @@ export async function analyzeLinkText(input: {
       text: [
         `平台：${input.platform === 'douyin' ? '抖音' : '小红书'}`,
         `标题：${input.source.title || '未提供'}`,
-        `作者：${input.source.author || '未提供'}`,
         `正文：${input.source.caption.slice(0, 2_000) || '未提供'}`,
         `标签：${input.source.tags.length > 0 ? input.source.tags.join('、') : '无'}`,
         `互动：赞 ${input.source.stats.likes ?? '未知'} / 收藏 ${input.source.stats.collects ?? '未知'} / 评论 ${input.source.stats.comments ?? '未知'} / 分享 ${input.source.stats.shares ?? '未知'}`,
@@ -102,6 +101,7 @@ export async function analyzeLinkText(input: {
       temperature: 0.3,
       maxTokens: 4_000,
       stream: true,
+      extra: { thinking: { type: 'disabled' } },
     },
     {
       baseMaxTokens: 4_000,

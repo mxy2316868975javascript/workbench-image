@@ -11,7 +11,7 @@ import {
   type RedrawPanelName,
 } from './draft.ts'
 
-export type StaleReason = 'missing' | 'copy' | 'brief' | 'prompt'
+export type StaleReason = 'missing' | 'copy' | 'brief' | 'prompt' | 'title'
 
 export interface StaleEvaluation {
   stale: boolean
@@ -37,6 +37,7 @@ const REASON_LABELS: Record<StaleReason, string> = {
   copy: '文案已修改',
   brief: '分镜已修改',
   prompt: '提示词已变化（角色/风格或提示词模板变动）',
+  title: '封面标题已变化',
 }
 
 function clean(reasons: StaleReason[]): StaleEvaluation {
@@ -48,12 +49,54 @@ function clean(reasons: StaleReason[]): StaleEvaluation {
   }
 }
 
+function briefSignatureParts(brief: PanelBrief): unknown[] {
+  return [
+    brief.shot ?? '',
+    brief.composition ?? '',
+    brief.scene ?? '',
+    brief.landmark ?? '',
+    brief.foreground ?? '',
+    brief.backgroundDetails ?? [],
+    brief.lighting ?? '',
+    brief.palette ?? '',
+    brief.layers ?? '',
+    brief.emotionBeat ?? '',
+    brief.storyAction ?? '',
+    brief.props ?? [],
+    brief.characterChange ?? '',
+    brief.companion ?? '',
+    brief.staging ?? '',
+    brief.description,
+    brief.expression,
+    brief.action,
+    brief.gesture,
+  ]
+}
+
+export function copyBasisOf(item: { top: string; bottom: string }): string {
+  return JSON.stringify([item.top, item.bottom])
+}
+
+export function briefsCopyBasisOf(copy: RedrawCopyItem[]): Record<number, string> {
+  const result: Record<number, string> = {}
+  for (const item of copy) result[item.index] = copyBasisOf(item)
+  return result
+}
+
+/** 文案改动后分镜可能过期：返回需要提示重新生成分镜的卡 index。 */
+export function evaluateBriefsStaleness(draft: RedrawDraft): number[] {
+  const basis = draft.briefsCopyBasis ?? {}
+  const stale: number[] = []
+  for (const item of draft.copy) {
+    const stored = basis[item.index]
+    if (!stored) continue
+    if (stored !== copyBasisOf(item)) stale.push(item.index)
+  }
+  return stale.sort((a, b) => a - b)
+}
+
 export function panelBriefSignature(brief: PanelBrief | undefined): string {
-  return JSON.stringify(
-    brief
-      ? [brief.shot ?? '', brief.staging ?? '', brief.description, brief.expression, brief.action, brief.gesture]
-      : null,
-  )
+  return JSON.stringify(brief ? briefSignatureParts(brief) : null)
 }
 
 export function copySignature(copy: RedrawCopyItem[]): string {
@@ -64,21 +107,7 @@ export function briefsSignature(briefs: PanelBriefItem[]): string {
   return JSON.stringify(
     [...briefs]
       .sort((a, b) => a.index - b.index)
-      .map((item) => [
-        item.index,
-        item.top.shot ?? '',
-        item.top.staging ?? '',
-        item.top.description,
-        item.top.expression,
-        item.top.action,
-        item.top.gesture,
-        item.bottom.shot ?? '',
-        item.bottom.staging ?? '',
-        item.bottom.description,
-        item.bottom.expression,
-        item.bottom.action,
-        item.bottom.gesture,
-      ]),
+      .map((item) => [item.index, ...briefSignatureParts(item.top), ...briefSignatureParts(item.bottom)]),
   )
 }
 
@@ -110,9 +139,11 @@ export function evaluateCoverStaleness(draft: RedrawDraft, characterRefCount: nu
   const snapshot = draft.generation?.cover
   if (!snapshot) return clean(['missing'])
   const publish = ensurePublishPlan(draft)
+  const reasons: StaleReason[] = []
   const currentPrompt = promptForCover(draft, characterRefCount, publish.cover)
-  if (snapshot.prompt !== currentPrompt) return clean(['prompt'])
-  return clean([])
+  if (snapshot.prompt !== currentPrompt) reasons.push('prompt')
+  if (snapshot.title !== publish.cover.title) reasons.push('title')
+  return clean(reasons)
 }
 
 export function evaluatePublishStaleness(draft: RedrawDraft): StaleEvaluation {

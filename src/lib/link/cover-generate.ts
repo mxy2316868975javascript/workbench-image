@@ -48,14 +48,14 @@ async function requestCoverImage(
     throw new AppError({ kind: 'validation', message: '未配置图片模型，无法生成封面' })
   }
   const events = streamImage(
-    { baseUrl: ENDPOINTS.image.baseUrl, apiKey: '' },
+    { baseUrl: ENDPOINTS.image.baseUrl, apiKey: ENDPOINTS.image.apiKey },
     {
       model: ENDPOINTS.image.model,
       prompt: input.prompt,
       n: 1,
       size: XHS_PUBLISH_SPEC.requestSize,
       quality: 'high',
-      partialImages: 3,
+      partialImages: input.onPartial ? 3 : undefined,
       referenceImages: input.referenceDataUrl
         ? [{ dataUrl: input.referenceDataUrl, name: input.referenceName ?? 'reference.png' }]
         : undefined,

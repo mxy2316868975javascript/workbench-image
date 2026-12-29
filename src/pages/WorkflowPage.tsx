@@ -1,7 +1,8 @@
 import { Check, Copy, History, Plus, Sparkles, Workflow } from 'lucide-react'
 import { useState } from 'react'
+import { SettingsButton } from '@/app/layout/SettingsButton'
 import { Badge, Button, PageHeader } from '@/components/ui'
-import { QuestionDraftDialog, RedrawWorkbench } from '@/features/redraw'
+import { ArticleCopyDialog, RedrawWorkbench } from '@/features/redraw'
 import { useRedrawWorkflow } from '@/features/redraw/useRedrawWorkflow'
 import { copyText } from '@/lib/clipboard'
 import { WorkflowGuide } from './workflow/WorkflowGuide'
@@ -9,11 +10,11 @@ import { PROMPT_TEMPLATE, WORKFLOW_STEPS } from './workflow/workflowData'
 
 export function WorkflowPage() {
   const [copied, setCopied] = useState(false)
-  const [questionOpen, setQuestionOpen] = useState(false)
+  const [articleOpen, setArticleOpen] = useState(false)
   const historyCount = useRedrawWorkflow((state) => state.history.length)
   const openHistoryDrawer = useRedrawWorkflow((state) => state.openHistoryDrawer)
   const createWorkflow = useRedrawWorkflow((state) => state.createWorkflow)
-  const createWorkflowFromQuestion = useRedrawWorkflow((state) => state.createWorkflowFromQuestion)
+  const createWorkflowFromSentence = useRedrawWorkflow((state) => state.createWorkflowFromSentence)
   const characterContext = useRedrawWorkflow((state) =>
     [state.draft.characterLabel, state.draft.characterName, state.draft.characterDescription]
       .map((value) => value.trim())
@@ -25,6 +26,7 @@ export function WorkflowPage() {
       state.parsing ||
       state.ocrBusy ||
       state.briefBusy ||
+      state.seriesPlanBusy ||
       state.publishBusy ||
       state.tagBusy ||
       state.generating ||
@@ -69,9 +71,9 @@ export function WorkflowPage() {
               variant="secondary"
               disabled={workflowBusy}
               leftIcon={<Sparkles className="h-3.5 w-3.5" />}
-              onClick={() => setQuestionOpen(true)}
+              onClick={() => setArticleOpen(true)}
             >
-              提问起稿
+              一句话起稿
             </Button>
             <Button
               size="sm"
@@ -89,17 +91,18 @@ export function WorkflowPage() {
             >
               {copied ? '已复制提示词' : '复制提示词模板'}
             </Button>
+            <SettingsButton className="h-8 w-8" />
           </div>
         }
       />
 
       <RedrawWorkbench />
 
-      <QuestionDraftDialog
-        open={questionOpen}
-        onClose={() => setQuestionOpen(false)}
+      <ArticleCopyDialog
+        open={articleOpen}
+        onClose={() => setArticleOpen(false)}
         characterContext={characterContext}
-        onConfirm={createWorkflowFromQuestion}
+        onConfirm={createWorkflowFromSentence}
       />
 
       <section className="mx-auto w-full max-w-[1420px] px-6 pb-12 pt-8">

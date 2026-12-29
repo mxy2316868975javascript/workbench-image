@@ -21,31 +21,46 @@ import {
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { useImageViewer } from '@/components/image-viewer'
 import { Badge, Button, Field, Input, Select, Spinner, Textarea } from '@/components/ui'
+import { resolveCompanionPermission } from '@/lib/characters'
 import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/cn'
 import { formatShortDateTime } from '@/lib/date-time'
 import { platformLabel } from '@/lib/link/types'
 import {
+  fallbackPanelBrief,
   findFingerGestureConflicts,
   findFingerGestureWords,
+  isLegacyPanelBrief,
   isLimbLimitedCharacter,
+  type PanelFieldIssue,
+  scorePanelBrief,
   validatePanelBriefs,
 } from '@/lib/redraw/briefs'
-import { characterPromptOf, sourceImageIndexOf } from '@/lib/redraw/draft'
+import { characterPromptOf, promptForPanel, sourceImageIndexOf } from '@/lib/redraw/draft'
 import { PUBLISH_PLATFORMS, platformPublishText, platformSpec } from '@/lib/redraw/publish'
-import { evaluateCoverStaleness, evaluatePanelStaleness, evaluatePublishStaleness } from '@/lib/redraw/snapshots'
+import {
+  evaluateBriefsStaleness,
+  evaluateCoverStaleness,
+  evaluatePanelStaleness,
+  evaluatePublishStaleness,
+} from '@/lib/redraw/snapshots'
 import { deriveSeriesTags, TAG_TIER_LABELS, TAG_TIER_ORDER } from '@/lib/redraw/tags'
 import {
   type CharacterMode,
+  coverTitleLineCount,
   REDRAW_CANVAS,
   REDRAW_COVER,
   REDRAW_GAP,
   REDRAW_PANEL,
   REDRAW_TITLE,
+  validateCoverTitle,
 } from '@/lib/redraw/template'
 import { deriveRedrawTimeline } from '@/lib/redraw/timeline'
+import { PanelBriefEditor } from './PanelBriefEditor'
+import { PanelPromptPreview } from './PanelPromptPreview'
 import { RedrawHistoryDrawer } from './RedrawHistoryDrawer'
 import { RedrawTimeline } from './RedrawTimeline'
+import { SeriesPlanEditor } from './SeriesPlanEditor'
 import { useRedrawWorkflow } from './useRedrawWorkflow'
 import './redraw.css'
 
@@ -116,6 +131,7 @@ function PublishCard() {
   const coverReady = Boolean(cover.composed)
   const derivedSeries = deriveSeriesTags(s.draft.copy, s.draft.source)
   const seriesValue = publish?.seriesTag?.[spec.language] || derivedSeries[spec.language]
+  const questionText = s.draft.question.trim()
   const publishStale = evaluatePublishStaleness(s.draft)
   const coverStale = cover.panel
     ? evaluateCoverStaleness(s.draft, s.characterRefs.length)
@@ -258,13 +274,13 @@ function PublishCard() {
                 <div className="rdx-publish-row rdx-tag-head">
                   <span className="rdx-publish-label">话题标签</span>
                   <div className="rdx-tag-head-actions">
-                    <span
-                      className={cn(
-                        'rdx-count',
-                        (copy.tags.length < spec.tagMin || copy.tags.length > spec.tagMax) && 'rdx-count-over',
-                      )}
-                    >
+                    <span className={cn('rdx-count', copy.tags.length !== spec.tagMax && 'rdx-count-over')}>
                       {copy.tags.length}/{spec.tagMax}
+                      {copy.tags.length < spec.tagMin
+                        ? ` · 还差 ${spec.tagMin - copy.tags.length} 个`
+                        : copy.tags.length > spec.tagMax
+                          ? ` · 超出 ${copy.tags.length - spec.tagMax} 个，建议优化`
+                          : ' · 核心1 + 方法1 + 系列1'}
                     </span>
                     <Button
                       size="sm"
@@ -294,7 +310,8 @@ function PublishCard() {
                     }}
                   />
                   <span className="rdx-hint">
-                    修改后同步到全部{spec.language === 'en' ? '英文' : '中文'}平台；系列标签不可移除，只会被替换。
+                    修改后同步到全部{spec.language === 'en' ? '英文' : '中文'}平台；系列标签占 3 个名额中的 1
+                    个，不可移除，只会被替换。
                   </span>
                 </div>
                 {copy.tagItems && copy.tagItems.length > 0 ? (
@@ -338,9 +355,11 @@ function PublishCard() {
                       {copy.tags.map((tag) => (
                         <span key={tag} className="rdx-tag">
                           {tag}
-                          <button type="button" aria-label={`移除 ${tag}`} onClick={() => s.removeTag(active, tag)}>
-                            <X className="h-3 w-3" />
-                          </button>
+                          {tag === seriesValue ? null : (
+                            <button type="button" aria-label={`移除 ${tag}`} onClick={() => s.removeTag(active, tag)}>
+                              <X className="h-3 w-3" />
+                            </button>
+                          )}
                         </span>
                       ))}
                     </div>
@@ -365,12 +384,13 @@ function PublishCard() {
                   <Button
                     size="sm"
                     variant="secondary"
+                    disabled={copy.tags.length >= spec.tagMax}
                     onClick={() => {
                       s.addTag(active, tagInput)
                       setTagInput('')
                     }}
                   >
-                    添加
+                    {copy.tags.length >= spec.tagMax ? '已满 3 个' : '添加'}
                   </Button>
                 </div>
                 <div className="rdx-actions-row">
@@ -378,7 +398,7 @@ function PublishCard() {
                     {copied === 'body' ? '已复制正文' : '复制正文'}
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => void copyToClipboard('tags', copy.tags.join(' '))}>
-                    {copied === 'tags' ? '已复制标签' : '复制全部标签'}
+                    {copied === 'tags' ? '已复制标签' : `复制标签（${copy.tags.length} 个）`}
                   </Button>
                   <Button
                     size="sm"
@@ -418,10 +438,9 @@ function PublishCard() {
               ) : null}
               <div className="rdx-cover-head">
                 <div>
-                  <b>封面方案（额外 1 张 · 1080×1408 · 88px 大标题）</b>
+                  <b>封面方案（额外 1 张 · 1080×1408 · {REDRAW_COVER.title.fontSize}px 大标题）</b>
                   <p className="rdx-hint">
-                    标题与副标题会画进封面；表情 / 动作 / 手势 /
-                    道具用于封面主视觉。改标题后点「重新合成封面」，改表演或道具后点「重做封面」。
+                    标题会画进封面；表情 / 动作 / 手势 / 场景 / 光影 / 层次 / 造型用于封面主视觉，改后请重做封面。
                   </p>
                 </div>
                 <div className="rdx-actions-row">
@@ -437,6 +456,17 @@ function PublishCard() {
                       重新合成封面
                     </Button>
                   ) : null}
+                  {coverReady ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      loading={cover.audit?.status === 'running'}
+                      onClick={() => void s.runCoverQa()}
+                      leftIcon={<ScanText className="h-3.5 w-3.5" />}
+                    >
+                      运行封面质检
+                    </Button>
+                  ) : null}
                   <Button
                     size="sm"
                     variant="primary"
@@ -449,6 +479,41 @@ function PublishCard() {
                   </Button>
                 </div>
               </div>
+              {cover.audit?.status === 'error' ? (
+                <div className="rdx-brief-warning" role="status">
+                  <div>封面画面质检失败：{cover.audit.error ?? '未知错误'}</div>
+                </div>
+              ) : null}
+              {cover.audit?.status === 'done' && cover.audit.result && !cover.audit.result.passed ? (
+                <div className="rdx-brief-warning" role="status">
+                  <div>
+                    <b>封面画面质检发现问题：</b>
+                    <span>
+                      {[
+                        ...cover.audit.result.missing,
+                        ...cover.audit.result.detailIssues,
+                        ...cover.audit.result.richnessIssues,
+                        ...cover.audit.result.seriesIssues,
+                        ...cover.audit.result.expressivenessIssues,
+                        ...cover.audit.result.characterChangeIssues,
+                        ...cover.audit.result.companionIssues,
+                        ...cover.audit.result.sceneDepthIssues,
+                      ].join('；') || '画面细节不足'}
+                    </span>
+                    {cover.audit.result.suggestion ? (
+                      <span className="rdx-hint"> 建议：{cover.audit.result.suggestion}</span>
+                    ) : null}
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={coverGenerating}
+                    onClick={() => void s.generateCover()}
+                  >
+                    按问题重做封面
+                  </Button>
+                </div>
+              ) : null}
               <div className="rdx-cover-body">
                 <div className="rdx-cover-preview">
                   {coverReady && cover.composed ? (
@@ -486,19 +551,21 @@ function PublishCard() {
                   {cover.error ? <p className="rdx-gen-error">{cover.error}</p> : null}
                 </div>
                 <div className="rdx-cover-fields">
-                  <Field label={`封面标题（≤${REDRAW_COVER.title.maxChars} 字）`}>
-                    <Input
-                      value={coverPlan.title}
-                      maxLength={REDRAW_COVER.title.maxChars}
-                      onChange={(event) => s.updateCoverPlan({ title: event.target.value })}
-                    />
-                  </Field>
-                  <Field label="副标题（≤16 字，可空）">
-                    <Input
-                      value={coverPlan.subtitle}
-                      onChange={(event) => s.updateCoverPlan({ subtitle: event.target.value })}
-                    />
-                  </Field>
+                  {questionText ? (
+                    <Field label={`封面标题（锁定为输入问题 · 最多 ${REDRAW_COVER.title.maxLines} 行）`}>
+                      <Input value={coverPlan.title} readOnly disabled />
+                    </Field>
+                  ) : (
+                    <Field
+                      label={`封面标题（${coverTitleLineCount(coverPlan.title)}/${REDRAW_COVER.title.maxLines} 行）`}
+                      error={validateCoverTitle(coverPlan.title)[0]}
+                    >
+                      <Input
+                        value={coverPlan.title}
+                        onChange={(event) => s.updateCoverPlan({ title: event.target.value })}
+                      />
+                    </Field>
+                  )}
                   <Field label="角色表情">
                     <Input
                       value={coverPlan.expression}
@@ -537,6 +604,62 @@ function PublishCard() {
                       onChange={(event) => s.updateCoverPlan({ composition: event.target.value })}
                     />
                   </Field>
+                  <Field label="场景与环境">
+                    <Textarea
+                      rows={2}
+                      value={coverPlan.scene ?? ''}
+                      onChange={(event) => s.updateCoverPlan({ scene: event.target.value })}
+                    />
+                  </Field>
+                  <Field label="光影与氛围">
+                    <Textarea
+                      rows={2}
+                      value={coverPlan.lighting ?? ''}
+                      onChange={(event) => s.updateCoverPlan({ lighting: event.target.value })}
+                    />
+                  </Field>
+                  <Field label="画面层次">
+                    <Textarea
+                      rows={2}
+                      value={coverPlan.layers ?? ''}
+                      onChange={(event) => s.updateCoverPlan({ layers: event.target.value })}
+                    />
+                  </Field>
+                  <Field label="角色造型与状态">
+                    <Textarea
+                      rows={2}
+                      value={coverPlan.staging ?? ''}
+                      onChange={(event) => s.updateCoverPlan({ staging: event.target.value })}
+                    />
+                  </Field>
+                  <Field label="情绪节拍与视线">
+                    <Textarea
+                      rows={2}
+                      value={coverPlan.emotionBeat ?? ''}
+                      onChange={(event) => s.updateCoverPlan({ emotionBeat: event.target.value })}
+                    />
+                  </Field>
+                  <Field label="前景遮挡">
+                    <Textarea
+                      rows={2}
+                      value={coverPlan.foreground ?? ''}
+                      onChange={(event) => s.updateCoverPlan({ foreground: event.target.value })}
+                    />
+                  </Field>
+                  <Field label="人物变化（至少 2 处）">
+                    <Textarea
+                      rows={2}
+                      value={coverPlan.characterChange ?? ''}
+                      onChange={(event) => s.updateCoverPlan({ characterChange: event.target.value })}
+                    />
+                  </Field>
+                  <Field label="配角安排（无配角写“无额外配角”）">
+                    <Textarea
+                      rows={2}
+                      value={coverPlan.companion ?? ''}
+                      onChange={(event) => s.updateCoverPlan({ companion: event.target.value })}
+                    />
+                  </Field>
                   <Field label="点击率理由">
                     <Textarea
                       rows={2}
@@ -558,6 +681,7 @@ export function RedrawWorkbench() {
   const s = useRedrawWorkflow()
   const viewer = useImageViewer()
   const [charactersLoading, setCharactersLoading] = useState(false)
+  const [previewPrompt, setPreviewPrompt] = useState<{ title: string; prompt: string } | null>(null)
 
   const boot = s.boot
   useEffect(() => {
@@ -570,6 +694,13 @@ export function RedrawWorkbench() {
   const composedIndexes = useMemo(
     () => copy.map((item) => item.index).filter((index) => Boolean(s.composed[index])),
     [copy, s.composed],
+  )
+  const panelReadyIndexes = useMemo(
+    () =>
+      copy
+        .map((item) => item.index)
+        .filter((index) => Boolean(s.panels[index * 2]) && Boolean(s.panels[index * 2 + 1])),
+    [copy, s.panels],
   )
   const failedCount = useMemo(
     () => Object.values(s.panelMeta).filter((meta) => meta.status === 'error').length,
@@ -587,7 +718,35 @@ export function RedrawWorkbench() {
     () => [...new Set(briefConflicts.flatMap((item) => item.words))].slice(0, 6),
     [briefConflicts],
   )
-  const briefIssues = useMemo(() => validatePanelBriefs(s.draft.briefs), [s.draft.briefs])
+  const companionAllowed = useMemo(() => resolveCompanionPermission(characterPromptOf(s.draft)), [s.draft])
+  const hasDirectorPlan = useMemo(
+    () =>
+      Boolean(
+        s.draft.seriesPlan?.cards.some(
+          (card) =>
+            card.beatTop ||
+            card.beatBottom ||
+            card.landmark ||
+            card.foreground ||
+            card.emotionBeat ||
+            card.storyAction ||
+            card.characterChange ||
+            card.companion,
+        ),
+      ),
+    [s.draft.seriesPlan],
+  )
+  const briefIssues = useMemo(
+    () =>
+      validatePanelBriefs(s.draft.briefs, {
+        enforceRichness: Boolean(s.draft.seriesPlan),
+        enforceDirectorFields: hasDirectorPlan,
+        companionAllowed,
+        seriesPalette: s.draft.seriesPlan?.palette,
+      }),
+    [s.draft.briefs, s.draft.seriesPlan, hasDirectorPlan, companionAllowed],
+  )
+  const briefStaleIndexes = useMemo(() => evaluateBriefsStaleness(s.draft), [s.draft])
   const briefWarningMessages = useMemo(() => {
     const messages: string[] = []
     if (briefConflicts.length > 0) {
@@ -614,7 +773,7 @@ export function RedrawWorkbench() {
   const timeline = deriveRedrawTimeline({
     parsing: s.parsing,
     ocrBusy: s.ocrBusy,
-    briefBusy: s.briefBusy,
+    briefBusy: s.briefBusy || s.seriesPlanBusy,
     characterLoading: s.characterLoading,
     publishBusy: s.publishBusy,
     tagBusy: s.tagBusy,
@@ -686,11 +845,83 @@ export function RedrawWorkbench() {
 
   const questionText = s.draft.question.trim()
 
+  function lowScorePanels(targets: number[]): Array<{ index: number; panel: 'top' | 'bottom' }> {
+    const out: Array<{ index: number; panel: 'top' | 'bottom' }> = []
+    for (const index of targets) {
+      for (const panel of ['top', 'bottom'] as const) {
+        const brief = s.draft.briefs.find((item) => item.index === index)?.[panel]
+        if (!brief || isLegacyPanelBrief(brief)) continue
+        const score =
+          briefIssues.panelScores[`${index}:${panel}`]?.score ??
+          scorePanelBrief(brief, { seriesPalette: s.draft.seriesPlan?.palette }).score
+        if (score < 65) out.push({ index, panel })
+      }
+    }
+    return out
+  }
+
+  function confirmWeakPanels(targets: number[]): { ok: boolean; force: boolean } {
+    const weak = lowScorePanels(targets)
+    if (weak.length === 0) return { ok: true, force: false }
+    const labels = weak.map((task) => `第 ${task.index + 1} 张${task.panel === 'top' ? '上' : '下'}格`).join('、')
+    return { ok: window.confirm(`${labels}分镜丰富度低于 65，仍要生成吗？`), force: true }
+  }
+
+  function handleGeneratePanelsClick() {
+    const { ok, force } = confirmWeakPanels(s.draft.selected)
+    if (!ok) return
+    void s.generatePanels(undefined, force ? { force: true } : undefined)
+  }
+
+  function handleGenerateImageClick(index: number) {
+    const { ok, force } = confirmWeakPanels([index])
+    if (!ok) return
+    void s.generateImage(index, force ? { force: true } : undefined)
+  }
+
+  function handleRegenerateImageClick(index: number) {
+    const { ok, force } = confirmWeakPanels([index])
+    if (!ok) return
+    void s.regenerateImage(index, force ? { force: true } : undefined)
+  }
+
+  function hasEditedBriefs(): boolean {
+    return s.draft.briefs.some(
+      (item) => (item.top.editedFields?.length ?? 0) > 0 || (item.bottom.editedFields?.length ?? 0) > 0,
+    )
+  }
+
+  function handleRegenerateAllBriefs() {
+    if (hasEditedBriefs() && !window.confirm('重新生成分镜会覆盖已手改的分镜字段，是否继续？')) return
+    void s.regenerateBriefs()
+  }
+
+  function handleRegenerateSeriesPlan() {
+    if (hasEditedBriefs() && !window.confirm('重新规划整组会同时重新生成全部分镜，覆盖已手改的分镜字段，是否继续？'))
+      return
+    void s.regenerateSeriesPlan()
+  }
+
+  function handleRegeneratePanel(index: number, panel: 'top' | 'bottom') {
+    const brief = s.draft.briefs.find((entry) => entry.index === index)?.[panel]
+    const edited = brief?.editedFields ?? []
+    if (edited.length > 0 && !window.confirm(`重新生成此格会覆盖已手改字段：${edited.join('、')}，是否继续？`)) return
+    void s.regeneratePanelBrief(index, panel, 'full')
+  }
+
+  function jumpToIssue(issue: PanelFieldIssue) {
+    const element = document.getElementById(`brief-${issue.index}-${issue.panel}-${issue.field}`)
+    if (!element) return
+    element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    const input = element.querySelector('textarea, input') as HTMLElement | null
+    input?.focus()
+  }
+
   return (
     <section className="rdx-workbench" aria-label="双格图文工作台">
       <div className="rdx-toolbar">
         <div className="rdx-toolbar-status">
-          {s.parsing || s.ocrBusy || s.briefBusy || s.generating || s.composing || s.exporting ? (
+          {s.parsing || s.ocrBusy || s.seriesPlanBusy || s.briefBusy || s.generating || s.composing || s.exporting ? (
             <Spinner className="h-3.5 w-3.5" />
           ) : (
             <span className="rdx-dot" aria-hidden="true" />
@@ -699,7 +930,7 @@ export function RedrawWorkbench() {
             {s.parseMessage ||
               s.statusMessage ||
               (questionText
-                ? '来自提问起稿：已填入双格文案与分镜，下一步选形象并生成。'
+                ? '来自一句话起稿：已填入双格文案与分镜，下一步选形象并生成。'
                 : '粘贴链接开始：解析原图与两格文案，选形象，生成，导出。')}
           </span>
         </div>
@@ -735,15 +966,16 @@ export function RedrawWorkbench() {
             icon={<Link2 className="h-4 w-4" />}
             badge={
               <Badge tone={s.parsing ? 'info' : questionText || source ? 'success' : 'muted'}>
-                {s.parsing ? '处理中' : questionText ? '来自提问' : source ? '已解析' : '未开始'}
+                {s.parsing ? '处理中' : questionText ? '来自一句话' : source ? '已解析' : '未开始'}
               </Badge>
             }
           >
             {questionText ? (
               <div className="rdx-source">
                 <div className="rdx-source-main">
-                  <h3>来自提问</h3>
+                  <h3>来自一句话</h3>
                   <p className="rdx-source-caption">{questionText}</p>
+                  <p className="rdx-hint">封面标题将锁定为以上输入原句；生成发布文案后可在封面方案中查看。</p>
                 </div>
                 {s.draft.warnings.length > 0 ? (
                   <details className="rdx-details" open>
@@ -841,8 +1073,17 @@ export function RedrawWorkbench() {
                   <Button
                     size="sm"
                     variant="secondary"
+                    loading={s.seriesPlanBusy}
+                    onClick={handleRegenerateSeriesPlan}
+                    leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                  >
+                    重新规划整组
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
                     loading={s.briefBusy}
-                    onClick={() => void s.regenerateBriefs()}
+                    onClick={handleRegenerateAllBriefs}
                     leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
                   >
                     重新生成分镜
@@ -853,7 +1094,7 @@ export function RedrawWorkbench() {
           >
             {copy.length === 0 ? (
               <p className="rdx-empty">
-                解析链接或使用「提问起稿」后，这里会出现上下双格文案和插画简述；原图双格保持原样，单格和多格自动拆分，文案和简述都可以改。
+                解析链接或使用「一句话起稿」后，这里会出现上下双格文案和插画简述；原图双格保持原样，单格和多格自动拆分，文案和简述都可以改。
               </p>
             ) : (
               <>
@@ -861,19 +1102,41 @@ export function RedrawWorkbench() {
                   <div className="rdx-brief-warning" role="status">
                     <div>
                       <b>分镜需要优化</b>
-                      {briefWarningMessages.map((message) => (
-                        <span key={message}>{message}</span>
+                      {briefConflicts.length > 0 ? (
+                        <span>
+                          {conflictIndexes.length > 8
+                            ? `第 ${conflictIndexes.slice(0, 8).join('、')} 等 ${conflictIndexes.length} 张`
+                            : `第 ${conflictIndexes.join('、')} 张`}
+                          含“{conflictWords.join('、')}”等依赖手指的手势，当前形象不适合
+                        </span>
+                      ) : null}
+                      {briefIssues.fieldIssues.slice(0, 8).map((issue) => (
+                        <button
+                          type="button"
+                          key={`${issue.index}:${issue.panel}:${issue.field}:${issue.code}`}
+                          className="rdx-issue-link"
+                          onClick={() => jumpToIssue(issue)}
+                        >
+                          第 {issue.index + 1} 张{issue.panel === 'top' ? '上' : '下'}格：{issue.message}
+                        </button>
                       ))}
+                      {briefIssues.fieldIssues.length === 0
+                        ? briefIssues.messages.slice(0, 6).map((message) => <span key={message}>{message}</span>)
+                        : null}
                     </div>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      loading={s.briefBusy}
-                      onClick={() => void s.regenerateBriefs()}
-                    >
+                    <Button size="sm" variant="secondary" loading={s.briefBusy} onClick={handleRegenerateAllBriefs}>
                       重新生成分镜并优化
                     </Button>
                   </div>
+                ) : null}
+                {s.draft.seriesPlan ? (
+                  <SeriesPlanEditor
+                    plan={s.draft.seriesPlan}
+                    companionAllowed={companionAllowed}
+                    busy={s.seriesPlanBusy}
+                    onRegenerate={handleRegenerateSeriesPlan}
+                    onChange={(index, patch) => s.updateSeriesCard(index, patch)}
+                  />
                 ) : null}
                 <div className="rdx-copy-list">
                   {copy.map((item) => {
@@ -887,7 +1150,7 @@ export function RedrawWorkbench() {
                         : item.origin === 'split'
                           ? '自动拆解'
                           : item.origin === 'question'
-                            ? '来自提问'
+                            ? '来自一句话'
                             : '原图双格'
                     return (
                       <div key={item.index} className={cn('rdx-copy-row', !checked && 'rdx-dim')}>
@@ -905,7 +1168,7 @@ export function RedrawWorkbench() {
                             <span className="rdx-thumb-empty">
                               {sourceImageIndex === null
                                 ? item.origin === 'question'
-                                  ? '提问初稿'
+                                  ? '一句话初稿'
                                   : '链接文案'
                                 : '无图'}
                             </span>
@@ -913,89 +1176,64 @@ export function RedrawWorkbench() {
                           <span className="rdx-index-badge">#{item.index + 1}</span>
                         </div>
                         <div className="rdx-copy-fields">
+                          {briefStaleIndexes.includes(item.index) ? (
+                            <div className="rdx-brief-stale" role="status">
+                              <span>本卡文案已改，分镜可能过期</span>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                loading={s.briefBusy}
+                                onClick={() =>
+                                  void s.regenerateBriefs({
+                                    targets: [
+                                      { index: item.index, panel: 'top' },
+                                      { index: item.index, panel: 'bottom' },
+                                    ],
+                                  })
+                                }
+                              >
+                                重新生成本卡分镜
+                              </Button>
+                            </div>
+                          ) : null}
                           {(['top', 'bottom'] as const).map((panel) => {
                             const panelLabel = panel === 'top' ? '上格' : '下格'
                             const copyValue = panel === 'top' ? item.top : item.bottom
                             const briefItem = panel === 'top' ? brief?.top : brief?.bottom
+                            const safeBrief = briefItem ?? fallbackPanelBrief()
+                            const card = s.draft.seriesPlan?.cards.find((entry) => entry.index === item.index)
+                            const beat = panel === 'top' ? card?.beatTop : card?.beatBottom
                             return (
-                              <div className="rdx-panel-cell" key={panel}>
-                                <div className="rdx-mini-field">
-                                  <span>{panelLabel}文案</span>
-                                  <Textarea
-                                    rows={2}
-                                    aria-label={`第 ${item.index + 1} 张${panelLabel}文案`}
-                                    value={copyValue}
-                                    onChange={(event) => s.updateCopy(item.index, { [panel]: event.target.value })}
-                                    placeholder={`${panelLabel}标题`}
-                                  />
-                                </div>
-                                <div className="rdx-mini-field">
-                                  <span>{panelLabel}插画简述</span>
-                                  <Textarea
-                                    rows={2}
-                                    aria-label={`第 ${item.index + 1} 张${panelLabel}插画简述`}
-                                    value={briefItem?.description ?? ''}
-                                    onChange={(event) =>
-                                      s.updateBrief(item.index, panel, { description: event.target.value })
-                                    }
-                                    placeholder="角色动作 + 2–3 个象征物 + 状态细节"
-                                  />
-                                </div>
-                                <div className="rdx-mini-field">
-                                  <span>{panelLabel}景别视角</span>
-                                  <Textarea
-                                    rows={1}
-                                    aria-label={`第 ${item.index + 1} 张${panelLabel}景别视角`}
-                                    value={briefItem?.shot ?? ''}
-                                    onChange={(event) => s.updateBrief(item.index, panel, { shot: event.target.value })}
-                                    placeholder="全身侧身 / 半身特写 / 微俯视"
-                                  />
-                                </div>
-                                <div className="rdx-mini-field">
-                                  <span>{panelLabel}造型与配角</span>
-                                  <Textarea
-                                    rows={2}
-                                    aria-label={`第 ${item.index + 1} 张${panelLabel}造型与配角`}
-                                    value={briefItem?.staging ?? ''}
-                                    onChange={(event) =>
-                                      s.updateBrief(item.index, panel, { staging: event.target.value })
-                                    }
-                                    placeholder="临时配饰 / 状态 / 小跟班；没有写无额外配饰"
-                                  />
-                                </div>
-                                <div className="rdx-perf-grid">
-                                  <input
-                                    className="rdx-perf-input"
-                                    aria-label={`第 ${item.index + 1} 张${panelLabel}表情`}
-                                    value={briefItem?.expression ?? ''}
-                                    onChange={(event) =>
-                                      s.updateBrief(item.index, panel, { expression: event.target.value })
-                                    }
-                                    placeholder="表情"
-                                  />
-                                  <input
-                                    className="rdx-perf-input"
-                                    aria-label={`第 ${item.index + 1} 张${panelLabel}动作`}
-                                    value={briefItem?.action ?? ''}
-                                    onChange={(event) =>
-                                      s.updateBrief(item.index, panel, { action: event.target.value })
-                                    }
-                                    placeholder="动作"
-                                  />
-                                  <input
-                                    className="rdx-perf-input"
-                                    aria-label={`第 ${item.index + 1} 张${panelLabel}手势`}
-                                    value={briefItem?.gesture ?? ''}
-                                    onChange={(event) =>
-                                      s.updateBrief(item.index, panel, { gesture: event.target.value })
-                                    }
-                                    placeholder="手势"
-                                  />
-                                </div>
-                              </div>
+                              <PanelBriefEditor
+                                key={panel}
+                                imageIndex={item.index}
+                                panel={panel}
+                                copyValue={copyValue}
+                                brief={safeBrief}
+                                beat={beat}
+                                score={briefIssues.panelScores[`${item.index}:${panel}`]}
+                                issues={briefIssues.fieldIssues.filter(
+                                  (issue) => issue.index === item.index && issue.panel === panel,
+                                )}
+                                legacy={isLegacyPanelBrief(briefItem)}
+                                stale={briefStaleIndexes.includes(item.index)}
+                                companionAllowed={companionAllowed}
+                                busyTarget={s.briefBusyTargets.includes(`${item.index}:${panel}`)}
+                                onCopyChange={(value) => s.updateCopy(item.index, { [panel]: value })}
+                                onUpdate={(patch) => s.updateBrief(item.index, panel, patch)}
+                                onRegenerate={() => handleRegeneratePanel(item.index, panel)}
+                                onEnrich={() => void s.regeneratePanelBrief(item.index, panel, 'enrich')}
+                                onPreview={() =>
+                                  setPreviewPrompt({
+                                    title: `第 ${item.index + 1} 张${panelLabel}提示词`,
+                                    prompt: promptForPanel(s.draft, Math.max(1, characterRefCount), item, brief, panel),
+                                  })
+                                }
+                              />
                             )
                           })}
                         </div>
+
                         <div className="rdx-copy-side">
                           <div className="rdx-origin-tags">
                             <Badge tone="muted">{originLabel}</Badge>
@@ -1217,8 +1455,8 @@ export function RedrawWorkbench() {
             title="风格与模板"
             icon={<Palette className="h-4 w-4" />}
             badge={
-              <Badge tone={s.draft.styleOverride ? 'info' : 'muted'}>
-                {s.draft.styleOverride ? '角色自带画风' : '固定模板'}
+              <Badge tone={s.draft.useCharacterStyle && s.draft.styleOverride ? 'info' : 'muted'}>
+                {s.draft.useCharacterStyle && s.draft.styleOverride ? '角色自带画风' : '默认复古图鉴'}
               </Badge>
             }
           >
@@ -1231,21 +1469,42 @@ export function RedrawWorkbench() {
               </span>
               <span>标题 {REDRAW_TITLE.fontSize}px</span>
               <span>间距 {REDRAW_GAP}px</span>
-              <span>Songti SC Black</span>
+              <span>吸管体</span>
               <span>#3B2A1E</span>
             </div>
-            {s.draft.styleOverride ? (
-              <p className="rdx-hint">
-                当前角色自带画风，覆盖工作流默认风格；羊皮纸底、双线框与上下双格留白版式保持不变。
-              </p>
+            <label className="rdx-check">
+              <input
+                type="checkbox"
+                checked={s.draft.useCharacterStyle === true}
+                onChange={(event) => s.setUseCharacterStyle(event.target.checked)}
+              />
+              <span>使用角色卡自带画风（默认关闭，推荐保留默认复古图鉴风格）</span>
+            </label>
+            {s.draft.useCharacterStyle && !s.draft.styleOverride ? (
+              <p className="rdx-hint">当前角色卡没有填写「出图画风」，仍使用默认复古图鉴风格。</p>
             ) : null}
+            {s.draft.useCharacterStyle && s.draft.styleOverride ? (
+              <p className="rdx-hint">
+                已显式启用角色自带画风，覆盖复古图鉴画风；羊皮纸底、固定外框与上下双格版式保持不变。
+              </p>
+            ) : (
+              <p className="rdx-hint">默认使用做旧羊皮纸 + 铜版画墨线淡彩风格，并附带复古画风参考图。</p>
+            )}
             <details className="rdx-details">
-              <summary>{s.draft.styleOverride ? '风格提示词（当前角色自带）' : '风格提示词（可编辑）'}</summary>
+              <summary>
+                {s.draft.useCharacterStyle && s.draft.styleOverride
+                  ? '风格提示词（当前角色自带）'
+                  : '风格提示词（可编辑）'}
+              </summary>
               <div className="rdx-style-box">
                 <Textarea
                   rows={7}
-                  value={s.draft.styleOverride?.prompt ?? s.draft.stylePrompt}
-                  readOnly={Boolean(s.draft.styleOverride)}
+                  value={
+                    s.draft.useCharacterStyle && s.draft.styleOverride
+                      ? s.draft.styleOverride.prompt
+                      : s.draft.stylePrompt
+                  }
+                  readOnly={Boolean(s.draft.useCharacterStyle && s.draft.styleOverride)}
                   onChange={(event) => s.setStylePrompt(event.target.value)}
                   aria-label="风格提示词"
                 />
@@ -1256,7 +1515,9 @@ export function RedrawWorkbench() {
                     onClick={s.resetStylePrompt}
                     leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
                   >
-                    {s.draft.styleOverride ? '清除角色画风并恢复默认复古图鉴风格' : '恢复默认复古图鉴风格'}
+                    {s.draft.useCharacterStyle && s.draft.styleOverride
+                      ? '清除角色画风并恢复默认复古图鉴风格'
+                      : '恢复默认复古图鉴风格'}
                   </Button>
                 </div>
               </div>
@@ -1298,7 +1559,7 @@ export function RedrawWorkbench() {
                       size="sm"
                       variant="primary"
                       disabled={selected.length === 0 || s.characterRefs.length === 0}
-                      onClick={() => void s.generatePanels()}
+                      onClick={handleGeneratePanelsClick}
                       leftIcon={<Play className="h-3.5 w-3.5" />}
                     >
                       开始生成
@@ -1332,7 +1593,7 @@ export function RedrawWorkbench() {
               <>
                 <div className="rdx-gen-meta">
                   <span>
-                    已选 {selected.length} / {copy.length} 张，共 {selected.length * 2} 格；单格 1536×1024，2
+                    已选 {selected.length} / {copy.length} 张，共 {selected.length * 2} 格；单格 3840×2560，2
                     并发。单张生成/重做只对勾选的图片生效。
                   </span>
                   {s.characterRefs.length === 0 ? (
@@ -1460,7 +1721,7 @@ export function RedrawWorkbench() {
                                 size="sm"
                                 variant="secondary"
                                 disabled={s.generating || s.characterRefs.length === 0}
-                                onClick={() => void s.generateImage(item.index)}
+                                onClick={() => handleGenerateImageClick(item.index)}
                               >
                                 生成这张
                               </Button>
@@ -1470,7 +1731,7 @@ export function RedrawWorkbench() {
                                 size="sm"
                                 variant="ghost"
                                 disabled={s.generating || s.characterRefs.length === 0}
-                                onClick={() => void s.regenerateImage(item.index)}
+                                onClick={() => handleRegenerateImageClick(item.index)}
                               >
                                 重做这张
                               </Button>
@@ -1499,17 +1760,19 @@ export function RedrawWorkbench() {
               </Badge>
             }
             actions={
-              composedIndexes.length > 0 ? (
+              panelReadyIndexes.length > 0 ? (
                 <div className="rdx-actions-row">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    loading={composedIndexes.some((index) => s.characterQa[index]?.status === 'running')}
-                    onClick={() => void s.runCharacterQa()}
-                    leftIcon={<ScanText className="h-3.5 w-3.5" />}
-                  >
-                    运行角色质检
-                  </Button>
+                  {composedIndexes.length > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={composedIndexes.some((index) => s.characterQa[index]?.status === 'running')}
+                      onClick={() => void s.runCharacterQa()}
+                      leftIcon={<ScanText className="h-3.5 w-3.5" />}
+                    >
+                      运行角色质检
+                    </Button>
+                  ) : null}
                   <Button
                     size="sm"
                     variant="secondary"
@@ -1524,7 +1787,11 @@ export function RedrawWorkbench() {
             }
           >
             {composedIndexes.length === 0 ? (
-              <p className="rdx-empty">两格都生成后会自动合成；改过文案或简述后点「全部重新合成」刷新标题与 QA。</p>
+              <p className="rdx-empty">
+                {panelReadyIndexes.length > 0
+                  ? `已有 ${panelReadyIndexes.length} 张上下格就绪但还没有成图，请点「全部重新合成」；失败原因会显示在顶部错误栏。`
+                  : '两格都生成后会自动合成；改过文案或简述后点「全部重新合成」刷新标题与 QA。'}
+              </p>
             ) : (
               <>
                 <div className="rdx-table-wrap">
@@ -1545,7 +1812,16 @@ export function RedrawWorkbench() {
                         const characterQa = s.characterQa[index]
                         const characterIssues =
                           characterQa?.result && !characterQa.result.passed
-                            ? [...characterQa.result.missing, ...characterQa.result.detailIssues]
+                            ? [
+                                ...characterQa.result.missing,
+                                ...characterQa.result.detailIssues,
+                                ...(characterQa.result.richnessIssues ?? []),
+                                ...(characterQa.result.seriesIssues ?? []),
+                                ...(characterQa.result.expressivenessIssues ?? []),
+                                ...(characterQa.result.characterChangeIssues ?? []),
+                                ...(characterQa.result.companionIssues ?? []),
+                                ...(characterQa.result.sceneDepthIssues ?? []),
+                              ]
                             : []
                         const characterCell =
                           characterQa?.status === 'running' ? (
@@ -1565,7 +1841,7 @@ export function RedrawWorkbench() {
                                   type="button"
                                   className="rdx-retry"
                                   disabled={s.generating || !selected.includes(index)}
-                                  onClick={() => void s.regenerateImage(index)}
+                                  onClick={() => handleRegenerateImageClick(index)}
                                 >
                                   按问题重做
                                 </button>
@@ -1699,6 +1975,13 @@ export function RedrawWorkbench() {
         </div>
       </div>
       <RedrawHistoryDrawer />
+      {previewPrompt ? (
+        <PanelPromptPreview
+          title={previewPrompt.title}
+          prompt={previewPrompt.prompt}
+          onClose={() => setPreviewPrompt(null)}
+        />
+      ) : null}
     </section>
   )
 }

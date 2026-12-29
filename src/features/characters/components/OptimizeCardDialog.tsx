@@ -68,7 +68,7 @@ export function OptimizeCardDialog({ draft, references, onApply, onClose }: Opti
           overwrite,
         },
         {
-          endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+          endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
           model: ENDPOINTS.text.model,
           signal: controller.signal,
         },

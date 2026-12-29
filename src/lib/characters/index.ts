@@ -19,7 +19,14 @@ export {
 } from './calibrate'
 export {
   buildDolphinDraft,
+  DOLPHIN_FAMILY_VARIANTS,
+  DOLPHIN_NEGATIVE_PROMPT,
   DOLPHIN_SHOT_IDS,
+  DOLPHIN_STYLE_MODES,
+  DOLPHIN_VINTAGE_NEGATIVE_PROMPT,
+  dolphinVintageProfilePatch,
+  isUnmodifiedCurrentDolphin,
+  isUnmodifiedGlossyDolphin,
   isUnmodifiedLegacyDolphin,
   isUnmodifiedVintageDolphin,
 } from './dolphin'
@@ -45,7 +52,13 @@ export {
   type CharacterOptimizeResult,
   optimizeCharacter,
 } from './optimize'
-export { buildCharacterPrompt, buildImagePrompt, buildShotPrompt } from './prompt'
+export {
+  buildCharacterPrompt,
+  buildImagePrompt,
+  buildRedrawCharacterContext,
+  buildShotPrompt,
+  resolveCompanionPermission,
+} from './prompt'
 export { buildPromptStudioDraft, PROMPT_STUDIO_GENERATION } from './promptStudio'
 export { type CharacterRepairResult, repairCard } from './repair'
 export {

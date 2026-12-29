@@ -27,7 +27,7 @@ export async function verifyImageText(input: {
     throw new AppError({ kind: 'validation', message: '未配置文本模型，无法校对' })
   }
   const ctx: NoteVisionContext = {
-    endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+    endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     model: ENDPOINTS.text.model,
     signal: input.signal,
   }

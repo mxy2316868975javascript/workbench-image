@@ -170,7 +170,7 @@ export async function repairCard(
   options: RepairCharacterOptions,
 ): Promise<CharacterRepairResult> {
   if (!options.model.trim()) {
-    throw new AppError({ kind: 'validation', message: '请先在 .env 配置 VITE_TEXT_MODEL' })
+    throw new AppError({ kind: 'validation', message: '请先在「设置」或 .env 配置文本模型' })
   }
 
   const content: ChatContentPart[] = [{ type: 'text', text: buildRepairPrompt(input) }]
@@ -187,7 +187,7 @@ export async function repairCard(
   const { chatJson } = await import('../openai/json.ts')
   const result = await chatJson(
     options.endpoint,
-    { model: options.model, messages, temperature: 0.3 },
+    { model: options.model, messages, temperature: 0.3, extra: { thinking: { type: 'disabled' } } },
     {
       baseMaxTokens: 2000,
       maxMaxTokens: 4000,

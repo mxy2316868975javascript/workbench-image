@@ -129,7 +129,7 @@ export function useShotGeneration({
     seed: number | undefined,
     signal: AbortSignal,
   ): Promise<GeneratedShot> => {
-    if (!isEndpointConfigured(ENDPOINTS.image)) throw Error('请先在 .env 配置图片端点和模型')
+    if (!isEndpointConfigured(ENDPOINTS.image)) throw Error('请先在「设置」或 .env 配置图片端点和模型')
     if (!request.prompt.trim()) throw Error('提示词为空')
 
     const options = generationRef.current
@@ -137,7 +137,7 @@ export function useShotGeneration({
     const negativePrompt = (request.negativePrompt ?? options.negativePrompt).trim()
     streamErrorRef.current = null
     const result = await stream.start(
-      { baseUrl: ENDPOINTS.image.baseUrl, apiKey: '' },
+      { baseUrl: ENDPOINTS.image.baseUrl, apiKey: ENDPOINTS.image.apiKey },
       {
         model: ENDPOINTS.image.model.trim(),
         prompt: request.prompt,
@@ -173,7 +173,7 @@ export function useShotGeneration({
       options.consistency.mode === 'off'
         ? null
         : await scoreImage(
-            { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+            { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
             ENDPOINTS.text.model,
             references,
             url,

@@ -1,5 +1,6 @@
 import { Layers, Plus, Sparkles, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { SettingsButton } from '@/app/layout/SettingsButton'
 import { Badge, Button, PageHeader, Spinner } from '@/components/ui'
 import { cn } from '@/lib/cn'
 import type { NailMode } from '@/lib/nail/types'
@@ -90,6 +91,7 @@ export function NailsPage() {
             >
               {creating ? 'AI 构思中' : '新建项目'}
             </Button>
+            <SettingsButton size="sm" className="h-8 w-8" />
           </div>
         }
       />

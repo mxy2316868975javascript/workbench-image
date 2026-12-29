@@ -1,8 +1,8 @@
-/** 双格重绘生图：单格固定 1536×1024，参考图按「角色图在前、风格图在后」传入。 */
+/** 双格重绘生图：单格固定 3840×2560，参考图按「角色图在前、风格图在后」传入。 */
 
 import { ENDPOINTS, isEndpointConfigured } from '../endpoints.ts'
 import { AppError } from '../errors.ts'
-import { imageToDataUrl, streamImage } from '../openai/images.ts'
+import { ensureImageDataUrl, imageToDataUrl, streamImage } from '../openai/images.ts'
 import { IMAGE_CONNECT_TIMEOUT_MS, IMAGE_IDLE_TIMEOUT_MS } from '../openai/timeouts.ts'
 import { REDRAW_COVER, REDRAW_GENERATION } from './template.ts'
 
@@ -39,13 +39,13 @@ export async function generateRedrawImage(input: GenerateRedrawImageInput): Prom
   const hasReference = references.length > 0
 
   const events = streamImage(
-    { baseUrl: ENDPOINTS.image.baseUrl, apiKey: '' },
+    { baseUrl: ENDPOINTS.image.baseUrl, apiKey: ENDPOINTS.image.apiKey },
     {
       model: ENDPOINTS.image.model,
       prompt: input.prompt,
       n: 1,
       size,
-      partialImages: 3,
+      partialImages: input.onPartial ? 3 : undefined,
       referenceImages: hasReference
         ? references.map((item, index) => ({
             dataUrl: item.dataUrl,
@@ -66,19 +66,20 @@ export async function generateRedrawImage(input: GenerateRedrawImageInput): Prom
 
   for await (const event of events) {
     if (event.type === 'done') continue
-    const dataUrl = imageToDataUrl(event.image)
-    if (!dataUrl) continue
+    const raw = imageToDataUrl(event.image)
+    if (!raw) continue
     if (event.type === 'partial') {
-      input.onPartial?.(dataUrl)
+      if (raw.startsWith('data:image/')) input.onPartial?.(raw)
       continue
     }
+    const dataUrl = await ensureImageDataUrl(raw, input.signal)
     return { dataUrl, prompt: input.prompt, size, seed: event.image.seed }
   }
 
   throw new AppError({ kind: 'network', message: '图片模型没有返回图片' })
 }
 
-/** 文字描述生成形象参考图：不带参考图，固定 1024×1024。 */
+/** 文字描述生成形象参考图：不带参考图，固定 3840×3840。 */
 export async function generateRedrawCharacterRef(input: {
   prompt: string
   signal?: AbortSignal
@@ -86,14 +87,14 @@ export async function generateRedrawCharacterRef(input: {
 }): Promise<GenerateRedrawImageResult> {
   return generateRedrawImage({
     prompt: input.prompt,
-    size: '1024x1024',
+    size: '3840x3840',
     signal: input.signal,
     onPartial: input.onPartial,
     label: '形象参考图',
   })
 }
 
-/** 额外封面：优先 3:4（1080×1440），接口不接受时退回 1024×1536。 */
+/** 额外封面：优先 3:4（2880×3840），接口不接受时退回 1024×1536。 */
 export async function generateRedrawCover(input: {
   prompt: string
   referenceImages: RedrawReference[]

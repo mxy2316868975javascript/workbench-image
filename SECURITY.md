@@ -16,7 +16,7 @@ https://github.com/mxy2316868975javascript/workbench-image/security/advisories/n
 
 ## 本项目的数据与密钥模型
 
-- 图片、历史、设置与 API 密钥只写入浏览器 IndexedDB，没有服务端存储。
+- 图片、历史、设置与 API 密钥只写入浏览器 IndexedDB，没有服务端存储。页面「设置」弹窗保存的端点配置（含 API Key）存在 IndexedDB `settings` 表，不进入草稿、导出包或调用日志。
 - IndexedDB 没有内建加密。任何能执行脚本的 XSS、恶意浏览器扩展、或有权限的本地用户都可能读到密钥；请使用限额、可随时吊销的 Key，不要在共享浏览器配置里保存长期密钥。
 - `/api/relay` 只在本地 dev/preview 进程内转发请求，不落盘、不记录请求体。它只接受 `127.0.0.1` / `::1` 的回环请求，并校验 Host / Origin；不要用 `--host 0.0.0.0` 把 preview 暴露出去。
 - `VITE_*` 环境变量会被打包进前端产物，等同于公开信息，**不要用它承载真实密钥**。生产构建检测到名称像密钥的 `VITE_*` 非空会直接失败；CI 还会扫描源码与 `dist/`。

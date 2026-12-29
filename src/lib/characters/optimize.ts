@@ -4,6 +4,7 @@
  */
 
 import { AppError } from '../errors.ts'
+import { resizeDataUrl } from '../image-data.ts'
 import type { ChatContentPart, ChatMessage, OpenAIEndpoint } from '../openai/types.ts'
 import { createCharacterAsset } from './assets.ts'
 import { extractImportJson } from './import.ts'
@@ -134,11 +135,14 @@ export async function optimizeCharacter(
   options: OptimizeCharacterOptions,
 ): Promise<CharacterOptimizeResult> {
   if (!options.model.trim()) {
-    throw new AppError({ kind: 'validation', message: '请先在 .env 配置 VITE_TEXT_MODEL' })
+    throw new AppError({ kind: 'validation', message: '请先在「设置」或 .env 配置文本模型' })
   }
 
   const content: ChatContentPart[] = [{ type: 'text', text: buildOptimizePrompt(input) }]
-  for (const image of (input.referenceImages ?? []).slice(0, 3)) {
+  const images = await Promise.all(
+    (input.referenceImages ?? []).slice(0, 3).map((image) => resizeDataUrl(image, 1024, 0.85)),
+  )
+  for (const image of images) {
     content.push({ type: 'image_url', image_url: { url: image } })
   }
 
@@ -151,7 +155,7 @@ export async function optimizeCharacter(
   const { chatJson } = await import('../openai/json.ts')
   const result = await chatJson(
     options.endpoint,
-    { model: options.model, messages, temperature: 0.5 },
+    { model: options.model, messages, temperature: 0.5, extra: { thinking: { type: 'disabled' } } },
     {
       baseMaxTokens: 3000,
       maxMaxTokens: 6000,

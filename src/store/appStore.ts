@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-export type DialogKind = 'about'
+export type DialogKind = 'about' | 'settings'
 export type ToastTone = 'success' | 'error'
 
 export interface Toast {

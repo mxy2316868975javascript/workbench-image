@@ -6,7 +6,7 @@
 
 先建立一个能长期扩展的壳：工具链、样式系统、布局、状态层、路由和 env 端点。业务模块按 feature 逐个接入，不一次性搬运旧实现。
 
-当前不做：云端同步、账号、生产环境 relay、发布到小红书、产品图层、OpenAI tool calling、页面内端点配置。多项目、队列、历史、批量导出和备份已经接入。
+当前不做：云端同步、账号、生产环境 relay、发布到小红书、产品图层、OpenAI tool calling。多项目、队列、历史、批量导出和备份已经接入。
 
 ## 运行时分层
 
@@ -101,7 +101,7 @@ streamChat / streamImage  ──recordActivity──▶  lib/model-activity.ts�
 
 v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号已到、但表或索引不完整”的历史库。v10 删除已下线的图文、拼豆和独立生图模块遗留的 12 张表，v12 删除漫画与创作模块遗留的 6 张表（`projects`、`projectDrafts`、`comicImages`、`jobs`、`labSessions`、`labSessionImages`），v13 删除只写不读的 `generationHistory` 表并清理旧索引（`characters.by-name`、`characters.by-archived`、`linkImages.by-created`），v14 新增的模块表在 v15 随模块下线一并删除（表名加入 `REMOVED_STORES`）：`upgradeDatabase` 先 `deleteObjectStore`、清理 `REMOVED_INDEXES` 再 `ensureSchema`，`openWithRepair` 也会在检测到遗留表或旧索引时升一版清理，旧表数据不再保留。
 
-端点配置不落库：端点和模型只从 env 读，API Key 由代理注入。角色卡仓储在 `lib/characters/repo.ts`，读取时用 `sanitizeCard` 修复旧记录，写入时卡片与图片在同一个事务提交，删除角色卡会一并清掉图片 Blob。
+端点默认从 env 读，API Key 默认由代理注入；页面「设置」弹窗可把图片/文本端点的 baseUrl、model、API Key 与图片参考图模式保存到 IndexedDB `settings` 表的 `endpoints` 键作为本地覆盖，Key 不进入草稿、导出包或调用日志。角色卡仓储在 `lib/characters/repo.ts`，读取时用 `sanitizeCard` 修复旧记录，写入时卡片与图片在同一个事务提交，删除角色卡会一并清掉图片 Blob。
 
 角色卡镜头使用 `promptMode`（`full` / `legacy`）、`negativePrompt`、`seed`、`view` 和卡片级 `threeViewsInitialized`；`full` 模式把 `prompt` 原样发送，`legacy` 旧卡继续用画风 + 角色卡 + 固定要求拼接，旧记录读取时补默认值。卡片另含 `CharacterPersona`（性格/语气/身份与世界观/内容边界）、`CharacterColor.role`（主色/辅色/点缀）和 `expressions` / `poses` 槽位（稳定 id、一句描述、可选 `imageId`）；表情/动作上传图以 `kind: expression | pose` 和 `assetId` 存在 `characterImages`，复制和备份导入时重映射槽位与镜头参考图 id。每张卡打开编辑器时由 `ensureThreeViewShots` 补正面/侧面/背面三个 `view` 槽位（`1024x1536`、`reference`、full），默认用封面当参考，按需生成；生成的图作为 reference 保存并带上 `shotId/label`，重开后可回显到对应槽位。参考图上限 8，镜头上限 12（导入 JSON 最多 9 + 3 个三视图）。小红书链接由本地 Vite 中间件 `scripts/xhs-extract.mjs` 读取分享页和配图，配图转 data URL 后交给 `VITE_TEXT_*` 多模态模型分析；分析结果里的原图会作为角色编辑器的初始参考图。角色资产库的「提示词生图」弹窗复用 `useShotGeneration` 单张生成，`buildPromptStudioDraft` 把结果整理成 full 镜头（含三视图槽位），生成图作为封面、上传图作为参考图，通过 `characters.save` 一次写入。内置示例「双马尾」「知性顾问」「干练主理人」「温柔专家」「阿团」由 `features/characters/seed.ts` 在首次打开时写入，每个角色有独立 `settings` 标记，只注入一次；封面在 `public/seed/`，提示词在 `PROMPT_PRESETS` 的对应预设里。
 
@@ -131,7 +131,7 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 | `/workflow` | `pages/WorkflowPage.tsx`（页顶 `features/redraw` 工作台，页底折叠 `pages/workflow/WorkflowGuide.tsx` 手册） |
 | `*` | `pages/NotFoundPage.tsx` |
 
-`/workflow` 的双格重绘工作台：左侧 8 步进度时间轴（`lib/redraw/timeline.ts` 按状态派生，`RedrawTimeline` 用过渡填充线并支持点击跳转）；顶部「新建工作流」立即创建独立空白任务并写入 `redrawProjects`（保留角色与风格），01「内容来源」支持贴链接（`draft.urlInput` 实时持久化，解析链接元数据与原图后自动接后续全流程）；解析先由 `ocr.ts` 逐图判定版式并提取全部文本块，再由 `source-copy.ts` 统一转为上下双格：原图双格直接保留，单格补齐下格承接，多格/长图按内容拆成 1 到多组，无图或全无文字时用标题/正文/标签拆解，完全没有文字则报错；`RedrawCopyItem` 记录 `sourceImageIndex / sourceLayout / origin / inferredBottom`，文案索引与来源图索引解耦，重 OCR 单张时按来源图替换并重排索引；链接解析、两格文案与分镜（画面简述 + 表情/动作/手势，`briefs.ts` 参考相邻文案上下文生成、校验重复分镜与道具过载并自动修复一次及肢体适配；`prompt.ts` 将角色表演块置于插画简述之前并声明最高优先级、不照搬参考图默认表情/站姿与按肢体适配手势）；生成快照与过期检测在 `lib/redraw/snapshots.ts`（记录每格/封面真实提示词与发布文案依据，变更后标记过期，导出优先使用快照真实提示词并在 QA/manifest 警告），封面方案支持按角色肢体适配后重做、角色卡/上传/文字形象、9 平台发布文案（`lib/redraw/publish.ts`，国内 6 平台中文、海外 3 平台英文，含标题候选/正文/封面方案与分层话题标签；标签分层、系列标签、原笔记候选与兜底规则在 `lib/redraw/tags.ts`，支持只重写单平台或全部平台标签）、单格与单张生成/重做、固定模板合成、统一 66px 标题、自动 QA、额外封面图（88px 标题单格版式）、全流程交付包与历史记录。纯逻辑在 `lib/redraw/`（类型/迁移/提示词派生在 `draft.ts`，历史摘要与清洗在 `history.ts`，与当前导出共用的打包逻辑在 `package.ts`），状态在 `features/redraw/useRedrawWorkflow.ts`，图片 Blob 复用 `linkImages`（新任务 `draftId = redraw:<historyId>`，旧草稿迁移时保留原 `draftId` 作为 `imageDraftId`），当前草稿存 `localStorage`，每次任务完整快照存 IndexedDB `redrawProjects`；解析、生成、封面、清空、导出等关键节点自动落库，编辑防抖更新当前记录，顶部「历史记录」抽屉可打开恢复、直接导出或两段确认删除（删除记录同时清理图片，不自动淘汰）；启动时会清理并删除旧版「贴文案」「贴链接提炼」历史任务及其图片。
+`/workflow` 的双格重绘工作台：左侧 8 步进度时间轴（`lib/redraw/timeline.ts` 按状态派生，`RedrawTimeline` 用过渡填充线并支持点击跳转）；顶部「新建工作流」立即创建独立空白任务并写入 `redrawProjects`（保留角色与风格），01「内容来源」支持贴链接（`draft.urlInput` 实时持久化，解析链接元数据与原图后自动接后续全流程）；解析先由 `ocr.ts` 逐图判定版式并提取全部文本块，再由 `source-copy.ts` 统一转为上下双格：原图双格直接保留，单格补齐下格承接，多格/长图按内容拆成 1 到多组，无图或全无文字时用标题/正文/标签拆解，完全没有文字则报错；`RedrawCopyItem` 记录 `sourceImageIndex / sourceLayout / origin / inferredBottom`，文案索引与来源图索引解耦，重 OCR 单张时按来源图替换并重排索引；链接解析、两格文案与分镜（画面简述 + 表情/动作/手势，`briefs.ts` 参考相邻文案上下文生成、校验重复分镜与道具过载并自动修复一次及肢体适配；`prompt.ts` 将角色表演块置于插画简述之前并声明最高优先级、不照搬参考图默认表情/站姿与按肢体适配手势）；生成快照与过期检测在 `lib/redraw/snapshots.ts`（记录每格/封面真实提示词与发布文案依据，变更后标记过期，导出优先使用快照真实提示词并在 QA/manifest 警告），封面方案支持按角色肢体适配后重做、角色卡/上传/文字形象、9 平台发布文案（`lib/redraw/publish.ts`，国内 6 平台中文、海外 3 平台英文，含标题候选/正文/封面方案与分层话题标签；标签分层、系列标签、原笔记候选与兜底规则在 `lib/redraw/tags.ts`，支持只重写单平台或全部平台标签）、单格与单张生成/重做、固定模板合成、统一 56px 吸管体标题（Workbench Xiguan 500，封面 78px；标题直接叠在满版插画顶部，顶端固定 `topOffset`、左右按墨迹居中，带浅色细描边/柔光，不预留独立标题带或标题框；检测完整真实插画 bbox（排除模型纸带、圆角内框与外边框）并铺满上下格共用的单格视口（轻微比例差时居中裁掉边缘少量背景，偏差超过 8% 时完整 contain 并写入 QA 告警），视口外框由合成层按模板坐标统一绘制；内容/封面提示词要求插画铺满整格、顶部约 20% 保持简洁背景供叠字，不再预留空白标题区；默认使用复古图鉴画风与风格参考图，角色卡自带画风仅在显式开启 `useCharacterStyle` 时覆盖；空白单格拒绝合成）、自动 QA、额外封面图（78px 标题单格版式）、全流程交付包与历史记录。纯逻辑在 `lib/redraw/`（类型/迁移/提示词派生在 `draft.ts`，历史摘要与清洗在 `history.ts`，与当前导出共用的打包逻辑在 `package.ts`），状态在 `features/redraw/useRedrawWorkflow.ts`，图片 Blob 复用 `linkImages`（新任务 `draftId = redraw:<historyId>`，旧草稿迁移时保留原 `draftId` 作为 `imageDraftId`），当前草稿存 `localStorage`，每次任务完整快照存 IndexedDB `redrawProjects`；解析、生成、封面、清空、导出等关键节点自动落库，编辑防抖更新当前记录，顶部「历史记录」抽屉可打开恢复、直接导出或两段确认删除（删除记录同时清理图片，不自动淘汰）；启动时会清理并删除旧版「贴文案」「贴链接提炼」历史任务及其图片。
 
 旧地址 `/image`、`/lab` 保留为到 `/` 的重定向，避免旧书签落到 404。
 
@@ -145,9 +145,9 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 
 `lib/errors.ts` 定义 `AppError`（kind: network / http / timeout / aborted / storage / validation / unknown）和 `messageOf`。
 
-`lib/endpoints.ts` 暴露 `ENDPOINTS`（image / text 的 baseUrl 和 model）。这些值由 `vite.config.ts` 的 `__WORKBENCH_ENDPOINTS__` define 注入，页面只读；API Key 不在其中。
+`lib/endpoints.ts` 暴露 `ENDPOINTS`（image / text 的 baseUrl、model、apiKey）与运行时 store：默认值来自 `vite.config.ts` 的 `__WORKBENCH_ENDPOINTS__` define，页面设置通过 `store/endpointStore.ts` 读取/保存 `lib/db/endpointRepo.ts` 中的 IndexedDB 覆盖。`ENDPOINTS` 用 getter 实时读取 store，非 React 调用点在请求时拿到最新值；React 组件通过 `useEndpoints()` 订阅。
 
-开发/预览时 `vite.config.ts` 读取 `.env` 的 `RELAY_TARGET*` 和 `VITE_*_API_KEY`，把 `/api/relay`、`/api/relay-text` 转发到对应上游，并按前缀截掉本地路径。代理会在 Node 侧给上游请求加 `Authorization`，Key 不进前端 bundle。代理只存在于 dev/preview，静态构建没有转发；上游 SSE 直接透传，不缓冲。更长、更具体的路径排在 `/api/relay` 之前，避免被宽前缀吃掉。
+开发/预览时 `vite.config.ts` 读取 `.env` 的 `RELAY_TARGET*` 和 `VITE_*_API_KEY`，把 `/api/relay`、`/api/relay-text` 转发到对应上游，并按前缀截掉本地路径。代理会在 Node 侧给上游请求加 `Authorization`，默认 Key 不进前端 bundle。页面设置填写的 Key 只在浏览器直连 `http(s)://` 绝对地址时发送，端点需允许 CORS；留空 Key 时同源 `/api/relay*` 继续由代理注入。代理只存在于 dev/preview，静态构建没有转发；上游 SSE 直接透传，不缓冲。更长、更具体的路径排在 `/api/relay` 之前，避免被宽前缀吃掉。
 
 ### OpenAI 兼容客户端
 
@@ -253,7 +253,7 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 | Biome 替代 ESLint + Prettier | 一个工具完成 lint、format、import 排序，配置更少 |
 | Zustand 而不是手写 store | 省掉 subscribe / selector / equality 样板，便于按领域拆分 |
 | createHashRouter | 静态部署零配置；以后需要干净 URL 再换 |
-| 端点只读 env | 端点、模型、Key 都由 `.env` 管理，避免页面状态和多来源；baseUrl/model 用 define 注入，Key 只在代理里注入 |
+| 端点默认 env + 本地覆盖 | 默认值、模型、Key 仍由 `.env` 管理；页面设置把覆盖写到 IndexedDB，避免修改 `.env` 后重启；baseUrl/model 默认用 define 注入，默认 Key 只在代理里注入，页面填写的 Key 只在浏览器直连时发送 |
 | 测试用 Node 内置 runner | 纯逻辑测试不需要浏览器环境，`pnpm test:workflows` 直接跑 `*.test.mjs` |
 | 不做生产 relay | 纯静态部署没有同源转发；开发/预览用 Vite proxy 按 `RELAY_TARGET*` 转发并注入 Key |
 | 参考图默认走 `/images/edits` | 角色一致性靠参考图；只接受 JSON image 的中转用 `VITE_IMAGE_REF_MODE=generations` 兜底 |
@@ -262,7 +262,7 @@ v6 起按 `STORE_SPECS` 幂等补齐全部 store 和索引，修复“版本号�
 
 - 离线测试覆盖操作链路与状态转换，不替代真实模型兼容性验证。
 - 没有自动依赖边界校验，目录规则靠约定。
-- 页面不能切换端点；修改 `.env` 后需要重启 dev server（`define` 在启动时取值）。
+- 页面可切换端点并保存在当前浏览器 IndexedDB；换浏览器或清空站点数据后回到 `.env` 默认值，修改 `.env` 后仍需重启 dev server。
 - 生产环境仍受 CORS 与鉴权限制；开发/预览用 `/api/relay*` 代理并注入 Key，静态部署没有。
 - 角色卡和链接拆解数据只存在当前浏览器；换设备不同步，角色卡支持 ZIP 导出/导入。
 - 弹窗状态只在内存；角色卡与链接拆解数据在 IndexedDB，刷新可恢复；运行中的模型请求不续跑。

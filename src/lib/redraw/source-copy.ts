@@ -6,6 +6,7 @@ import type { LinkSource } from '../link/types.ts'
 import { extractJson } from '../openai/extract-json.ts'
 import { type RedrawCopyItem, type RedrawCopyOrigin, type RedrawSourceLayout, sourceImageIndexOf } from './draft.ts'
 import type { SourceImageAnalysis, SourceLayout } from './ocr.ts'
+import { cleanDuplicatedTitlePrefix } from './template.ts'
 
 export const REDRAW_COPY_MAX = 13
 export const REDRAW_COPY_TOP_MAX = 22
@@ -70,9 +71,27 @@ function fallbackBottom(index: number): string {
   return FALLBACK_BOTTOMS[index % FALLBACK_BOTTOMS.length] ?? FALLBACK_BOTTOMS[0] ?? '把这句话收藏起来，慢慢消化。'
 }
 
-/** 来源文案只做空白归一，不按字数截断，保留原文完整句子。 */
+/** OCR 分块拼接：只在两侧都是 ASCII 字母数字时补空格，避免在中文/数字/标点之间插入多余空格。 */
+function joinCopyBlocks(parts: string[]): string {
+  let result = ''
+  for (const raw of parts) {
+    const text = raw.trim()
+    if (!text) continue
+    if (!result) {
+      result = text
+      continue
+    }
+    const previous = result.slice(-1)
+    const next = text.slice(0, 1)
+    const needSpace = /[A-Za-z0-9]/.test(previous) && /[A-Za-z0-9]/.test(next)
+    result += `${needSpace ? ' ' : ''}${text}`
+  }
+  return result
+}
+
+/** 来源文案只做空白/重复编号品牌归一，不按字数截断，保留原文完整句子。 */
 export function normalizeCopyText(value: string): string {
-  return value.replace(/\s+/g, ' ').trim()
+  return cleanDuplicatedTitlePrefix(value)
 }
 
 function normalizePair(pair: PairDraft, seed: number): PairDraft | null {
@@ -96,20 +115,16 @@ export function extractTwoPanelPair(analysis: SourceImageAnalysis): PairDraft | 
   let top = ''
   let bottom = ''
   if (topBlocks.length > 0 || bottomBlocks.length > 0) {
-    top = topBlocks.map((block) => block.text).join(' ')
-    bottom = bottomBlocks.map((block) => block.text).join(' ')
+    top = joinCopyBlocks(topBlocks.map((block) => block.text))
+    bottom = joinCopyBlocks(bottomBlocks.map((block) => block.text))
     const unassigned = blocks.filter((block) => !block.role)
     if (unassigned.length > 0) {
-      bottom = bottom
-        ? `${bottom} ${unassigned.map((block) => block.text).join(' ')}`
-        : unassigned.map((block) => block.text).join(' ')
+      const extra = joinCopyBlocks(unassigned.map((block) => block.text))
+      bottom = joinCopyBlocks(bottom ? [bottom, extra] : [extra])
     }
   } else if (blocks.length >= 2) {
     top = blocks[0]?.text ?? ''
-    bottom = blocks
-      .slice(1)
-      .map((block) => block.text)
-      .join(' ')
+    bottom = joinCopyBlocks(blocks.slice(1).map((block) => block.text))
   }
   if (!top.trim() || !bottom.trim()) return null
   return { top, bottom, inferredBottom: false }
@@ -131,7 +146,7 @@ export function fallbackPairsForAnalysis(analysis: SourceImageAnalysis): PairDra
   if (analysis.layout === 'single' || analysis.layout === 'two-panel') {
     const top = normalizeCopyText(fragments[0] ?? '')
     if (!top) return []
-    const rest = fragments.slice(1).join(' ')
+    const rest = joinCopyBlocks(fragments.slice(1))
     const rawBottom = normalizeCopyText(rest)
     const bottom = rawBottom || normalizeCopyText(fallbackBottom(0))
     return [{ top, bottom, inferredBottom: !rawBottom }]
@@ -140,7 +155,7 @@ export function fallbackPairsForAnalysis(analysis: SourceImageAnalysis): PairDra
   for (let index = 0; index < fragments.length; index += 2) {
     const top = normalizeCopyText(fragments[index] ?? '')
     if (!top) continue
-    const rawBottom = normalizeCopyText(fragments.slice(index + 1, index + 2).join(' '))
+    const rawBottom = normalizeCopyText(joinCopyBlocks(fragments.slice(index + 1, index + 2)))
     pairs.push({
       top,
       bottom: rawBottom || normalizeCopyText(fallbackBottom(pairs.length)),
@@ -168,7 +183,7 @@ function fallbackPairsForText(text: string): PairDraft[] {
   for (let index = 0; index < fragments.length; index += 2) {
     const top = normalizeCopyText(fragments[index] ?? '')
     if (!top) continue
-    const rawBottom = normalizeCopyText(fragments.slice(index + 1, index + 2).join(' '))
+    const rawBottom = normalizeCopyText(joinCopyBlocks(fragments.slice(index + 1, index + 2)))
     pairs.push({
       top,
       bottom: rawBottom || normalizeCopyText(fallbackBottom(pairs.length)),
@@ -282,7 +297,7 @@ async function requestConversion(input: ConversionRequest): Promise<{ pairs: Con
   const { chatJson } = await import('../openai/json.ts')
   const { prompt, truncated } = buildConversionPrompt(input)
   const result = await chatJson(
-    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     {
       model: ENDPOINTS.text.model,
       messages: [

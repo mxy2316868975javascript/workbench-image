@@ -10,8 +10,10 @@ const {
   HISTORY_ACTION_LABELS,
   buildHistorySummary,
   createHistoryIdentity,
+  historyLinkKeyOf,
   historyTitleOf,
   isLegacyRedrawRecord,
+  planRedrawHistoryDedupe,
   sanitizeHistoryRecord,
   sortHistorySummaries,
 } = await import('./history.ts')
@@ -165,7 +167,7 @@ test('列表按 updatedAt 倒序，动作标签完整', () => {
     'parsed',
     'question',
   ])
-  assert.equal(HISTORY_ACTION_LABELS.question, '提问起稿')
+  assert.equal(HISTORY_ACTION_LABELS.question, '一句话起稿')
 })
 
 test('提问起稿摘要：标题优先提问，inputType=question，不被旧任务判定命中', () => {
@@ -247,4 +249,99 @@ test('旧任务清洗：inputType=text 不保留，textSource 被移除', () => 
   assert.equal(record?.summary.inputType, '')
   assert.equal(record?.summary.title, '旧标题')
   assert.equal('textSource' in (record?.draft ?? {}), false)
+})
+
+function makeHistoryRecord(id, updatedAt, sourcePatch = {}, imageDraftId = `redraw:${id}`) {
+  const record = sanitizeHistoryRecord({
+    id,
+    imageDraftId,
+    createdAt: 1,
+    updatedAt,
+    draft: {
+      ...draft,
+      draftId: imageDraftId,
+      historyId: id,
+      source: draft.source ? { ...draft.source, ...sourcePatch } : null,
+      updatedAt: new Date(updatedAt).toISOString(),
+    },
+    summary: {},
+  })
+  assert.ok(record)
+  return record
+}
+
+test('同链接匹配键：contentId 优先、URL 归一化兜底、平台隔离、无来源不参与', () => {
+  const base = historyLinkKeyOf(draft)
+  assert.equal(base, 'xhs:demo')
+  assert.equal(
+    historyLinkKeyOf({
+      ...draft,
+      source: { ...draft.source, url: 'https://xhslink.com/other', resolvedUrl: 'https://other' },
+    }),
+    'xhs:demo',
+  )
+  const noContent = {
+    ...draft.source,
+    contentId: '',
+    resolvedUrl: 'https://www.xiaohongshu.com/explore/abc?utm_source=x#hash',
+    url: 'https://xhslink.com/a',
+  }
+  assert.equal(historyLinkKeyOf({ ...draft, source: noContent }), 'xhs:https://www.xiaohongshu.com/explore/abc')
+  assert.equal(
+    historyLinkKeyOf({
+      ...draft,
+      source: { ...noContent, contentId: '', resolvedUrl: '', url: 'https://xhslink.com/o/x?xsec_token=1' },
+    }),
+    'xhs:https://xhslink.com/o/x',
+  )
+  assert.equal(historyLinkKeyOf({ ...draft, source: { ...draft.source, platform: 'douyin' } }), 'douyin:demo')
+  assert.equal(historyLinkKeyOf({ ...draft, source: null }), '')
+  const summary = buildHistorySummary({
+    id: 'h1',
+    imageDraftId: 'redraw:h1',
+    createdAt: 1,
+    updatedAt: 2,
+    draft,
+    counts,
+  })
+  assert.equal(summary.linkKey, 'xhs:demo')
+  const sanitized = sanitizeHistoryRecord({
+    id: 'h1',
+    imageDraftId: 'redraw:h1',
+    createdAt: 1,
+    updatedAt: 2,
+    draft,
+    summary: { linkKey: '' },
+  })
+  assert.equal(sanitized?.summary.linkKey, 'xhs:demo')
+})
+
+test('同链接去重计划：保留当前记录或最新记录，并只清理重复记录独享图片', () => {
+  const older = makeHistoryRecord('older', 100, {}, 'redraw:older')
+  const newer = makeHistoryRecord('newer', 200, {}, 'redraw:newer')
+  const otherLink = makeHistoryRecord('other', 300, { contentId: 'other-id' }, 'redraw:other')
+  const question = sanitizeHistoryRecord({
+    id: 'question',
+    imageDraftId: 'redraw:q',
+    createdAt: 1,
+    updatedAt: 400,
+    draft: { ...draft, draftId: 'redraw:q', historyId: 'question', source: null, url: '', question: '为什么' },
+    summary: {},
+  })
+  assert.ok(question)
+  const latestPlan = planRedrawHistoryDedupe([older, newer, otherLink, question])
+  assert.deepEqual(latestPlan.removeIds, ['older'])
+  assert.deepEqual(latestPlan.removeDraftIds, ['redraw:older'])
+  assert.ok(latestPlan.keepIds.includes('newer'))
+  assert.ok(latestPlan.keepIds.includes('other'))
+  assert.ok(latestPlan.keepIds.includes('question'))
+
+  const currentPlan = planRedrawHistoryDedupe([older, newer], { preferId: 'older' })
+  assert.deepEqual(currentPlan.removeIds, ['newer'])
+  assert.deepEqual(currentPlan.removeDraftIds, ['redraw:newer'])
+
+  const shared = makeHistoryRecord('shared', 150, {}, 'redraw:newer')
+  const sharedPlan = planRedrawHistoryDedupe([older, newer, shared])
+  assert.equal(sharedPlan.removeIds.includes('shared'), true)
+  assert.equal(sharedPlan.removeDraftIds.includes('redraw:newer'), false)
 })

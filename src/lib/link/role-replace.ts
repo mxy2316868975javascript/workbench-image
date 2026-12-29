@@ -63,13 +63,13 @@ export async function generateRoleReplaceImage(input: {
   ]
 
   const events = streamImage(
-    { baseUrl: ENDPOINTS.image.baseUrl, apiKey: '' },
+    { baseUrl: ENDPOINTS.image.baseUrl, apiKey: ENDPOINTS.image.apiKey },
     {
       model: ENDPOINTS.image.model,
       prompt,
       n: 1,
       size,
-      partialImages: 3,
+      partialImages: input.onPartial ? 3 : undefined,
       referenceImages,
       referenceMode: ENDPOINTS.image.refMode,
       inputFidelity: ENDPOINTS.image.refMode === 'edits' ? 'high' : undefined,

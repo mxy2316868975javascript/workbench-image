@@ -2698,32 +2698,34 @@ export const useLinkWorkflow = create<LinkWorkflowState>((set, get) => {
         // 通用封面拆解：原图只在这里识图，提取完整版式、文字、角色、元素与画风清单。
         let coverSpec: CoverSpec | null = current.coverSpec ?? null
         let coverSpecProduced = false
-        set((state) => ({
-          run: {
-            ...state.run,
-            cover: runEntry('running', 'brief', {
-              detail: '拆解封面版式与元素',
-              startedAt: state.run.cover?.startedAt ?? Date.now(),
-            }),
-          },
-          statusMessage: '拆解原封面版式与元素',
-        }))
-        const coverImage = await loadOriginalCoverDataUrl(get().draft, get().images, signal)
-        if (coverImage) {
-          try {
-            const produced = await deconstructCoverSpec({
-              dataUrl: coverImage,
-              authorTerms: current.authorTerms,
-              signal,
-            })
-            coverSpec = resolveCoverSpecOnRun(coverSpec, produced)
-            coverSpecProduced = Boolean(produced)
-          } catch (error) {
-            if (isAbort(error)) throw error
-            ocrWarnings.push(`原封面拆解失败，沿用旧版封面生成：${messageOf(error)}`)
+        if (!coverSpec) {
+          set((state) => ({
+            run: {
+              ...state.run,
+              cover: runEntry('running', 'brief', {
+                detail: '拆解封面版式与元素',
+                startedAt: state.run.cover?.startedAt ?? Date.now(),
+              }),
+            },
+            statusMessage: '拆解原封面版式与元素',
+          }))
+          const coverImage = await loadOriginalCoverDataUrl(get().draft, get().images, signal)
+          if (coverImage) {
+            try {
+              const produced = await deconstructCoverSpec({
+                dataUrl: coverImage,
+                authorTerms: current.authorTerms,
+                signal,
+              })
+              coverSpec = resolveCoverSpecOnRun(coverSpec, produced)
+              coverSpecProduced = Boolean(produced)
+            } catch (error) {
+              if (isAbort(error)) throw error
+              ocrWarnings.push(`原封面拆解失败，沿用旧版封面生成：${messageOf(error)}`)
+            }
+          } else {
+            ocrWarnings.push('没有取得原封面图，沿用旧版封面生成')
           }
-        } else {
-          ocrWarnings.push('没有取得原封面图，沿用旧版封面生成')
         }
         if (!isCurrentRun(epoch, draftId)) return
         const paragraphs = (current.noteContent?.segments ?? [])

@@ -9,6 +9,8 @@ import {
   type CharacterCard,
   type CharacterDraft,
   DOLPHIN_SHOT_IDS,
+  isUnmodifiedCurrentDolphin,
+  isUnmodifiedGlossyDolphin,
   isUnmodifiedLegacyDolphin,
   isUnmodifiedVintageDolphin,
   listCharacters,
@@ -69,10 +71,13 @@ const SEEDS: SeedDefinition[] = [
     build: buildAtuanDraft,
   },
   {
-    key: 'seed:character:dolphin:v3',
+    key: 'seed:character:dolphin:v4',
     name: '豚啵啵',
     image: 'seed/dolphin/cover.jpg',
     references: [
+      { image: 'seed/dolphin/front.jpg', shotId: DOLPHIN_SHOT_IDS.front, label: '三视图 · 正面' },
+      { image: 'seed/dolphin/side.jpg', shotId: DOLPHIN_SHOT_IDS.side, label: '三视图 · 侧面' },
+      { image: 'seed/dolphin/back.jpg', shotId: DOLPHIN_SHOT_IDS.back, label: '三视图 · 背面' },
       {
         image: 'seed/dolphin/three-view-sheet.jpg',
         shotId: DOLPHIN_SHOT_IDS.threeViewSheet,
@@ -88,9 +93,8 @@ const SEEDS: SeedDefinition[] = [
   },
 ]
 
-const DOLPHIN_SEED_KEY = 'seed:character:dolphin:v3'
-const LEGACY_DOLPHIN_V1_KEY = 'seed:character:dolphin:v1'
-const LEGACY_DOLPHIN_V2_KEY = 'seed:character:dolphin:v2'
+const DOLPHIN_SEED_KEY = 'seed:character:dolphin:v4'
+const LEGACY_DOLPHIN_KEYS = ['seed:character:dolphin:v1', 'seed:character:dolphin:v2', 'seed:character:dolphin:v3']
 
 let running: Promise<number> | null = null
 
@@ -121,20 +125,24 @@ async function prepareSeedAssets(seed: Pick<SeedDefinition, 'name' | 'image' | '
   return { cover, addReferences }
 }
 
-async function migrateLegacyDolphin(cards: CharacterCard[]): Promise<{ migrated: boolean; failed: boolean }> {
+async function migrateDolphinV4(cards: CharacterCard[]): Promise<{ migrated: boolean; failed: boolean }> {
   const db = await getDB()
   if (await db.get('settings', DOLPHIN_SEED_KEY)) return { migrated: false, failed: false }
-  const hasLegacyKey =
-    Boolean(await db.get('settings', LEGACY_DOLPHIN_V1_KEY)) || Boolean(await db.get('settings', LEGACY_DOLPHIN_V2_KEY))
-  if (!hasLegacyKey) return { migrated: false, failed: false }
+  const legacyFlags = await Promise.all(LEGACY_DOLPHIN_KEYS.map((key) => db.get('settings', key)))
+  const hasLegacyKey = legacyFlags.some(Boolean)
 
   const existing = cards.find((card) => card.name === '豚啵啵')
   if (!existing) {
     // 旧版豚啵啵已被用户删除，不再自动复活
-    await db.put('settings', true, DOLPHIN_SEED_KEY)
+    if (hasLegacyKey) await db.put('settings', true, DOLPHIN_SEED_KEY)
     return { migrated: false, failed: false }
   }
-  if (!isUnmodifiedLegacyDolphin(existing) && !isUnmodifiedVintageDolphin(existing)) {
+  const unmodified =
+    isUnmodifiedLegacyDolphin(existing) ||
+    isUnmodifiedVintageDolphin(existing) ||
+    isUnmodifiedGlossyDolphin(existing) ||
+    isUnmodifiedCurrentDolphin(existing)
+  if (!unmodified) {
     await db.put('settings', true, DOLPHIN_SEED_KEY)
     console.info('[角色卡] 豚啵啵角色卡已被用户修改，保留原卡，跳过内置卡自动升级')
     return { migrated: false, failed: false }
@@ -143,14 +151,24 @@ async function migrateLegacyDolphin(cards: CharacterCard[]): Promise<{ migrated:
   const seed = SEEDS.find((item) => item.key === DOLPHIN_SEED_KEY)
   if (!seed) return { migrated: false, failed: false }
   try {
-    const { cover, addReferences } = await prepareSeedAssets(seed)
+    const hasExistingReferences = existing.referenceImageIds.length > 0
+    const newReferenceShots = new Set<string>([DOLPHIN_SHOT_IDS.front, DOLPHIN_SHOT_IDS.side, DOLPHIN_SHOT_IDS.back])
+    const migrationSeed = hasExistingReferences
+      ? {
+          ...seed,
+          references: (seed.references ?? []).filter(
+            (reference) => reference.shotId !== undefined && newReferenceShots.has(reference.shotId),
+          ),
+        }
+      : seed
+    const { addReferences } = await prepareSeedAssets(migrationSeed)
     await saveCharacter({
       id: existing.id,
       draft: seed.build(),
-      cover,
-      removeCover: true,
+      cover: null,
+      removeCover: false,
       addReferences,
-      removeReferenceIds: existing.referenceImageIds,
+      removeReferenceIds: [],
       addAssets: [],
       removeAssetImageIds: [],
     })
@@ -168,7 +186,7 @@ async function runSeed(): Promise<number> {
   const names = new Set(cards.map((card) => card.name))
   let added = 0
 
-  const migration = await migrateLegacyDolphin(cards)
+  const migration = await migrateDolphinV4(cards)
   if (migration.migrated) added += 1
 
   for (const seed of SEEDS) {

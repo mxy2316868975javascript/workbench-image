@@ -1,5 +1,5 @@
 import { AppError } from '../errors'
-import { dataUrlToBlob } from '../image-data'
+import { blobToDataUrl, dataUrlToBlob } from '../image-data'
 import { recordActivity } from '../model-activity'
 import { parseSSE, textToChunks } from './sse'
 import { type OpenedStream, postEventStream, postFormStream, readAllText } from './transport'
@@ -78,7 +78,7 @@ function buildImageFormData(request: ImageRequest): FormData {
 
 function toImage(payload: Record<string, unknown>): GeneratedImage {
   return {
-    b64Json: readString(payload.b64_json),
+    b64Json: readString(payload.b64_json) ?? readString(payload.partial_image_b64),
     url: readString(payload.url),
     revisedPrompt: readString(payload.revised_prompt),
     outputFormat: readString(payload.output_format),
@@ -272,9 +272,23 @@ async function* consumeImageStream(opened: OpenedStream): AsyncGenerator<ImageSt
 
     if (type === 'image_generation.completed' || type === 'image_edit.completed') {
       const image = toImage(payload)
-      if (!hasImageData(image)) continue
-      sawCompleted = true
-      yield { type: 'completed', image, usage: toImageUsage(payload.usage) }
+      if (hasImageData(image)) {
+        sawCompleted = true
+        yield { type: 'completed', image, usage: toImageUsage(payload.usage) }
+        continue
+      }
+      // 部分中转会把最终图放在 completed 事件的 data[] 里，不能直接丢弃。
+      const nested = imageItems(payload)
+      if (nested.length > 0) {
+        const usage = toImageUsage(payload.usage)
+        for (const [index, item] of nested.entries()) {
+          const nestedImage = toImage(item)
+          if (!hasImageData(nestedImage)) continue
+          sawCompleted = true
+          yield { type: 'completed', image: nestedImage, usage: index === 0 ? usage : null }
+        }
+        continue
+      }
       continue
     }
 
@@ -308,4 +322,15 @@ export function imageToDataUrl(image: GeneratedImage): string | null {
     return `data:${mime};base64,${image.b64Json}`
   }
   return image.url
+}
+
+/** 统一成 data URL：部分中转只返回 http(s) 图片地址，存储层只接受 data:image/。 */
+export async function ensureImageDataUrl(dataUrl: string, signal?: AbortSignal): Promise<string> {
+  if (dataUrl.startsWith('data:image/')) return dataUrl
+  if (!/^https?:\/\//i.test(dataUrl)) throw new Error('图片响应不是有效的图片地址')
+  const response = await fetch(dataUrl, { signal })
+  if (!response.ok) throw new Error(`图片地址下载失败：HTTP ${response.status}`)
+  const blob = await response.blob()
+  if (!blob.type.startsWith('image/')) throw new Error('图片地址返回的不是图片')
+  return blobToDataUrl(blob)
 }

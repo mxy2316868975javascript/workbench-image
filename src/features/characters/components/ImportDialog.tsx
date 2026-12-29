@@ -6,6 +6,7 @@ import { analyzeNote } from '@/lib/characters/analyze'
 import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
 import { messageOf } from '@/lib/errors'
 import { extractXhsNote } from '@/lib/xhs'
+import { useEndpoints } from '@/store/endpointStore'
 
 type Phase = 'idle' | 'extracting' | 'analyzing'
 
@@ -22,7 +23,7 @@ export function ImportDialog({ onClose, onParsed }: ImportDialogProps) {
 
   const controllerRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
-  const configured = isEndpointConfigured(ENDPOINTS.text)
+  const configured = isEndpointConfigured(useEndpoints().text)
   const busy = phase !== 'idle'
 
   useEffect(() => {
@@ -47,7 +48,7 @@ export function ImportDialog({ onClose, onParsed }: ImportDialogProps) {
       return
     }
     if (!configured) {
-      setError('先在 .env 配置 VITE_TEXT_BASE_URL 与 VITE_TEXT_MODEL')
+      setError('先在「设置」或 .env 配置文本端点与模型')
       return
     }
 
@@ -63,7 +64,7 @@ export function ImportDialog({ onClose, onParsed }: ImportDialogProps) {
 
       setPhase('analyzing')
       const data = await analyzeNote(note, {
-        endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+        endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
         model: ENDPOINTS.text.model,
         signal: controller.signal,
       })
@@ -135,7 +136,7 @@ export function ImportDialog({ onClose, onParsed }: ImportDialogProps) {
 
         {!configured ? (
           <p className="rounded-xl border border-warn/35 bg-warn-soft px-3 py-2 text-xs text-warn">
-            文本端点未配置：请在 .env 设置 VITE_TEXT_BASE_URL 与 VITE_TEXT_MODEL。
+            文本端点未配置：请在「设置」或 .env 配置文本端点与模型。
           </p>
         ) : null}
 

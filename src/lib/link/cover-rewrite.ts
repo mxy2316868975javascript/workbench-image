@@ -141,7 +141,7 @@ async function requestCoverRewrite(system: string, user: string, signal?: AbortS
   }
   const { chatJson } = await import('../openai/json.ts')
   const result = await chatJson<string>(
-    { baseUrl: ENDPOINTS.text.baseUrl },
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     {
       model: ENDPOINTS.text.model,
       messages: [
@@ -150,6 +150,7 @@ async function requestCoverRewrite(system: string, user: string, signal?: AbortS
       ],
       temperature: 0.4,
       maxTokens: 3_000,
+      extra: { thinking: { type: 'disabled' } },
     },
     {
       baseMaxTokens: 3_000,

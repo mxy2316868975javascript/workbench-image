@@ -351,7 +351,7 @@ async function requestConcepts(input: {
       ? (raw: string) => [parseNailConcept(raw, input.locked)]
       : (raw: string) => parseNailConceptBatch(raw, count, input.locked)
   const result = await chatJson(
-    { baseUrl: ENDPOINTS.text.baseUrl },
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     {
       model: ENDPOINTS.text.model,
       messages: [
@@ -370,6 +370,7 @@ async function requestConcepts(input: {
       ],
       temperature: 0.9,
       stream: true,
+      extra: { thinking: { type: 'disabled' } },
     },
     {
       baseMaxTokens,

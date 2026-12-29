@@ -46,11 +46,12 @@ import {
 } from '@/lib/characters'
 import { createPendingWritesTracker } from '@/lib/characters/pendingWrites'
 import { cn } from '@/lib/cn'
-import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
+import { isEndpointConfigured } from '@/lib/endpoints'
 import { messageOf } from '@/lib/errors'
 import { blobToDataUrl, dataUrlToBlob } from '@/lib/image-data'
 import { prepareImageBlob, prepareImageFile, REFERENCE_MAX_EDGE } from '@/lib/image-file'
 import { useAppStore } from '@/store/appStore'
+import { useEndpoints } from '@/store/endpointStore'
 import { characterChanges } from '../characterEditing'
 import type { ShotResult } from '../useShotGeneration'
 import { CalibrateDialog } from './CalibrateDialog'
@@ -153,8 +154,9 @@ export function CharacterEditor(props: CharacterEditorProps) {
 
   const normalized = useMemo(() => normalizeDraft(draft), [draft])
   const errors = useMemo(() => validateDraft(normalized, references.length), [normalized, references.length])
-  const textConfigured = isEndpointConfigured(ENDPOINTS.text)
-  const imageConfigured = isEndpointConfigured(ENDPOINTS.image)
+  const endpoints = useEndpoints()
+  const textConfigured = isEndpointConfigured(endpoints.text)
+  const imageConfigured = isEndpointConfigured(endpoints.image)
   const prompt = useMemo(() => {
     const shot = normalized.shots.find((item) => item.role === 'cover') ?? normalized.shots[0]
     return shot ? buildShotPrompt(normalized, shot) : ''
@@ -187,9 +189,9 @@ export function CharacterEditor(props: CharacterEditorProps) {
   )
   // 校准要出图、评分、改卡三件事同时可用；缺任何一项都不该让用户点进去空跑。
   const calibrateHint = !textConfigured
-    ? '先在 .env 配置 VITE_TEXT_* 文本端点'
+    ? '先在「设置」或 .env 配置文本端点'
     : !imageConfigured
-      ? '先在 .env 配置图片端点'
+      ? '先在「设置」或 .env 配置图片端点'
       : availableReferences.length === 0
         ? '至少需要一张封面或参考图才能对照评分'
         : '反复试拍并评分，按问题修改角色卡'
@@ -825,7 +827,7 @@ export function CharacterEditor(props: CharacterEditorProps) {
               onClick={() => setOptimizeOpen(true)}
               disabled={saving || loadingImages || preparing || !textConfigured}
               leftIcon={<Sparkles className="h-3.5 w-3.5" />}
-              title={textConfigured ? '用文本模型补全角色设定' : '先在 .env 配置 VITE_TEXT_* 文本端点'}
+              title={textConfigured ? '用文本模型补全角色设定' : '先在「设置」或 .env 配置文本端点'}
             >
               AI 优化
             </Button>

@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildCharacterPrompt, buildImagePrompt, buildShotPrompt, SHEET_REQUIREMENTS } from './prompt.ts'
+import {
+  buildCharacterPrompt,
+  buildImagePrompt,
+  buildRedrawCharacterContext,
+  buildShotPrompt,
+  resolveCompanionPermission,
+  SHEET_REQUIREMENTS,
+} from './prompt.ts'
 
 const card = {
   name: 'M 女孩',
@@ -111,4 +118,36 @@ test('buildCharacterPrompt 支持排除线条字段，供双格工作流统一�
   assert.ok(!identityOnly.includes('3D 卡通'))
   assert.match(identityOnly, /服装：红色卫衣/)
   assert.match(identityOnly, /禁改：黑帽、金色 M/)
+})
+
+test('配角权限：显式禁止优先，允许词开启，未提及默认禁止', () => {
+  assert.equal(resolveCompanionPermission('可变：表情、姿势、小配角'), true)
+  assert.equal(resolveCompanionPermission('画面里不出现第二角色；可变：配角'), false)
+  assert.equal(resolveCompanionPermission('no second character, companion'), false)
+  assert.equal(resolveCompanionPermission('可变：表情、姿势'), false)
+  assert.equal(resolveCompanionPermission(''), false)
+})
+
+test('红绘角色上下文补充表情/动作参考与配角权限，不改变角色参考图 prompt', () => {
+  const rich = {
+    ...card,
+    acting: '可以安排一次性配角',
+    notes: '允许海洋小生物作为伙伴',
+    expressions: [{ id: 'e1', name: '惊喜', description: '眼睛睁大、嘴巴张开', imageId: null }],
+    poses: [{ id: 'p1', name: '指向', description: '前肢抬起指向一侧', imageId: null }],
+  }
+  const context = buildRedrawCharacterContext(rich)
+  assert.ok(context.includes('表情参考：惊喜（眼睛睁大、嘴巴张开）'))
+  assert.ok(context.includes('动作姿态参考：指向（前肢抬起指向一侧）'))
+  assert.ok(context.includes('配角权限：允许出现配角'))
+  const referencePrompt = buildCharacterPrompt(rich)
+  assert.equal(referencePrompt.includes('配角权限'), false)
+  assert.equal(referencePrompt.includes('表情参考'), false)
+
+  const forbidden = buildRedrawCharacterContext({
+    ...rich,
+    acting: '不出现第二角色',
+    notes: '画面里不出现第二角色',
+  })
+  assert.ok(forbidden.includes('配角权限：禁止出现额外角色'))
 })

@@ -65,6 +65,11 @@ test('空白工作流激活 01 内容来源', () => {
   assert.equal(state.steps[0]?.detail, '待输入链接')
 })
 
+test('一句话来源的 01 详情显示来自一句话', () => {
+  const state = deriveRedrawTimeline({ ...base, question: '为什么越睡越累？', copy })
+  assert.equal(state.steps[0]?.detail, '来自一句话')
+})
+
 test('按完成度依次推进：文案→形象→生成→质检→导出', () => {
   const withCopy = deriveRedrawTimeline({ ...base, copy, briefs })
   assert.equal(withCopy.activeId, 'character')

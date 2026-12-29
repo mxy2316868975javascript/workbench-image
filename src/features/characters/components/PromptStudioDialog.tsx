@@ -14,12 +14,13 @@ import {
   SHOT_PROMPT_MAX_LENGTH,
 } from '@/lib/characters'
 import { localDateIso } from '@/lib/date-time'
-import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
+import { isEndpointConfigured } from '@/lib/endpoints'
 import { messageOf } from '@/lib/errors'
 import { blobToDataUrl } from '@/lib/image-data'
 import { prepareImageFile, REFERENCE_MAX_EDGE } from '@/lib/image-file'
 import { PROMPT_PRESETS } from '@/lib/promptPresets'
 import { downloadBlob } from '@/lib/zip'
+import { useEndpoints } from '@/store/endpointStore'
 import { type ShotResult, useShotGeneration } from '../useShotGeneration'
 
 const STUDIO_SHOT_ID = 'prompt-studio'
@@ -86,7 +87,7 @@ export function PromptStudioDialog({ onClose, onSave, onSaved }: PromptStudioDia
     },
   })
 
-  const configured = isEndpointConfigured(ENDPOINTS.image)
+  const configured = isEndpointConfigured(useEndpoints().image)
   const running = generation.isRunning
   const generationError = generation.errors[STUDIO_SHOT_ID] ?? null
   const preview = running ? generation.partialUrl : (result?.preview ?? null)
@@ -145,7 +146,7 @@ export function PromptStudioDialog({ onClose, onSave, onSaved }: PromptStudioDia
   const handleGenerate = () => {
     setError(null)
     if (!configured) {
-      setError('未配置图片端点：先在 .env 设置 VITE_DEFAULT_BASE_URL 与 VITE_DEFAULT_MODEL')
+      setError('未配置图片端点：先在「设置」或 .env 配置图片端点与模型')
       return
     }
     const promptText = prompt.trim()
@@ -395,7 +396,7 @@ export function PromptStudioDialog({ onClose, onSave, onSaved }: PromptStudioDia
 
         {!configured ? (
           <p className="rounded-xl border border-warn/35 bg-warn-soft px-3 py-2 text-xs text-warn">
-            未配置图片端点：先在 .env 设置 VITE_DEFAULT_BASE_URL 与 VITE_DEFAULT_MODEL。
+            未配置图片端点：先在「设置」或 .env 配置图片端点与模型。
           </p>
         ) : null}
 

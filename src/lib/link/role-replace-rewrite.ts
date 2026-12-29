@@ -103,7 +103,7 @@ async function requestRoleReplaceRewrite(system: string, user: string, signal?: 
   }
   const { chatJson } = await import('../openai/json.ts')
   const result = await chatJson<string>(
-    { baseUrl: ENDPOINTS.text.baseUrl },
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     {
       model: ENDPOINTS.text.model,
       messages: [
@@ -112,6 +112,7 @@ async function requestRoleReplaceRewrite(system: string, user: string, signal?: 
       ],
       temperature: 0.4,
       maxTokens: 2_500,
+      extra: { thinking: { type: 'disabled' } },
     },
     {
       baseMaxTokens: 2_500,

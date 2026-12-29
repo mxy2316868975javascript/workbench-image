@@ -1,7 +1,10 @@
 /** 双格重绘历史仓储：记录存 redrawProjects，图片仍存在 linkImages（按 imageDraftId 关联）。 */
 
 import {
+  historyLinkKeyOf,
+  historyRecordDraftId,
   isLegacyRedrawRecord,
+  planRedrawHistoryDedupe,
   type RedrawHistoryExport,
   type RedrawHistoryRecord,
   type RedrawHistorySummary,
@@ -31,33 +34,87 @@ export async function saveRedrawHistoryRecord(record: RedrawHistoryRecord): Prom
   await (await getDB()).put('redrawProjects', record)
 }
 
-/** 删除记录时把图片一起清掉：redrawProjects 行 + linkImages 同一 draftId 的全部行，一个事务完成。 */
-export async function deleteRedrawHistoryRecord(id: string, imageDraftId?: string): Promise<void> {
+/** 批量删除历史记录：记录行和所有关联 draftId 的图片在同一个事务里清理。 */
+export async function deleteRedrawHistoryRecords(ids: string[]): Promise<void> {
+  const unique = [...new Set(ids.filter((id) => typeof id === 'string' && id.trim()))]
+  if (unique.length === 0) return
   const db = await getDB()
   const tx = db.transaction(['redrawProjects', 'linkImages'], 'readwrite')
   const projectStore = tx.objectStore('redrawProjects')
   const imageStore = tx.objectStore('linkImages')
-  const row = await projectStore.get(id)
-  const record = sanitizeHistoryRecord(row)
-  const draftId = imageDraftId ?? record?.imageDraftId ?? ''
-  await projectStore.delete(id)
-  if (draftId) {
-    const images = await imageStore.index('by-draft').getAll(draftId)
-    for (const image of images) await imageStore.delete(image.id)
+  const draftIds = new Set<string>()
+  for (const id of unique) {
+    const row = await projectStore.get(id)
+    const record = sanitizeHistoryRecord(row)
+    if (record) {
+      const draftId = historyRecordDraftId(record)
+      if (draftId) draftIds.add(draftId)
+    }
+    await projectStore.delete(id)
   }
+  const imageIds = new Set<string>()
+  for (const draftId of draftIds) {
+    const images = await imageStore.index('by-draft').getAll(draftId)
+    for (const image of images) imageIds.add(image.id)
+  }
+  for (const id of imageIds) await imageStore.delete(id)
   await tx.done
+}
+
+export async function deleteRedrawHistoryRecord(id: string): Promise<void> {
+  await deleteRedrawHistoryRecords([id])
+}
+
+/** 启动时合并同一链接的重复历史：保留一条，删除其余记录及其不再被引用的图片。 */
+export async function dedupeRedrawHistory(options: { preferId?: string } = {}): Promise<number> {
+  const db = await getDB()
+  const rows = await db.getAll('redrawProjects')
+  const records: RedrawHistoryRecord[] = []
+  for (const row of rows) {
+    const record = sanitizeHistoryRecord(row)
+    if (record) records.push(record)
+  }
+  const plan = planRedrawHistoryDedupe(records, options)
+  if (plan.removeIds.length === 0) return 0
+  const tx = db.transaction(['redrawProjects', 'linkImages'], 'readwrite')
+  const projectStore = tx.objectStore('redrawProjects')
+  const imageStore = tx.objectStore('linkImages')
+  for (const id of plan.removeIds) await projectStore.delete(id)
+  const imageIds = new Set<string>()
+  for (const draftId of plan.removeDraftIds) {
+    const images = await imageStore.index('by-draft').getAll(draftId)
+    for (const image of images) imageIds.add(image.id)
+  }
+  for (const id of imageIds) await imageStore.delete(id)
+  await tx.done
+  return plan.removeIds.length
+}
+
+export async function findRedrawHistoryRecordByLinkKey(linkKey: string): Promise<RedrawHistoryRecord | null> {
+  if (!linkKey) return null
+  const rows = await (await getDB()).getAll('redrawProjects')
+  const records: RedrawHistoryRecord[] = []
+  for (const row of rows) {
+    const record = sanitizeHistoryRecord(row)
+    if (record) records.push(record)
+  }
+  const plan = planRedrawHistoryDedupe(records)
+  const keepIds = new Set(plan.keepIds)
+  return records.find((record) => keepIds.has(record.id) && historyLinkKeyOf(record.draft) === linkKey) ?? null
 }
 
 /** 清理已下线的「贴文案」和「贴链接提炼」历史任务，记录和图片一起删除。 */
 export async function purgeLegacyRedrawHistory(): Promise<number> {
   const rows = await (await getDB()).getAll('redrawProjects')
-  let removed = 0
+  const ids: string[] = []
   for (const row of rows) {
     if (!isLegacyRedrawRecord(row)) continue
-    await deleteRedrawHistoryRecord(row.id, row.imageDraftId || row.draft?.draftId)
-    removed += 1
+    const id = typeof row?.id === 'string' ? row.id : ''
+    if (id) ids.push(id)
   }
-  return removed
+  if (ids.length === 0) return 0
+  await deleteRedrawHistoryRecords(ids)
+  return ids.length
 }
 
 /** 非当前记录直接导出后只更新导出信息，不改草稿和图片。 */

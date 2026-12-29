@@ -121,23 +121,27 @@ export async function loadRedrawImages(draftId: string): Promise<RestoredRedrawI
   let coverComposed: string | undefined
 
   for (const row of rows) {
-    const dataUrl = await blobToDataUrl(row.blob)
-    if (row.kind === 'source') {
-      if (row.index >= REDRAW_SLOT.characterBase && row.index <= REDRAW_SLOT.characterGenerated) {
-        characterMap.set(row.index, dataUrl)
-      } else {
-        source[row.index - REDRAW_SLOT.sourceBase] = dataUrl
+    try {
+      const dataUrl = await blobToDataUrl(row.blob)
+      if (row.kind === 'source') {
+        if (row.index >= REDRAW_SLOT.characterBase && row.index <= REDRAW_SLOT.characterGenerated) {
+          characterMap.set(row.index, dataUrl)
+        } else {
+          source[row.index - REDRAW_SLOT.sourceBase] = dataUrl
+        }
+        continue
       }
-      continue
-    }
-    if (row.kind === 'generated') {
-      if (row.index === REDRAW_SLOT.coverPanel) coverPanel = dataUrl
-      else panels[row.index] = dataUrl
-      continue
-    }
-    if (row.kind === 'sample') {
-      if (row.index === REDRAW_SLOT.coverComposed) coverComposed = dataUrl
-      else composed[row.index] = dataUrl
+      if (row.kind === 'generated') {
+        if (row.index === REDRAW_SLOT.coverPanel) coverPanel = dataUrl
+        else panels[row.index] = dataUrl
+        continue
+      }
+      if (row.kind === 'sample') {
+        if (row.index === REDRAW_SLOT.coverComposed) coverComposed = dataUrl
+        else composed[row.index] = dataUrl
+      }
+    } catch (error) {
+      console.warn(`[双格重绘] 读取本地图片槽位失败（${row.kind}:${row.index}），已跳过`, error)
     }
   }
 

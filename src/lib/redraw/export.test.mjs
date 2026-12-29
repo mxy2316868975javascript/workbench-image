@@ -87,7 +87,17 @@ test('版式参数 JSON 包含固定模板', () => {
   assert.equal(spec.canvas.width, 1080)
   assert.equal(spec.panel.width, 1025)
   assert.equal(spec.positions.bottom.y, 719)
-  assert.equal(spec.title.fontSize, 66)
+  assert.ok(spec.title.fontFamily.includes('"Workbench Xiguan"'))
+  assert.equal(spec.title.fontWeight, 500)
+  assert.equal(spec.title.fontSize, 56)
+  assert.equal(spec.cover.title.fontFamily.includes('"Workbench Xiguan"'), true)
+  assert.equal(spec.title.verticalAlign, 'fixed-top-offset-overlay')
+  assert.equal(spec.titleSafety.minTopGap, 12)
+  assert.equal('minBottomGap' in spec.titleSafety, false)
+  assert.equal(spec.generation.layout, 'full-bleed-overlay')
+  assert.equal('topBlankRatioSingleLine' in spec.generation, false)
+  assert.equal(spec.cover.title.fontSize, 78)
+  assert.equal('subtitle' in spec.cover, false)
 })
 
 test('文案清单与来源分析包含关键字段', () => {
@@ -136,7 +146,7 @@ test('manifest 记录文件列表与警告', () => {
             width: 1080,
             height: 1408,
             border: { ok: true, rows: [], cols: [], issues: [] },
-            title: { ok: true, lines: 1, height: 84, topOffset: 60, expectedTopOffset: 60, issues: [] },
+            title: { ok: true, lines: 1, height: 74, topOffset: 60, expectedTopOffset: 60, issues: [] },
             issues: [],
           },
         },
@@ -153,7 +163,6 @@ test('manifest 记录文件列表与警告', () => {
           },
           cover: {
             title: '心理学上有一个真相',
-            subtitle: '',
             expression: '笃定',
             action: '摊开书页',
             gesture: '指向上方',
@@ -199,7 +208,7 @@ test('未解析来源的任务；stale 摘要仍写入 QA 与 manifest', () => {
   assert.deepEqual(manifest.stale, { panels: [], cover: false, publish: true })
 })
 
-test('提问起稿任务：来源分析写入提问，manifest 标记 question', () => {
+test('一句话起稿任务：来源分析写入输入，manifest 标记 question', () => {
   const questionData = {
     ...data,
     source: null,
@@ -207,11 +216,50 @@ test('提问起稿任务：来源分析写入提问，manifest 标记 question',
     question: '为什么越睡越累？',
   }
   const source = buildSourceAnalysisMarkdown(questionData)
-  assert.ok(source.includes('- 来源：提问起稿'))
-  assert.ok(source.includes('- 提问：为什么越睡越累？'))
+  assert.ok(source.includes('- 来源：一句话起稿'))
+  assert.ok(source.includes('- 输入：为什么越睡越累？'))
   assert.ok(!source.includes('- 未解析到链接信息'))
   const manifest = JSON.parse(buildManifestJson(questionData, ['images/01.png']))
   assert.equal(manifest.inputType, 'question')
   assert.equal(manifest.question, '为什么越睡越累？')
   assert.equal(manifest.source, null)
+})
+
+test('QA 报告写入标题与插画间距异常并兼容旧 QA 夹具', () => {
+  const report = buildQaReportMarkdown({
+    ...data,
+    images: [
+      {
+        index: 0,
+        panelStatus: { top: '成功', bottom: '成功' },
+        qa: {
+          ...data.images[0].qa,
+          titles: [
+            {
+              position: 'top',
+              lineCount: 1,
+              expectedTop: 58,
+              expectedHeight: 50,
+              band: null,
+              ok: true,
+              issues: [],
+            },
+            {
+              position: 'bottom',
+              lineCount: 1,
+              expectedTop: 758,
+              expectedHeight: 50,
+              band: null,
+              ok: false,
+              issues: ['下格标题距插画过近：标题底线 y=815，插画起点 y=813，间距 -2px，至少需要 12px'],
+            },
+          ],
+          issues: ['下格标题距插画过近：标题底线 y=815，插画起点 y=813，间距 -2px，至少需要 12px'],
+        },
+      },
+    ],
+  })
+  assert.ok(report.includes('| 01 | 1080×1408 | 通过 | 异常 | 下格标题距插画过近'))
+  assert.ok(report.includes('标题安全区：标题直接叠加在插画上，不再预留独立标题带'))
+  assert.equal(buildQaReportMarkdown(data).includes('标题安全区'), true)
 })

@@ -11,8 +11,11 @@ const { createDefaultDraft, ensurePublishPlan, panelSnapshotKey, promptForCover,
 )
 const { fallbackPublishPlan } = await import('./publish.ts')
 const {
+  briefsCopyBasisOf,
   briefsSignature,
+  copyBasisOf,
   copySignature,
+  evaluateBriefsStaleness,
   evaluateCoverStaleness,
   evaluatePanelStaleness,
   evaluatePublishStaleness,
@@ -79,7 +82,6 @@ function addSnapshots(draft, characterRefCount = 1) {
     cover: {
       prompt: cover,
       title: draft.publish.cover.title,
-      subtitle: draft.publish.cover.subtitle,
       generatedAt: '2026-12-28T00:00:00.000Z',
     },
     publishBasedOn: { copy: copySignature(draft.copy), brief: briefsSignature(draft.briefs) },
@@ -124,10 +126,18 @@ test('文案、分镜、角色或风格变化分别触发过期原因', () => {
   assert.deepEqual(evaluatePanelStaleness(briefDraft, 0, 'bottom', 1).reasons, ['brief'])
   assert.equal(evaluatePublishStaleness(briefDraft).reasons.includes('brief'), true)
 
+  const richDraft = addSnapshots(makeDraft())
+  richDraft.briefs[0].top = { ...richDraft.briefs[0].top, scene: '旧木窗边的小书桌' }
+  assert.deepEqual(evaluatePanelStaleness(richDraft, 0, 'top', 1).reasons, ['brief'])
+
   const styleDraft = addSnapshots(makeDraft())
   styleDraft.stylePrompt = '换成现代扁平插画风'
   assert.deepEqual(evaluatePanelStaleness(styleDraft, 0, 'top', 1).reasons, ['prompt'])
   assert.deepEqual(evaluateCoverStaleness(styleDraft, 1).reasons, ['prompt'])
+
+  const titleDraft = addSnapshots(makeDraft())
+  titleDraft.publish.cover.title = '改过的封面标题'
+  assert.ok(evaluateCoverStaleness(titleDraft, 1).reasons.includes('title'))
 
   const characterDraft = addSnapshots(makeDraft())
   characterDraft.characterPrompt = '换了一个角色设定'
@@ -142,4 +152,44 @@ test('导出优先使用快照里的真实提示词，而不是按当前文案�
   assert.equal(resolved.prompts[0].top, originalTopPrompt)
   assert.ok(resolved.warnings.some((warning) => warning.includes('文案已修改')))
   assert.equal(resolved.stale.cover, false)
+})
+
+test('新导演字段变化会触发分镜过期', () => {
+  const draft = addSnapshots(makeDraft())
+  draft.briefs[0].top = { ...draft.briefs[0].top, emotionBeat: '发现宝藏的惊喜' }
+  assert.deepEqual(evaluatePanelStaleness(draft, 0, 'top', 1).reasons, ['brief'])
+  const coverDraft = addSnapshots(makeDraft())
+  coverDraft.briefs[0].top = { ...coverDraft.briefs[0].top, foreground: '左侧托盘虚化遮挡' }
+  assert.equal(evaluatePublishStaleness(coverDraft).stale, true)
+
+  const compositionDraft = addSnapshots(makeDraft())
+  compositionDraft.briefs[0].top = {
+    ...compositionDraft.briefs[0].top,
+    composition: '主体位于画面左 1/3，占插画区高度约 60%',
+  }
+  assert.deepEqual(evaluatePanelStaleness(compositionDraft, 0, 'top', 1).reasons, ['brief'])
+
+  const propDraft = addSnapshots(makeDraft())
+  propDraft.briefs[0].top = {
+    ...propDraft.briefs[0].top,
+    props: [{ name: '陶罐', position: '角色右手边桌面', interaction: '扶住', occlusion: '无遮挡' }],
+  }
+  assert.deepEqual(evaluatePanelStaleness(propDraft, 0, 'top', 1).reasons, ['brief'])
+})
+
+test('文案改动后分镜过期检测按卡返回 index，未改动或无依据时不误报', () => {
+  const draft = makeDraft()
+  assert.deepEqual(evaluateBriefsStaleness(draft), [])
+  const basis = briefsCopyBasisOf(draft.copy)
+  assert.equal(basis[0], copyBasisOf(draft.copy[0]))
+  const tracked = { ...draft, briefsCopyBasis: basis }
+  assert.deepEqual(evaluateBriefsStaleness(tracked), [])
+  tracked.copy = [{ ...tracked.copy[0], top: '改过的上格文案' }]
+  assert.deepEqual(evaluateBriefsStaleness(tracked), [0])
+  tracked.copy = [
+    { ...tracked.copy[0], index: 0, top: 'a', bottom: 'b' },
+    { index: 1, top: 'c', bottom: 'd' },
+  ]
+  tracked.briefsCopyBasis = { ...basis, 1: copyBasisOf({ top: 'c', bottom: '旧下格' }) }
+  assert.deepEqual(evaluateBriefsStaleness(tracked), [0, 1])
 })

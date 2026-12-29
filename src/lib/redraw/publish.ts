@@ -5,6 +5,7 @@ import { messageOf } from '../errors.ts'
 import type { LinkSource } from '../link/types.ts'
 import { extractJson } from '../openai/extract-json.ts'
 import type { PanelBriefItem, PanelCopyInput } from './briefs.ts'
+import { type RedrawSeriesPlan, seriesPlanSummary } from './series-plan.ts'
 import {
   buildTagOptimizationPrompt,
   deriveSeriesTags,
@@ -53,9 +54,9 @@ export const PUBLISH_PLATFORMS: PublishPlatformSpec[] = [
     titleMax: 20,
     bodyMin: 150,
     bodyMax: 300,
-    tagMin: 10,
-    tagMax: 12,
-    hint: '标题 ≤20 字，前 6 个字抛反常识、痛点或结果；正文 150–300 字；标签 10–12 个。',
+    tagMin: 3,
+    tagMax: 3,
+    hint: '标题 ≤20 字，前 6 个字抛反常识、痛点或结果；正文 150–300 字；标签固定 3 个（核心 1 + 方法 1 + 系列 1）。',
   },
   {
     id: 'douyin',
@@ -64,9 +65,9 @@ export const PUBLISH_PLATFORMS: PublishPlatformSpec[] = [
     titleMax: 30,
     bodyMin: 80,
     bodyMax: 200,
-    tagMin: 5,
-    tagMax: 8,
-    hint: '标题 ≤30 字，强钩子、口语、冲突感；标签 5–8 个。',
+    tagMin: 3,
+    tagMax: 3,
+    hint: '标题 ≤30 字，强钩子、口语、冲突感；标签固定 3 个（核心 1 + 方法 1 + 系列 1）。',
   },
   {
     id: 'kuaishou',
@@ -75,9 +76,9 @@ export const PUBLISH_PLATFORMS: PublishPlatformSpec[] = [
     titleMax: 30,
     bodyMin: 80,
     bodyMax: 200,
-    tagMin: 5,
-    tagMax: 8,
-    hint: '标题 ≤30 字，接地气、生活化、直给；标签 5–8 个。',
+    tagMin: 3,
+    tagMax: 3,
+    hint: '标题 ≤30 字，接地气、生活化、直给；标签固定 3 个（核心 1 + 方法 1 + 系列 1）。',
   },
   {
     id: 'shipinhao',
@@ -86,9 +87,9 @@ export const PUBLISH_PLATFORMS: PublishPlatformSpec[] = [
     titleMax: 16,
     bodyMin: 100,
     bodyMax: 250,
-    tagMin: 5,
-    tagMax: 8,
-    hint: '标题 ≤16 字，熟人社交、共鸣与正向价值；标签 5–8 个。',
+    tagMin: 3,
+    tagMax: 3,
+    hint: '标题 ≤16 字，熟人社交、共鸣与正向价值；标签固定 3 个（核心 1 + 方法 1 + 系列 1）。',
   },
   {
     id: 'baijiahao',
@@ -98,8 +99,8 @@ export const PUBLISH_PLATFORMS: PublishPlatformSpec[] = [
     bodyMin: 200,
     bodyMax: 400,
     tagMin: 3,
-    tagMax: 5,
-    hint: '标题 ≤30 字，信息量足、观点清晰、利于搜索；标签 3–5 个。',
+    tagMax: 3,
+    hint: '标题 ≤30 字，信息量足、观点清晰、利于搜索；标签固定 3 个（核心 1 + 方法 1 + 系列 1）。',
   },
   {
     id: 'toutiao',
@@ -109,8 +110,8 @@ export const PUBLISH_PLATFORMS: PublishPlatformSpec[] = [
     bodyMin: 200,
     bodyMax: 400,
     tagMin: 3,
-    tagMax: 5,
-    hint: '标题 ≤30 字，悬念、冲突、信息增量；标签 3–5 个。',
+    tagMax: 3,
+    hint: '标题 ≤30 字，悬念、冲突、信息增量；标签固定 3 个（核心 1 + 方法 1 + 系列 1）。',
   },
   {
     id: 'tiktok',
@@ -120,8 +121,8 @@ export const PUBLISH_PLATFORMS: PublishPlatformSpec[] = [
     bodyMin: 60,
     bodyMax: 150,
     tagMin: 3,
-    tagMax: 5,
-    hint: 'English caption ≤150 chars, hook in the first 3–5 words; 3–5 hashtags.',
+    tagMax: 3,
+    hint: 'English caption ≤150 chars, hook in the first 3–5 words; exactly 3 hashtags: 1 core + 1 method + 1 series.',
   },
   {
     id: 'facebook',
@@ -131,8 +132,8 @@ export const PUBLISH_PLATFORMS: PublishPlatformSpec[] = [
     bodyMin: 150,
     bodyMax: 300,
     tagMin: 3,
-    tagMax: 5,
-    hint: 'English post 150–300 chars; 3–5 hashtags.',
+    tagMax: 3,
+    hint: 'English post 150–300 chars; exactly 3 hashtags: 1 core + 1 method + 1 series.',
   },
   {
     id: 'instagram',
@@ -141,9 +142,9 @@ export const PUBLISH_PLATFORMS: PublishPlatformSpec[] = [
     titleMax: 80,
     bodyMin: 150,
     bodyMax: 400,
-    tagMin: 8,
-    tagMax: 15,
-    hint: 'English caption 150–400 chars; 8–15 hashtags.',
+    tagMin: 3,
+    tagMax: 3,
+    hint: 'English caption 150–400 chars; exactly 3 hashtags: 1 core + 1 method + 1 series.',
   },
 ]
 
@@ -178,12 +179,23 @@ export interface PlatformCopy {
 
 export interface CoverPlan {
   title: string
-  subtitle: string
   expression: string
   action: string
   gesture: string
   props: string[]
   composition: string
+  scene: string
+  lighting: string
+  layers: string
+  staging: string
+  /** 封面情绪节拍与视线目标 */
+  emotionBeat?: string
+  /** 封面具体前景遮挡元素与位置 */
+  foreground?: string
+  /** 封面人物至少 2 处可见变化 */
+  characterChange?: string
+  /** 封面配角安排；无配角写“无额外配角” */
+  companion?: string
   ctrReason: string
 }
 
@@ -203,8 +215,11 @@ export interface PublishPlanInput {
   source: LinkSource | null
   character: string
   style: string
+  seriesPlan?: RedrawSeriesPlan | null
   platform?: PublishPlatformId | null
   seriesTags?: Partial<SeriesTags>
+  /** 用户输入并锁定的封面标题；存在时不允许模型改写 */
+  lockedCoverTitle?: string
   signal?: AbortSignal
 }
 
@@ -304,13 +319,20 @@ const FALLBACK_EN_BODY =
 
 const FALLBACK_COVER: CoverPlan = {
   title: '心理学上有一个真相',
-  subtitle: '',
   expression: '与主题情绪一致的鲜明表情',
   action: '与主题相关的动作',
   gesture: '指向标题或握拳',
-  props: ['古籍', '沙漏', '指南针'],
-  composition: '角色居中偏下，作为唯一主视觉，道具围绕角色错落摆放',
-  ctrReason: '反差标题 + 角色明确表情和手势，第一眼就能看懂主题',
+  props: [],
+  composition: '角色居中偏下，作为唯一主视觉，2–3 个主题道具围绕角色互动，背景带环境纵深',
+  scene: '围绕主题设计具体环境场景，背景有与文案相关的空间和器物层次',
+  lighting: '明确主光源方向、冷暖对比和柔和投影，让角色与道具形成明暗层次',
+  layers: '前景有主题道具或环境遮挡，中景角色与核心道具互动，背景有空间纵深',
+  staging: '按角色可变项加入贴合主题的临时配饰或状态，保留固定标志物',
+  emotionBeat: '与主题匹配的鲜明情绪与视线目标，不要默认张嘴大笑',
+  foreground: '前景加入一个具体道具或环境遮挡形成框景，不遮挡主体和顶部叠字区',
+  characterChange: '按角色可变项安排至少 2 处可见变化，保留固定标志物和禁改项',
+  companion: '无额外配角',
+  ctrReason: '反差标题 + 角色明确表情和手势，前景道具与场景营造强点击画面',
 }
 
 function fallbackZhTitleCandidates(
@@ -430,7 +452,7 @@ export function normalizePlatformCopy(
   const primaryTitle = truncate(stripTitleQuotes(primaryRaw), spec.titleMax) || titles[0]?.text || fallback.primaryTitle
   const bodyRaw = typeof record.body === 'string' ? record.body.trim() : ''
   const body = truncateBody(bodyRaw || fallback.body, spec.bodyMax, spec.language)
-  const rawTags = record.tags ?? record.tagItems
+  const rawTags = Array.isArray(record.tagItems) && record.tagItems.length > 0 ? record.tagItems : record.tags
   const tagItems = normalizeTagItems(rawTags, {
     spec,
     seriesTag: resolvedSeries,
@@ -441,10 +463,11 @@ export function normalizePlatformCopy(
   return { platform: spec.id, language: spec.language, titles, primaryTitle, body, tags, tagItems }
 }
 
-export function normalizeCoverPlan(value: unknown, copy: PanelCopyInput[]): CoverPlan {
+export function normalizeCoverPlan(value: unknown, copy: PanelCopyInput[], lockedCoverTitle?: string): CoverPlan {
+  const lockedTitle = lockedCoverTitle?.trim() ?? ''
   const fallback: CoverPlan = {
     ...FALLBACK_COVER,
-    title: truncate(stripTitleQuotes(copy[0]?.top || FALLBACK_COVER.title), REDRAW_COVER.title.maxChars),
+    title: lockedTitle || stripTitleQuotes(copy[0]?.top || FALLBACK_COVER.title),
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fallback
   const record = value as Record<string, unknown>
@@ -456,14 +479,22 @@ export function normalizeCoverPlan(value: unknown, copy: PanelCopyInput[]): Cove
         .filter(Boolean)
         .slice(0, 6)
     : fallback.props
+  const modelTitle = stripTitleQuotes(read('title', 80))
   return {
-    title: truncate(stripTitleQuotes(read('title', 40)), REDRAW_COVER.title.maxChars) || fallback.title,
-    subtitle: read('subtitle', 24),
+    title: lockedTitle || modelTitle || fallback.title,
     expression: read('expression', 60) || fallback.expression,
     action: read('action', 80) || fallback.action,
     gesture: read('gesture', 60) || fallback.gesture,
     props: props.length > 0 ? props : fallback.props,
     composition: read('composition', 160) || fallback.composition,
+    scene: read('scene', 120) || fallback.scene,
+    lighting: read('lighting', 100) || fallback.lighting,
+    layers: read('layers', 120) || fallback.layers,
+    staging: read('staging', 100) || fallback.staging,
+    emotionBeat: read('emotionBeat', 100) || fallback.emotionBeat,
+    foreground: read('foreground', 100) || fallback.foreground,
+    characterChange: read('characterChange', 100) || fallback.characterChange,
+    companion: read('companion', 120) || fallback.companion,
     ctrReason: read('ctrReason', 160) || fallback.ctrReason,
   }
 }
@@ -472,6 +503,8 @@ export function fallbackPublishPlan(
   copy: PanelCopyInput[],
   source: LinkSource | null,
   seriesTags?: Partial<SeriesTags>,
+  seriesPlan?: RedrawSeriesPlan | null,
+  lockedCoverTitle?: string,
 ): { platforms: Partial<Record<PublishPlatformId, PlatformCopy>>; cover: CoverPlan; seriesTag: SeriesTags } {
   const derived = deriveSeriesTags(copy, source)
   const seriesTag: SeriesTags = {
@@ -482,11 +515,27 @@ export function fallbackPublishPlan(
   for (const spec of PUBLISH_PLATFORMS) {
     platforms[spec.id] = fallbackPlatformCopy(spec, copy, source, seriesTag[spec.language])
   }
-  return { platforms, cover: fallbackCoverPlan(copy), seriesTag }
+  return { platforms, cover: fallbackCoverPlan(copy, seriesPlan, lockedCoverTitle), seriesTag }
 }
 
-export function fallbackCoverPlan(copy: PanelCopyInput[]): CoverPlan {
-  return normalizeCoverPlan(null, copy)
+export function fallbackCoverPlan(
+  copy: PanelCopyInput[],
+  seriesPlan?: RedrawSeriesPlan | null,
+  lockedCoverTitle?: string,
+): CoverPlan {
+  const plan = normalizeCoverPlan(null, copy, lockedCoverTitle)
+  const card = seriesPlan?.cards[0]
+  if (!card) return plan
+  return {
+    ...plan,
+    scene: card.scene || plan.scene,
+    lighting: card.lighting || plan.lighting,
+    staging: card.stagingHint || plan.staging,
+    emotionBeat: card.emotionBeat || card.beatTop || plan.emotionBeat,
+    foreground: card.foreground || plan.foreground,
+    characterChange: card.characterChange || plan.characterChange,
+    companion: card.companion || plan.companion,
+  }
 }
 
 function contentLines(copy: PanelCopyInput[], briefs: PanelBriefItem[]): string {
@@ -504,7 +553,7 @@ function platformRules(specs: PublishPlatformSpec[]): string {
   return specs
     .map(
       (spec) =>
-        `- ${spec.id}（${spec.label}，${spec.language === 'en' ? '英文' : '中文'}）：${spec.hint} 标题上限 ${spec.titleMax} 字/字符，正文 ${spec.bodyMin}–${spec.bodyMax} 字/字符，标签 ${spec.tagMin}–${spec.tagMax} 个（${describeTagTierRules(spec.id)}，其中必须含 1 个系列标签）。`,
+        `- ${spec.id}（${spec.label}，${spec.language === 'en' ? '英文' : '中文'}）：${spec.hint} 标题上限 ${spec.titleMax} 字/字符，正文 ${spec.bodyMin}–${spec.bodyMax} 字/字符，标签恰好 3 个（${describeTagTierRules(spec.id)}，系列标签固定末位）。`,
     )
     .join('\n')
 }
@@ -540,6 +589,7 @@ function parseBatch(
     source: LinkSource | null
     includeCover: boolean
     seriesTags?: Partial<SeriesTags>
+    lockedCoverTitle?: string
   },
 ): {
   platforms: Partial<Record<PublishPlatformId, PlatformCopy>>
@@ -563,7 +613,7 @@ function parseBatch(
       seriesTags[spec.language],
     )
   }
-  const cover = input.includeCover ? normalizeCoverPlan(root.cover, input.copy) : undefined
+  const cover = input.includeCover ? normalizeCoverPlan(root.cover, input.copy, input.lockedCoverTitle) : undefined
   return { platforms, cover, seriesTags }
 }
 
@@ -577,6 +627,7 @@ async function requestBatch(
   seriesTags: Partial<SeriesTags>
 }> {
   const isEnglish = specs.every((spec) => spec.language === 'en')
+  const lockedCoverTitle = input.lockedCoverTitle?.trim() ?? ''
   const languages = new Set(specs.map((spec) => spec.language))
   const languageInstruction = isEnglish
     ? 'Write all titles, body text and hashtags in natural English. Hashtags must be lowercase English, start with # and contain no spaces.'
@@ -600,34 +651,45 @@ async function requestBatch(
   const seriesSchema = [languages.has('zh') ? '"zh":"#..."' : '', languages.has('en') ? '"en":"#..."' : '']
     .filter(Boolean)
     .join(',')
+  const coverTitleRule = lockedCoverTitle
+    ? `- title：必须原样返回已锁定的封面标题「${lockedCoverTitle}」，不要改写、不要加引号。`
+    : `- title：封面大标题，中文，最多 ${REDRAW_COVER.title.maxLines} 行（约 ${Math.floor(REDRAW_COVER.title.maxWidth / REDRAW_COVER.title.fontSize) * REDRAW_COVER.title.maxLines} 个中文字符），口语化、有冲突或缺口感。`
   const coverInstruction = includeCover
     ? `\n同时给出 1 个封面方案，用于额外生成一张封面图（大标题 + 角色主视觉）：
-- title：封面大标题，中文，最多 ${REDRAW_COVER.title.maxChars} 个字，口语化、有冲突或缺口感。
-- subtitle：副标题，中文，最多 16 个字，可留空。
+${coverTitleRule}
 - expression：角色表情（如惊讶、委屈、笃定、松一口气）。
 - action：角色动作（与主题强相关）。
 - gesture：角色手势（指向标题、握拳、摊手、托腮、比数字等）。
-- props：3–5 个象征性道具。
-- composition：构图与视觉焦点。
+- props：2–3 个从主题提炼的象征性道具，避免通用古董填料。
+- composition：构图与视觉焦点，要求中等偏高密度、主体明确但不堆满。
+- scene：具体场景与环境空间关系。
+- lighting：主光源方向、冷暖、投影与氛围。
+- layers：前景 / 主体 / 背景层次安排。
+- staging：角色临时配饰、状态或小配角，保留固定标志物。
+- emotionBeat：封面的情绪节拍与视线目标，不能默认大笑。
+- foreground：具体前景遮挡元素与位置，不遮挡主体和顶部叠字区。
+- characterChange：封面人物至少 2 处可见变化，不能改禁改项。
+- companion：封面配角身份/职责/互动，或“无额外配角”。
 - ctrReason：这条封面为什么能提高点击率。`
     : ''
   const coverSchema = includeCover
-    ? '"cover":{"title":"...","subtitle":"...","expression":"...","action":"...","gesture":"...","props":["..."],"composition":"...","ctrReason":"..."},'
+    ? '"cover":{"title":"...","expression":"...","action":"...","gesture":"...","props":["..."],"composition":"...","scene":"...","lighting":"...","layers":"...","staging":"...","emotionBeat":"...","foreground":"...","characterChange":"...","companion":"...","ctrReason":"..."},'
     : ''
   const platformSchema = specs
     .map(
       (spec) =>
-        `"${spec.id}":{"titles":[{"text":"...","type":"...","reason":"...","score":85}],"primaryTitle":"...","body":"...","tags":[{"tag":"#...","tier":"core|niche|method|series","reason":"中文短理由","fromSource":false}]}`,
+        `"${spec.id}":{"titles":[{"text":"...","type":"...","reason":"...","score":85}],"primaryTitle":"...","body":"...","tags":[{"tag":"#...","tier":"core|method|series","reason":"中文短理由","fromSource":false}]}`,
     )
     .join(',')
   const prompt = `你是资深自媒体编辑，擅长在不虚构事实的前提下写出有点击率的标题、正文和话题标签。下面是一套上下双格图文内容，请按每个平台的规则分别输出。
 
 内容信息：
 - 来源标题：${input.source?.title || '（无）'}
-- 来源正文：${input.source?.caption || '（无）'}
-- 原笔记标签：${input.source?.tags?.length ? input.source.tags.join('、') : '（无）'}
+- 来源正文：${input.source?.caption?.slice(0, 1200) || '（无）'}
+- 原笔记标签：${input.source?.tags?.length ? input.source.tags.slice(0, 30).join('、') : '（无）'}
 - 角色设定：${input.character.slice(0, 600) || '参考角色参考图'}
 - 画风：${input.style.slice(0, 400) || '复古博物图鉴'}
+- 系列视觉规划：${input.seriesPlan ? seriesPlanSummary(input.seriesPlan).slice(0, 600) : '（无）'}
 ${copyText}
 
 系列标签：
@@ -641,7 +703,7 @@ ${coverInstruction}
 - 每个平台给 3–5 个标题候选，每个候选含 text（标题）、type（反常识 / 痛点 / 结果 / 悬念 / 数字 / 共鸣 等）、reason（为什么吸引点击）、score（0–100 预估点击分）。
 - primaryTitle 从候选里选 1 个最适合的作为主标题。
 - body 写正文，不要堆砌标签；开头 1–2 句钩子，中间 2–3 个要点，结尾一句互动或收藏引导；不要虚构研究、数据或专家。
-- tags 写话题标签对象数组：tier 只能是 core（主题/搜索大词）、niche（痛点/情绪/人群词）、method（方法/行动/结果词）、series（系列标签）；每个平台按平台规则里的分层数量给足，总数在 tagMin–tagMax 内，全部以 # 开头、不要重复；每个平台必须且只含 1 个该语言的系列标签，tag 与 seriesTags 对应语言一致并排最后。
+- tags 写话题标签对象数组，每个平台必须恰好 3 个：1 个 core（主题/搜索大词）、1 个 method（方法/行动/结果词）、1 个 series（系列标签），不再输出 niche；全部以 # 开头、不要重复；系列标签 tag 与 seriesTags 对应语言一致并排最后。
 - 原笔记标签只保留与当前内容相关、适合该平台的，保留时写 "fromSource": true；过泛词（日常/分享/生活/干货等）不要保留。
 - reason 用中文写 8–24 字，说明选这个标签的理由及对应的内容点。
 - 避免诊断/治疗承诺词（如抑郁症、治愈率、包治）和与内容无关的热词。
@@ -653,7 +715,7 @@ ${coverInstruction}
 
   const { chatJson } = await import('../openai/json.ts')
   const result = await chatJson(
-    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     {
       model: ENDPOINTS.text.model,
       messages: [
@@ -678,6 +740,7 @@ ${coverInstruction}
           source: input.source,
           includeCover,
           seriesTags: input.seriesTags,
+          lockedCoverTitle: input.lockedCoverTitle,
         }),
     },
   )
@@ -687,7 +750,14 @@ ${coverInstruction}
 /** 一次生成 9 个平台的发布文案 + 封面方案；可只重写单个平台。 */
 export async function buildPublishPlan(input: PublishPlanInput): Promise<PublishPlanResult> {
   const warnings: string[] = []
-  const fallback = fallbackPublishPlan(input.copy, input.source, input.seriesTags)
+  const lockedCoverTitle = input.lockedCoverTitle?.trim() ?? ''
+  const fallback = fallbackPublishPlan(
+    input.copy,
+    input.source,
+    input.seriesTags,
+    input.seriesPlan,
+    lockedCoverTitle || undefined,
+  )
   const model = ENDPOINTS.text.model || '未配置'
 
   if (!isEndpointConfigured(ENDPOINTS.text)) {
@@ -737,6 +807,8 @@ export async function buildPublishPlan(input: PublishPlanInput): Promise<Publish
     }
   }
 
+  if (cover && lockedCoverTitle) cover = { ...cover, title: lockedCoverTitle }
+
   return {
     platforms,
     cover,
@@ -774,7 +846,7 @@ async function requestTagBatch(
     .join(',')
   const { chatJson } = await import('../openai/json.ts')
   const result = await chatJson(
-    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     {
       model: ENDPOINTS.text.model,
       messages: [
@@ -788,7 +860,7 @@ async function requestTagBatch(
     {
       baseMaxTokens: 4000,
       maxMaxTokens: 8000,
-      retryPrompt: `上次输出无法解析。请只输出 JSON：{"seriesTags":{${seriesSchema}},"platforms":{"<id>":{"tags":[{"tag":"#...","tier":"core|niche|method|series","reason":"...","fromSource":false}]}}}，不要代码块，字符串用双引号。`,
+      retryPrompt: `上次输出无法解析。请只输出 JSON：{"seriesTags":{${seriesSchema}},"platforms":{"<id>":{"tags":[{"tag":"#...","tier":"core|method|series","reason":"...","fromSource":false}]}}}，不要代码块，字符串用双引号。`,
       signal: input.signal,
       logLabel: isEnglish ? '话题标签优化·海外' : '话题标签优化·国内',
       connectTimeoutMs: 60_000,
@@ -888,12 +960,15 @@ export function buildPlatformsMarkdown(plan: PublishPlan): string {
   const lines: string[] = ['# 自媒体发布文案', '']
   lines.push('## 封面方案', '')
   lines.push(`- 封面标题：${plan.cover.title}`)
-  if (plan.cover.subtitle) lines.push(`- 封面副标题：${plan.cover.subtitle}`)
   lines.push(`- 角色表情：${plan.cover.expression}`)
   lines.push(`- 角色动作：${plan.cover.action}`)
   lines.push(`- 角色手势：${plan.cover.gesture}`)
   lines.push(`- 道具：${plan.cover.props.join('、') || '—'}`)
   lines.push(`- 构图：${plan.cover.composition}`)
+  lines.push(`- 场景：${plan.cover.scene || '—'}`)
+  lines.push(`- 光影：${plan.cover.lighting || '—'}`)
+  lines.push(`- 层次：${plan.cover.layers || '—'}`)
+  lines.push(`- 造型与配角：${plan.cover.staging || '—'}`)
   lines.push(`- 点击率理由：${plan.cover.ctrReason}`)
   lines.push('')
   if (plan.seriesTag) {

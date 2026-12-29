@@ -1,10 +1,26 @@
 /** 双格重绘草稿模型：类型、默认值、旧草稿迁移与由草稿派生提示词/发布兜底。 */
 
+import { resolveCompanionPermission } from '../characters/prompt.ts'
 import type { LinkSource } from '../link/types.ts'
 import { normalizePanelBrief, type PanelBriefItem } from './briefs.ts'
 import { buildCharacterPromptText, buildCoverPrompt, buildPanelPrompt, DEFAULT_STYLE_PROMPT } from './prompt.ts'
-import { type CoverPlan, fallbackPublishPlan, type PublishPlan } from './publish.ts'
-import { type CharacterMode, generationBlankRatios } from './template.ts'
+import {
+  type CoverPlan,
+  fallbackPublishPlan,
+  normalizeCoverPlan,
+  PUBLISH_PLATFORMS,
+  type PublishPlan,
+} from './publish.ts'
+import { formatSeriesPlanForCard, normalizeSeriesPlan, type RedrawSeriesPlan } from './series-plan.ts'
+import {
+  deriveSeriesTags,
+  fallbackTagItems,
+  normalizeTag,
+  normalizeTagItems,
+  type SeriesTags,
+  tagItemsToTags,
+} from './tags.ts'
+import type { CharacterMode } from './template.ts'
 
 export type RedrawSourceLayout = 'two-panel' | 'single' | 'multi' | 'text' | 'link-text'
 
@@ -88,7 +104,6 @@ export interface PanelGenerationSnapshot {
 export interface CoverGenerationSnapshot {
   prompt: string
   title: string
-  subtitle: string
   generatedAt: string
 }
 
@@ -124,8 +139,15 @@ export interface RedrawDraft {
   characterLabel: string
   characterTextGenerated: boolean
   stylePrompt: string
-  /** 角色自带画风覆盖；null 或缺省时使用工作流默认 stylePrompt */
+  /** 是否显式启用角色卡自带画风；默认 false，始终优先生成复古图鉴风格 */
+  useCharacterStyle?: boolean
+  /** 角色自带画风覆盖；仅在 useCharacterStyle=true 时生效 */
   styleOverride?: RedrawStyleOverride | null
+  /** 整组系列视觉规划；旧草稿或缺省时为 null */
+  seriesPlan?: RedrawSeriesPlan | null
+  /** 分镜生成时每卡文案签名，用于提示文案改动后分镜可能过期 */
+  briefsCopyBasis?: Record<number, string>
+  briefsGeneratedAt?: string
   credit: { originalAuthor: string; originalUrl: string; note: string }
   manualQa: RedrawManualQa
   publish: PublishPlan | null
@@ -133,6 +155,8 @@ export interface RedrawDraft {
   generation?: RedrawGenerationSnapshots
   /** 角色质检失败后按图片记录的补充要求，重生成时拼进提示词 */
   characterQaFeedback?: Record<number, string>
+  /** 封面丰富度质检失败后的重做反馈 */
+  coverQaFeedback?: string
   updatedAt: string
 }
 
@@ -155,13 +179,18 @@ export function createDefaultDraft(): RedrawDraft {
     characterLabel: '',
     characterTextGenerated: false,
     stylePrompt: DEFAULT_STYLE_PROMPT,
+    useCharacterStyle: false,
     styleOverride: null,
+    seriesPlan: null,
+    briefsCopyBasis: {},
+    briefsGeneratedAt: '',
     credit: { originalAuthor: '', originalUrl: '', note: '' },
     manualQa: { copy: false, character: false, leak: false, visual: false, publish: false },
     publish: null,
     warnings: [],
     generation: { panels: {} },
     characterQaFeedback: {},
+    coverQaFeedback: '',
     updatedAt: new Date().toISOString(),
   }
 }
@@ -198,14 +227,12 @@ function normalizeGeneration(raw: unknown): RedrawGenerationSnapshots {
       typeof cover.prompt === 'string' &&
       cover.prompt.trim() &&
       typeof cover.title === 'string' &&
-      typeof cover.subtitle === 'string' &&
       typeof cover.generatedAt === 'string' &&
       cover.generatedAt
     ) {
       result.cover = {
         prompt: cover.prompt,
         title: cover.title,
-        subtitle: cover.subtitle,
         generatedAt: cover.generatedAt,
       }
     }
@@ -261,12 +288,80 @@ function normalizeQaFeedback(value: unknown): Record<number, string> {
   return result
 }
 
+function normalizeBriefsCopyBasis(value: unknown): Record<number, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const result: Record<number, string> = {}
+  for (const [rawKey, rawValue] of Object.entries(value as Record<string, unknown>)) {
+    const key = Number(rawKey)
+    if (!Number.isInteger(key) || typeof rawValue !== 'string' || !rawValue) continue
+    result[key] = rawValue
+  }
+  return result
+}
+
+function normalizePublishForDraft(
+  rawPublish: Partial<PublishPlan> & Record<string, unknown>,
+  copy: RedrawCopyItem[],
+  source: LinkSource | null,
+  lockedTitle?: string,
+): PublishPlan {
+  const derived = deriveSeriesTags(copy, source)
+  const rawSeries =
+    rawPublish.seriesTag && typeof rawPublish.seriesTag === 'object' && !Array.isArray(rawPublish.seriesTag)
+      ? (rawPublish.seriesTag as Partial<SeriesTags>)
+      : {}
+  const seriesTag: SeriesTags = {
+    zh: normalizeTag(rawSeries.zh || derived.zh, 'zh') || derived.zh,
+    en: normalizeTag(rawSeries.en || derived.en, 'en') || derived.en,
+  }
+  const rawPlatforms =
+    rawPublish.platforms && typeof rawPublish.platforms === 'object' && !Array.isArray(rawPublish.platforms)
+      ? (rawPublish.platforms as Record<string, unknown>)
+      : {}
+  const platforms: Record<string, unknown> = {}
+  for (const spec of PUBLISH_PLATFORMS) {
+    const rawEntry = rawPlatforms[spec.id]
+    if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue
+    const entry = rawEntry as Record<string, unknown>
+    const series = seriesTag[spec.language]
+    const fallbackPool = fallbackTagItems({ spec, copy, source, seriesTag: series })
+    const rawTags = Array.isArray(entry.tagItems) && entry.tagItems.length > 0 ? entry.tagItems : entry.tags
+    const tagItems = normalizeTagItems(rawTags, {
+      spec,
+      seriesTag: series,
+      sourceTags: source?.tags ?? [],
+      fillPool: fallbackPool,
+    })
+    platforms[spec.id] = { ...entry, tags: tagItemsToTags(tagItems), tagItems }
+  }
+  return {
+    ...rawPublish,
+    cover: normalizeCoverPlan(rawPublish.cover, copy, lockedTitle),
+    seriesTag,
+    platforms: platforms as PublishPlan['platforms'],
+  } as PublishPlan
+}
+
 export function normalizeDraft(raw: unknown): RedrawDraft {
   const base = createDefaultDraft()
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base
   const record = { ...(raw as Partial<RedrawDraft> & Record<string, unknown>) }
   delete record.textSource
   const url = typeof record.url === 'string' ? record.url : ''
+  const copy = normalizeCopyItems(record.copy)
+  const rawPublish =
+    record.publish && typeof record.publish === 'object' && !Array.isArray(record.publish)
+      ? (record.publish as Partial<PublishPlan> & Record<string, unknown>)
+      : null
+  const source =
+    record.source && typeof record.source === 'object' && !Array.isArray(record.source) ? record.source : null
+  const question = typeof record.question === 'string' ? record.question.trim() : ''
+  const publish = rawPublish ? normalizePublishForDraft(rawPublish, copy, source, question || undefined) : null
+  const rawCharacterPrompt = typeof record.characterPrompt === 'string' ? record.characterPrompt : ''
+  const companionAllowed = resolveCompanionPermission(
+    rawCharacterPrompt || (typeof record.characterDescription === 'string' ? record.characterDescription : ''),
+  )
+  const useCharacterStyle = record.useCharacterStyle === true
   return {
     ...base,
     ...record,
@@ -275,22 +370,28 @@ export function normalizeDraft(raw: unknown): RedrawDraft {
     url,
     urlInput: typeof record.urlInput === 'string' ? record.urlInput : url,
     question: typeof record.question === 'string' ? record.question.trim() : '',
-    source: record.source && typeof record.source === 'object' && !Array.isArray(record.source) ? record.source : null,
-    copy: normalizeCopyItems(record.copy),
+    source,
+    copy,
     briefs: normalizeBriefs(record.briefs),
     selected: Array.isArray(record.selected) ? record.selected : [],
     warnings: Array.isArray(record.warnings) ? record.warnings : [],
     credit: { ...base.credit, ...(record.credit ?? {}) },
     manualQa: { ...base.manualQa, ...(record.manualQa ?? {}) },
-    publish:
-      record.publish && typeof record.publish === 'object' && !Array.isArray(record.publish)
-        ? (record.publish as PublishPlan)
-        : null,
+    publish,
     stylePrompt:
       typeof record.stylePrompt === 'string' && record.stylePrompt.trim() ? record.stylePrompt : base.stylePrompt,
-    styleOverride: normalizeStyleOverride(record.styleOverride),
+    useCharacterStyle,
+    // 旧草稿里由角色卡自动套上的 styleOverride 统一迁回默认复古图鉴风格，只有显式开启才保留。
+    styleOverride: useCharacterStyle ? normalizeStyleOverride(record.styleOverride) : null,
+    seriesPlan:
+      record.seriesPlan && typeof record.seriesPlan === 'object' && !Array.isArray(record.seriesPlan)
+        ? normalizeSeriesPlan(record.seriesPlan, copy, { companionAllowed })
+        : null,
     generation: normalizeGeneration(record.generation),
+    briefsCopyBasis: normalizeBriefsCopyBasis(record.briefsCopyBasis),
+    briefsGeneratedAt: typeof record.briefsGeneratedAt === 'string' ? record.briefsGeneratedAt : '',
     characterQaFeedback: normalizeQaFeedback(record.characterQaFeedback),
+    coverQaFeedback: typeof record.coverQaFeedback === 'string' ? record.coverQaFeedback.trim() : '',
   }
 }
 
@@ -305,20 +406,32 @@ export function characterPromptOf(draft: RedrawDraft): string {
   )
 }
 
+export function activeStyleOverride(draft: RedrawDraft): RedrawStyleOverride | null {
+  return draft.useCharacterStyle === true ? normalizeStyleOverride(draft.styleOverride) : null
+}
+
 export function stylePromptOf(draft: RedrawDraft): string {
-  return draft.styleOverride?.prompt || draft.stylePrompt
+  return activeStyleOverride(draft)?.prompt || draft.stylePrompt
 }
 
 export function styleReferenceEnabled(draft: RedrawDraft): boolean {
-  return draft.styleOverride ? draft.styleOverride.useStyleReference : true
+  const override = activeStyleOverride(draft)
+  return override ? override.useStyleReference : true
 }
 
 export function ensurePublishPlan(draft: RedrawDraft): PublishPlan {
-  if (draft.publish) return draft.publish
-  const fallback = fallbackPublishPlan(draft.copy, draft.source)
+  if (draft.publish) {
+    const locked = draft.question?.trim()
+    if (locked && draft.publish.cover.title !== locked) {
+      return { ...draft.publish, cover: { ...draft.publish.cover, title: locked } }
+    }
+    return draft.publish
+  }
+  const lockedTitle = draft.question?.trim() || undefined
+  const fallback = fallbackPublishPlan(draft.copy, draft.source, undefined, draft.seriesPlan, lockedTitle)
   return {
     platforms: fallback.platforms,
-    cover: fallback.cover,
+    cover: lockedTitle ? { ...fallback.cover, title: lockedTitle } : fallback.cover,
     seriesTag: fallback.seriesTag,
     activePlatform: 'xhs',
     generatedAt: new Date().toISOString(),
@@ -335,7 +448,6 @@ export function promptForPanel(
   panel: RedrawPanelName,
 ): string {
   const title = panel === 'top' ? copy.top : copy.bottom
-  const ratios = generationBlankRatios(title)
   const briefItem = panel === 'top' ? brief?.top : brief?.bottom
   return buildPanelPrompt({
     characterPrompt: characterPromptOf(draft),
@@ -345,12 +457,24 @@ export function promptForPanel(
     action: briefItem?.action,
     gesture: briefItem?.gesture,
     shot: briefItem?.shot,
+    composition: briefItem?.composition,
     staging: briefItem?.staging,
+    scene: briefItem?.scene,
+    landmark: briefItem?.landmark,
+    foreground: briefItem?.foreground,
+    backgroundDetails: briefItem?.backgroundDetails,
+    lighting: briefItem?.lighting,
+    palette: briefItem?.palette,
+    layers: briefItem?.layers,
+    emotionBeat: briefItem?.emotionBeat,
+    storyAction: briefItem?.storyAction,
+    props: briefItem?.props,
+    characterChange: briefItem?.characterChange,
+    companion: briefItem?.companion,
+    copyText: title,
     feedback: draft.characterQaFeedback?.[copy.index],
     stylePrompt: stylePromptOf(draft),
     styleReference: styleReferenceEnabled(draft),
-    topBlankRatio: ratios.topBlankRatio,
-    illustrationTopRatio: ratios.illustrationTopRatio,
   })
 }
 
@@ -359,12 +483,21 @@ export function promptForCover(draft: RedrawDraft, characterRefCount: number, co
     characterPrompt: characterPromptOf(draft),
     characterRefCount: Math.max(1, characterRefCount),
     title: cover.title,
-    subtitle: cover.subtitle,
     expression: cover.expression,
     action: cover.action,
     gesture: cover.gesture,
     props: cover.props,
     composition: cover.composition,
+    scene: cover.scene,
+    lighting: cover.lighting,
+    layers: cover.layers,
+    staging: cover.staging,
+    emotionBeat: cover.emotionBeat,
+    foreground: cover.foreground,
+    characterChange: cover.characterChange,
+    companion: cover.companion,
+    feedback: draft.coverQaFeedback,
+    seriesHint: draft.seriesPlan ? formatSeriesPlanForCard(draft.seriesPlan, draft.copy[0]?.index ?? 0) : '',
     stylePrompt: stylePromptOf(draft),
     styleReference: styleReferenceEnabled(draft),
   })

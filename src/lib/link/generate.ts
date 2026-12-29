@@ -136,13 +136,14 @@ export async function buildImagePlans(input: {
     { role: 'user', content },
   ]
   const result = await chatJson(
-    { baseUrl: ENDPOINTS.text.baseUrl },
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     {
       model: ENDPOINTS.text.model,
       messages,
       temperature: 0.3,
       maxTokens: 8_000,
       stream: true,
+      extra: { thinking: { type: 'disabled' } },
     },
     {
       baseMaxTokens: 8_000,
@@ -211,7 +212,7 @@ export async function buildCoverBrief(input: {
     },
   ]
   const result = await chatJson(
-    { baseUrl: ENDPOINTS.text.baseUrl },
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     {
       model: ENDPOINTS.text.model,
       messages: [
@@ -221,6 +222,7 @@ export async function buildCoverBrief(input: {
       temperature: 0.7,
       maxTokens: 3_000,
       stream: true,
+      extra: { thinking: { type: 'disabled' } },
     },
     {
       baseMaxTokens: 3_000,
@@ -245,7 +247,7 @@ export async function optimizeLinkImagePrompt(input: OptimizeLinkImagePromptInpu
   const messages = buildOptimizePromptMessages(input)
   const content: ChatContentPart[] = [{ type: 'text', text: messages.user }]
   const result = await chatJson(
-    { baseUrl: ENDPOINTS.text.baseUrl },
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     {
       model: ENDPOINTS.text.model,
       messages: [
@@ -254,6 +256,7 @@ export async function optimizeLinkImagePrompt(input: OptimizeLinkImagePromptInpu
       ],
       temperature: input.purpose === 'retry' ? 0.4 : 0.3,
       maxTokens: messages.maxTokens,
+      extra: { thinking: { type: 'disabled' } },
     },
     {
       baseMaxTokens: messages.maxTokens,
@@ -321,13 +324,13 @@ export async function generateLinkImage(input: {
     : undefined
 
   const events = streamImage(
-    { baseUrl: ENDPOINTS.image.baseUrl, apiKey: '' },
+    { baseUrl: ENDPOINTS.image.baseUrl, apiKey: ENDPOINTS.image.apiKey },
     {
       model: ENDPOINTS.image.model,
       prompt,
       n: 1,
       size: XHS_PUBLISH_SPEC.requestSize,
-      partialImages: 3,
+      partialImages: input.onPartial ? 3 : undefined,
       referenceImages,
       referenceMode: ENDPOINTS.image.refMode,
       inputFidelity: useReference && ENDPOINTS.image.refMode === 'edits' ? 'low' : undefined,

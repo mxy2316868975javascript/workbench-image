@@ -48,72 +48,15 @@ export interface TagTierRules {
   series: TagTierRange
 }
 
-const PLATFORM_TAG_RULES: Record<string, TagTierRules> = {
-  xhs: {
-    core: { min: 2, max: 3 },
-    niche: { min: 3, max: 4 },
-    method: { min: 2, max: 3 },
-    series: { min: 1, max: 1 },
-  },
-  douyin: {
-    core: { min: 1, max: 2 },
-    niche: { min: 2, max: 3 },
-    method: { min: 1, max: 2 },
-    series: { min: 1, max: 1 },
-  },
-  kuaishou: {
-    core: { min: 1, max: 2 },
-    niche: { min: 2, max: 3 },
-    method: { min: 1, max: 2 },
-    series: { min: 1, max: 1 },
-  },
-  shipinhao: {
-    core: { min: 1, max: 2 },
-    niche: { min: 2, max: 3 },
-    method: { min: 1, max: 2 },
-    series: { min: 1, max: 1 },
-  },
-  baijiahao: {
-    core: { min: 1, max: 2 },
-    niche: { min: 1, max: 2 },
-    method: { min: 0, max: 1 },
-    series: { min: 1, max: 1 },
-  },
-  toutiao: {
-    core: { min: 1, max: 2 },
-    niche: { min: 1, max: 2 },
-    method: { min: 0, max: 1 },
-    series: { min: 1, max: 1 },
-  },
-  tiktok: {
-    core: { min: 1, max: 1 },
-    niche: { min: 1, max: 2 },
-    method: { min: 1, max: 1 },
-    series: { min: 1, max: 1 },
-  },
-  facebook: {
-    core: { min: 1, max: 1 },
-    niche: { min: 1, max: 2 },
-    method: { min: 1, max: 1 },
-    series: { min: 1, max: 1 },
-  },
-  instagram: {
-    core: { min: 2, max: 2 },
-    niche: { min: 4, max: 6 },
-    method: { min: 2, max: 3 },
-    series: { min: 1, max: 1 },
-  },
-}
-
-const DEFAULT_TAG_RULES: TagTierRules = {
-  core: { min: 1, max: 2 },
-  niche: { min: 1, max: 2 },
-  method: { min: 0, max: 2 },
+const THREE_TAG_RULES: TagTierRules = {
+  core: { min: 1, max: 1 },
+  niche: { min: 0, max: 0 },
+  method: { min: 1, max: 1 },
   series: { min: 1, max: 1 },
 }
 
-export function tagTierRules(platformId: string): TagTierRules {
-  return PLATFORM_TAG_RULES[platformId] ?? DEFAULT_TAG_RULES
+export function tagTierRules(_platformId: string): TagTierRules {
+  return THREE_TAG_RULES
 }
 
 export function describeTagTierRules(platformId: string): string {
@@ -124,7 +67,9 @@ export function describeTagTierRules(platformId: string): string {
     if (range.min === 0) return `${TAG_TIER_LABELS[tier]} 0–${range.max} 个`
     return `${TAG_TIER_LABELS[tier]} ${range.min}–${range.max} 个`
   }
-  return TAG_TIER_ORDER.map(part).join('、')
+  return TAG_TIER_ORDER.filter((tier) => rules[tier].max > 0 || rules[tier].min > 0)
+    .map(part)
+    .join('、')
 }
 
 const MAX_TAG_CHARS = 30
@@ -475,7 +420,7 @@ export function normalizeTagItem(value: unknown, options: NormalizeTagItemOption
     if (normalized) sourceKeys.add(tagKey(normalized, options.language))
   }
   const fromSource = sourceKeys.has(key)
-  const tier = normalizeTier(rawTier) ?? options.defaultTier ?? 'niche'
+  const tier = normalizeTier(rawTier) ?? options.defaultTier ?? 'method'
   let reason = rawReason.slice(0, 80)
   if (!reason) {
     reason = fromSource ? '原笔记标签，与内容主题相关' : (options.defaultReason ?? `${TAG_TIER_LABELS[tier]}标签`)
@@ -497,47 +442,65 @@ function parseRawTagArray(value: unknown): unknown[] {
 
 function enforceTagBounds(
   items: TagItem[],
-  spec: TagPlatformSpec,
+  _spec: TagPlatformSpec,
   fillPool: TagItem[],
   language: 'zh' | 'en',
 ): TagItem[] {
-  const out = [...items]
-  const seen = new Set(out.map((item) => tagKey(item.tag, language)))
-  const removePriority: TagTier[] = ['method', 'niche', 'core']
-  while (out.length > spec.tagMax) {
-    let removed = false
-    for (const tier of removePriority) {
-      for (let index = out.length - 1; index >= 0; index -= 1) {
-        const item = out[index]
-        if (item && item.tier === tier) {
-          out.splice(index, 1)
-          removed = true
-          break
-        }
+  const defaultItems = defaultPool(language)
+  const seriesCandidate =
+    items.find((item) => item.tier === 'series') ??
+    fillPool.find((item) => item.tier === 'series') ??
+    defaultItems.find((item) => item.tier === 'series')
+  const seriesKey = seriesCandidate ? tagKey(seriesCandidate.tag, language) : ''
+  const out: TagItem[] = []
+  const seen = new Set<string>()
+  const pick = (candidates: TagItem[], tierOverride?: TagTier): TagItem | null => {
+    for (const item of candidates) {
+      const tag = normalizeTag(item.tag, language)
+      if (!tag) continue
+      const key = tagKey(tag, language)
+      if (seen.has(key) || (seriesKey && key === seriesKey)) continue
+      seen.add(key)
+      return {
+        ...item,
+        tag,
+        tier: tierOverride ?? item.tier,
+        reason: item.reason || `${TAG_TIER_LABELS[tierOverride ?? item.tier]}标签`,
       }
-      if (removed) break
     }
-    if (!removed) break
+    return null
   }
-  if (out.length < spec.tagMin) {
-    for (const item of fillPool) {
-      if (out.length >= spec.tagMin) break
-      const key = tagKey(item.tag, language)
-      if (seen.has(key)) continue
-      seen.add(key)
-      out.push({ ...item })
+  const coreCandidates = [
+    ...items.filter((item) => item.tier === 'core'),
+    ...fillPool.filter((item) => item.tier === 'core'),
+    ...defaultItems.filter((item) => item.tier === 'core'),
+  ]
+  const methodCandidates = [
+    ...items.filter((item) => item.tier === 'method'),
+    ...items.filter((item) => item.tier === 'niche'),
+    ...fillPool.filter((item) => item.tier === 'method' || item.tier === 'niche'),
+    ...defaultItems.filter((item) => item.tier === 'method' || item.tier === 'niche'),
+  ]
+  const core = pick(coreCandidates, 'core')
+  if (core) out.push(core)
+  const method = pick(methodCandidates, 'method')
+  if (method) out.push(method)
+  if (seriesCandidate) {
+    const tag = normalizeTag(seriesCandidate.tag, language)
+    if (tag) {
+      const key = tagKey(tag, language)
+      if (!seen.has(key)) {
+        seen.add(key)
+        out.push({ ...seriesCandidate, tag, tier: 'series' })
+      }
     }
   }
-  if (out.length < spec.tagMin) {
-    for (const item of defaultPool(language)) {
-      if (out.length >= spec.tagMin) break
-      const key = tagKey(item.tag, language)
-      if (seen.has(key)) continue
-      seen.add(key)
-      out.push({ ...item })
-    }
+  while (out.length < 3) {
+    const fallback = pick(defaultItems.filter((item) => item.tier === 'core' || item.tier === 'method'))
+    if (!fallback) break
+    out.push(fallback)
   }
-  return out.slice(0, spec.tagMax)
+  return normalizeTagItemsOrder(out).slice(0, 3)
 }
 
 export interface NormalizeTagItemsOptions {
@@ -604,7 +567,7 @@ export function applySeriesTagToCopy(
   const normalizedSeries = normalizeTag(seriesTag, language)
   const baseItems = syncTagItems(copy.tags, copy.tagItems, language)
   if (!normalizedSeries) {
-    const items = normalizeTagItemsOrder(baseItems)
+    const items = enforceTagBounds(baseItems, spec, defaultPool(language), language)
     return { tags: tagItemsToTags(items), tagItems: items }
   }
   const seriesKey = tagKey(normalizedSeries, language)
@@ -618,8 +581,16 @@ export function applySeriesTagToCopy(
       reason: existingSeries?.reason || '系列标签，多篇内容共用',
     },
   ]
-  const bounded = enforceTagBounds(next, spec, defaultPool(language), language)
-  const items = normalizeTagItemsOrder(bounded)
+  const items = normalizeTagItems(next, {
+    spec,
+    seriesTag: normalizedSeries,
+    fillPool: fallbackTagItems({
+      spec,
+      copy: [],
+      source: null,
+      seriesTag: normalizedSeries,
+    }),
+  })
   return { tags: tagItemsToTags(items), tagItems: items }
 }
 
@@ -704,7 +675,7 @@ export function buildTagOptimizationPrompt(input: TagPromptInput): string {
   const platformBlocks = input.specs
     .map((spec) => {
       const lines = [
-        `- ${spec.id}（${spec.label ?? spec.id}，${spec.language === 'en' ? '英文' : '中文'}，共 ${spec.tagMin}–${spec.tagMax} 个）：${describeTagTierRules(spec.id)}。`,
+        `- ${spec.id}（${spec.label ?? spec.id}，${spec.language === 'en' ? '英文' : '中文'}，固定恰好 3 个）：${describeTagTierRules(spec.id)}。`,
       ]
       if (spec.hint) lines.push(`  平台要求：${spec.hint}`)
       if (spec.currentTitle) lines.push(`  当前主标题（不要改）：${spec.currentTitle}`)
@@ -753,8 +724,8 @@ ${seriesLines.join('\n')}
 ${platformBlocks}
 
 通用规则：
-- tier 只能是 core（核心：主题/搜索大词）、niche（精准：痛点/情绪/人群词）、method（方法：方法/行动/结果词）、series（系列标签）。
-- 每个平台按上面的层级数量给出标签，总数必须在平台 tagMin–tagMax 内；系列标签排最后。
+- tier 只能是 core（核心：主题/搜索大词）、method（方法：方法/行动/结果词）、series（系列标签），不再输出 niche。
+- 每个平台必须恰好给出 3 个标签：1 个 core + 1 个 method + 1 个 series；系列标签排最后。
 - 原笔记标签只保留与当前内容相关、适合该平台的，保留时写 "fromSource": true；过泛词（日常/分享/生活/干货等）不要保留。
 - reason 用中文写 8–24 字，说明为什么选这个标签及它对应的内容点。
 - 标签必须以 # 开头、不含空格；中文平台用中文标签，英文平台只用小写英文标签。

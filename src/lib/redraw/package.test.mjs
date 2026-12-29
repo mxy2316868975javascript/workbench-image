@@ -80,7 +80,14 @@ test('无封面打包：内容图、报告、9 平台文件与 manifest 齐全',
   assert.ok(names.includes('publish/cover-plan.json'))
   assert.ok(names.includes('reports/qa-report.md'))
   assert.ok(names.includes('specs/layout-spec.json'))
-  const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']))
+  const decoder = new TextDecoder()
+  const coverPlan = JSON.parse(decoder.decode(files['publish/cover-plan.json']))
+  assert.equal('subtitle' in coverPlan, false)
+  const layoutSpec = JSON.parse(decoder.decode(files['specs/layout-spec.json']))
+  assert.equal(layoutSpec.title.fontSize, 56)
+  assert.equal(layoutSpec.cover.title.fontSize, 78)
+  assert.equal('subtitle' in layoutSpec.cover, false)
+  const manifest = JSON.parse(decoder.decode(files['manifest.json']))
   assert.equal(manifest.inputType, 'link')
   assert.equal('textSource' in manifest, false)
   assert.equal(manifest.imageCount, 1)
@@ -89,7 +96,7 @@ test('无封面打包：内容图、报告、9 平台文件与 manifest 齐全',
   assert.ok(manifest.files.includes('manifest.json'))
 })
 
-test('提问起稿打包：标题取提问，manifest 标记 question 且来源报告写入提问', async () => {
+test('一句话起稿打包：标题取输入原句，manifest 标记 question 且来源报告写入输入', async () => {
   const draft = {
     ...makeDraft(),
     source: null,
@@ -120,8 +127,8 @@ test('提问起稿打包：标题取提问，manifest 标记 question 且来源�
   assert.equal(manifest.question, '为什么越睡越累？')
   assert.equal(manifest.source, null)
   const source = new TextDecoder().decode(files['reports/source-analysis.md'])
-  assert.ok(source.includes('- 来源：提问起稿'))
-  assert.ok(source.includes('- 提问：为什么越睡越累？'))
+  assert.ok(source.includes('- 来源：一句话起稿'))
+  assert.ok(source.includes('- 输入：为什么越睡越累？'))
 })
 
 test('含封面打包：00-cover.png 排首位、封面提示词与 imageCount=2', async () => {

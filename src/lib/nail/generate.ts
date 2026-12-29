@@ -55,13 +55,13 @@ export async function generateNailImage(input: {
   const hasReferences = referenceImages.length > 0
 
   const events = streamImage(
-    { baseUrl: ENDPOINTS.image.baseUrl, apiKey: '' },
+    { baseUrl: ENDPOINTS.image.baseUrl, apiKey: ENDPOINTS.image.apiKey },
     {
       model: ENDPOINTS.image.model,
       prompt,
       n: 1,
       size: input.plan.requestSize || `${input.plan.width}x${input.plan.height}`,
-      partialImages: 3,
+      partialImages: input.onPartial ? 3 : undefined,
       referenceImages: hasReferences ? referenceImages : undefined,
       referenceMode: ENDPOINTS.image.refMode,
       inputFidelity: hasReferences && ENDPOINTS.image.refMode === 'edits' ? 'high' : undefined,

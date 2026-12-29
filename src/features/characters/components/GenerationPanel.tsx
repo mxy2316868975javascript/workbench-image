@@ -25,10 +25,11 @@ import {
   SHOT_NEGATIVE_MAX_LENGTH,
   SHOT_PROMPT_MAX_LENGTH,
 } from '@/lib/characters'
-import { ENDPOINTS, isEndpointConfigured } from '@/lib/endpoints'
+import { isEndpointConfigured } from '@/lib/endpoints'
 import type { GenerationOptions } from '@/lib/generation/types'
 import { PROMPT_PRESETS, type PromptPreset } from '@/lib/promptPresets'
 import { useAppStore } from '@/store/appStore'
+import { useEndpoints } from '@/store/endpointStore'
 import { type ShotResult, type ShotStatus, useShotGeneration } from '../useShotGeneration'
 
 const STATUS_LABELS: Record<ShotStatus, { label: string; tone: BadgeTone }> = {
@@ -77,7 +78,7 @@ export function GenerationPanel({
   const viewer = useImageViewer()
   const pushToast = useAppStore((state) => state.pushToast)
 
-  const endpoint = ENDPOINTS.image
+  const endpoint = useEndpoints().image
   const configured = isEndpointConfigured(endpoint)
 
   const generation = useShotGeneration({
@@ -368,7 +369,7 @@ export function GenerationPanel({
       {!configured ? (
         <div className="flex items-center gap-2 rounded-xl border border-warn/35 bg-warn-soft px-3 py-2 text-xs text-warn">
           <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span>未配置图片端点：请在 .env 设置 VITE_DEFAULT_BASE_URL 与 VITE_DEFAULT_MODEL。</span>
+          <span>未配置图片端点：请在「设置」或 .env 配置图片端点与模型。</span>
         </div>
       ) : null}
 

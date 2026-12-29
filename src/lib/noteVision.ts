@@ -261,7 +261,6 @@ export async function parseNoteStructure(
   const prompt = `你是内容编辑。根据笔记标题、标签、说明文案和逐图解析，整理成可编辑的内容包。
 
 标题：${note.title || '未提供'}
-作者：${note.author || '未提供'}
 标签：${note.tags.length > 0 ? note.tags.join('、') : '无'}
 说明文案：${note.desc || '无'}
 

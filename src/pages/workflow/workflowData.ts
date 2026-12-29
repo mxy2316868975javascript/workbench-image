@@ -44,7 +44,7 @@ export const WORKFLOW_STEPS = [
     id: 'generate',
     index: '05',
     title: '单格生成',
-    short: '一格一调，顶部留白，画面无字',
+    short: '一格一调，满版插画，画面无字',
     tone: 'var(--stage-generate)',
     estimate: '单张 50–75 秒',
   },
@@ -60,7 +60,7 @@ export const WORKFLOW_STEPS = [
     id: 'type',
     index: '07',
     title: '标题叠加',
-    short: '统一 66px 宋体，长标题换行不缩字',
+    short: '统一 56px 吸管体，长标题换行不缩字',
     tone: 'var(--stage-review)',
     estimate: '约 1 分钟/张',
   },
@@ -94,20 +94,23 @@ export const LAYOUT_SPECS: SpecRow[] = [
   { label: '下格位置', value: 'x=30, y=719' },
   { label: '格间距', value: '33 px' },
   { label: '边框外缘到画布', value: '左 30 / 右 26 / 上 19 / 下 22 px' },
-  { label: '字体', value: 'Songti SC Black（Songti.ttc 第 0 字重）' },
-  { label: '字号', value: '66 px，固定，不随字数缩放' },
+  { label: '字体', value: '吸管体（Workbench Xiguan，回退 Songti SC / STSong / Noto Serif SC）' },
+  { label: '字号', value: '56 px（封面 78 px），固定，不随字数缩放' },
   { label: '标题颜色', value: '#3B2A1E' },
-  { label: '标题顶距', value: '39 px（字形顶端距格子上沿）' },
-  { label: '实测字高', value: '61–63 px' },
-  { label: '单格生成', value: 'gpt-image-2.6 · 1536×1024 · n=1' },
-  { label: '顶部留白', value: '22%，插画从 24% 高度以下开始' },
+  {
+    label: '标题位置',
+    value: '直接叠在满版插画顶部，顶端固定距格顶 39 px（封面 60 px），左右按墨迹居中，带浅色细描边/柔光',
+  },
+  { label: '实测字高', value: '单行约 50 px（封面约 70 px）' },
+  { label: '单格生成', value: 'gpt-image-2.6 · 3840×2560 · n=1' },
+  { label: '插画铺满', value: '单格插画铺满内框区域，顶部约 20% 保持简洁背景供叠字，不预留空白标题带或标题框' },
 ]
 
-export const PROMPT_TEMPLATE = `参考图 1 中的蓝色卡通小海豚（大蓝眼睛、白色肚皮、白色纸尿裤正面印着一只蓝色小海豚、蓝色鱼鳍和尾巴），参考图 2 的复古博物图鉴画风（只借鉴它的墨线排线、水彩淡彩、低饱和土色配色和做旧羊皮纸质感，绝对不要画出参考图 2 里的任何物件），参考图 3 的单格版式、做旧羊皮纸、双线古典边框、上方留白和墨线淡彩画法。
+export const PROMPT_TEMPLATE = `参考图 1 中的蓝色卡通小海豚（大蓝眼睛、白色肚皮、白色纸尿裤正面印着一只蓝色小海豚、蓝色鱼鳍和尾巴），参考图 2 的复古博物图鉴画风（只借鉴它的墨线排线、水彩淡彩、低饱和土色配色和做旧羊皮纸质感，绝对不要画出参考图 2 里的任何物件），参考图 3 的单格版式、做旧羊皮纸、满版构图和墨线淡彩画法。
 
-重新绘制一张横版单格插画，约 3:2 构图。做旧羊皮纸背景：米黄偏赭，带纸张纤维、细小黑点、淡淡污渍和轻微磨损；画面四周是棕黑色手绘双线古典边框（两道细线，方角，带轻微手绘抖动）。
+重新绘制一张横版单格插画，约 3:2 构图。做旧羊皮纸背景：米黄偏赭，带纸张纤维、细小黑点、淡淡污渍和轻微磨损；画面四周古典双线外边框由后期模板统一绘制，画面内部不要再画任何边框。
 
-画面上方约 22% 的区域完全留空，只保留做旧羊皮纸底和边框，用于后期排版标题，不要写任何标题、文字、字母或数字；插画主体从画面高度约 24% 以下开始。
+插画铺满整张画面，不要预留空白标题区，不要画标题框、色块底框、横幅或分隔线；画面顶部约 20% 保持简洁背景（墙面、天空、窗帘等低细节区域），主角脸部、关键道具和主要动作不要进入顶部 20%，方便后期在插画上直接叠加标题。
 
 插画：{这一格的画面内容：角色动作 + 3–5 个象征性物件 + 构图关系}。
 
@@ -122,7 +125,7 @@ curl -sS -m 300 -X POST "$IMAGE_BASE_URL/images/edits" \\
   -F "image[]=@ref/dolphin.png" \\
   -F "image[]=@ref/style_ref_clean.png" \\
   -F "prompt=<prompts/01_top_nt.txt" \\
-  -F "size=1536x1024" -F "n=1" \\
+  -F "size=3840x2560" -F "n=1" \\
   -o resp_01_top.json
 
 # 解码 b64_json 为 PNG
@@ -142,14 +145,16 @@ ffmpeg -y -i parchment_canvas.png \\
 export const PILLOW_SNIPPET = `from PIL import Image, ImageDraw, ImageFont
 
 font = ImageFont.truetype(
-    "/System/Library/Fonts/Supplemental/Songti.ttc", 66, index=0
+    "public/fonts/XiguanTi-8821.otf", 56
 )
 color = (59, 42, 30)  # #3B2A1E
+halo = (244, 234, 210)
 cx = 30 + 1025 / 2
 
 im = Image.open("base_01.png").convert("RGB")
 draw = ImageDraw.Draw(im)
 
+# 满版插画：标题直接叠在面板顶部，顶端固定距面板顶 39px，加浅色细描边保证可读
 for text, panel_top in [
     ("心理学上有一个真相", 19),
     ("只要你把该做的事情做了", 719),
@@ -157,7 +162,7 @@ for text, panel_top in [
     bbox = font.getbbox(text)
     x = cx - (bbox[2] - bbox[0]) / 2 - bbox[0]
     y = panel_top + 39 - bbox[1]
-    draw.text((x, y), text, font=font, fill=color)
+    draw.text((x, y), text, font=font, fill=color, stroke_width=3, stroke_fill=halo)
 
 im.save("final/01.png")`
 
@@ -187,7 +192,7 @@ export interface Pitfall {
 export const PITFALLS: Pitfall[] = [
   {
     title: '模型会按字数自动缩字',
-    body: '同一套图里 01 上格字高 82px，02 上格 65px。改成无字生成，标题统一 66px 后期叠加。',
+    body: '同一套图里 01 上格字高 82px，02 上格 65px。改成无字生成，标题统一 56px 吸管体后期叠在插画上。',
   },
   {
     title: '参考图的文字和物件被带进来',
@@ -195,15 +200,15 @@ export const PITFALLS: Pitfall[] = [
   },
   {
     title: '每张边框位置漂移',
-    body: '不依赖模型自己画框。检测单格边框外缘，裁掉多余纸边，再按固定坐标合成。',
+    body: '不依赖模型自己画框。检测单格内部插画区域，外框由合成层按模板坐标统一重绘，避免模型双线框/缺框造成上下格错位。',
   },
   {
     title: '长标题一行放不下',
-    body: '保持 66px 字号不变，超过单行最大宽度就换行。不要为了塞进一行缩小字号。',
+    body: '保持 56px 字号不变，超过单行最大宽度就换行。不要为了塞进一行缩小字号。',
   },
   {
-    title: '顶部留白不够',
-    body: '生成阶段就要求顶部 22% 不放内容，插画从 24% 高度以下开始；不要等叠字时再裁图。',
+    title: '顶部被标题带占满',
+    body: '生成阶段要求插画铺满整格，顶部约 20% 保持简洁背景供叠字；合成层把标题直接叠在满版插画上并加浅色细描边/柔光，不预留独立标题带或标题框，统一重绘模板外框，不保留模型内框和多余纸带。',
   },
   {
     title: '羊皮纸画布底偏深',

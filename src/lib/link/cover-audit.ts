@@ -39,7 +39,7 @@ async function requestCoverAudit(input: {
     { role: 'user', content },
   ]
   const result = await chatJson(
-    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+    { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     {
       model: ENDPOINTS.text.model,
       messages,

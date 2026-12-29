@@ -14,7 +14,7 @@ import type { LinkSource } from './types'
 
 function textContext(signal?: AbortSignal): NoteVisionContext {
   return {
-    endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: '' },
+    endpoint: { baseUrl: ENDPOINTS.text.baseUrl, apiKey: ENDPOINTS.text.apiKey },
     model: ENDPOINTS.text.model,
     signal,
   }
